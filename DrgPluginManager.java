@@ -480,7 +480,7 @@ public class DrgPluginManager {
     }catch(Throwable ignored){}
     return fallback;
   }
-  private static Context safeDialogCtx(Context ctx){
+  public static Context safeDialogCtx(Context ctx){
     Context c=ctx;
     while(c instanceof ContextWrapper&&!(c instanceof Activity))c=((ContextWrapper)c).getBaseContext();
     if(c instanceof Activity&&!((Activity)c).isFinishing())return c;
@@ -546,7 +546,7 @@ public class DrgPluginManager {
       toast(title+tr(" — додано в анти-видалення"," — добавлен в анти-удаление"," — added to anti-delete"));
     }
   }
-  private static String antiDelDialogTitle(int a,long did){
+  public static String antiDelDialogTitle(int a,long did){
     try{
       MessagesController mc=MessagesController.getInstance(a);
       if(did>0){
@@ -558,56 +558,6 @@ public class DrgPluginManager {
       }
     }catch(Throwable ignored){}
     return sp(a).getString("adname_"+did,did<0?("Chat "+Math.abs(did)):("ID "+did));
-  }
-  private static List<Long> collectAntiDelDialogIds(int a,long currentDid){
-    List<Long> ids=new ArrayList<>();
-    long me=0;
-    try{me=UserConfig.getInstance(a).getClientUserId();}catch(Throwable ignored){}
-    MessagesController mc=MessagesController.getInstance(a);
-    if(currentDid!=0&&currentDid!=me&&currentDid!=777000){
-      ids.add(currentDid);
-    }
-    for(String ws:new ArrayList<>(antiDelWatched(a))){
-      try{
-        long wId=Long.parseLong(ws);
-        if(wId!=0&&wId!=me&&wId!=777000&&!ids.contains(wId))ids.add(wId);
-      }catch(Throwable ignored){}
-    }
-    ArrayList<TLRPC.Dialog> dls=mc.allDialogs;
-    if(dls!=null){
-      for(TLRPC.Dialog d:dls){
-        if(d==null||d.id==0||d.id==me||d.id==777000||ids.contains(d.id))continue;
-        if(d.id>0){
-          TLRPC.User u=mc.getUser(d.id);
-          if(u!=null&&!u.self&&!u.deleted){
-            ids.add(d.id);
-            if(ids.size()>=70)break;
-          }
-        }else{
-          TLRPC.Chat c=mc.getChat(Math.abs(d.id));
-          if(c!=null&&c.title!=null&&!c.title.isEmpty()){
-            ids.add(d.id);
-            if(ids.size()>=70)break;
-          }
-        }
-      }
-    }
-    if(ids.size()<70){
-      try{
-        ArrayList<TLRPC.TL_contact> contacts=ContactsController.getInstance(a).contacts;
-        if(contacts!=null){
-          for(TLRPC.TL_contact c:contacts){
-            if(c==null||c.user_id<=0||c.user_id==me||ids.contains(c.user_id))continue;
-            TLRPC.User u=mc.getUser(c.user_id);
-            if(u!=null&&!u.self&&!u.deleted){
-              ids.add(c.user_id);
-              if(ids.size()>=70)break;
-            }
-          }
-        }
-      }catch(Throwable ignored){}
-    }
-    return ids;
   }
 
   public static boolean isUnlimitedSelect(int a){return sp(a).getBoolean("unlim_sel",true);}
@@ -626,6 +576,8 @@ public class DrgPluginManager {
       if(n.contains("updatestatus")){try{req.getClass().getField("offline").setBoolean(req,true);}catch(Throwable ignored){}}
       return false;
     }
+    if(DrgExtra.interceptProtectedForward(a,req))return true;
+    if(DrgExtra.shouldBlockReadContents(a,req))return true;
     if(n.contains("privacy"))return false;
     if(isGhostOpt(a,0)&&System.currentTimeMillis()>allowReadUntil&&(n.contains("readhistory")||n.contains("readdiscussion")||n.contains("readencrypted")||n.contains("readmessagecontents")||n.contains("readmentions")||n.contains("readreactions")))return true;
     if(isGhostOpt(a,1)&&n.contains("readstories"))return true;
@@ -698,7 +650,7 @@ public class DrgPluginManager {
     }
     return uids;
   }
-  private static String radarUserTitle(int a,TLRPC.User u,long uid){
+  public static String radarUserTitle(int a,TLRPC.User u,long uid){
     if(u!=null){
       String fn=((u.first_name!=null?u.first_name:"")+" "+(u.last_name!=null?u.last_name:"")).trim();
       if(!fn.isEmpty())return fn;
@@ -757,7 +709,7 @@ public class DrgPluginManager {
     return did<0?("Chat "+Math.abs(did)):("ID "+senderUid);
   }
 
-  private static long getKnownMsgDid(int a,int mid){
+  public static long getKnownMsgDid(int a,int mid){
     if(mid<=0||a<0||a>=100)return 0L;
     String mk=a+"_"+mid;
     Long d=msgDidMap.get(mk);
@@ -845,6 +797,7 @@ public class DrgPluginManager {
       }
       String txt=describeMediaText(m);
       saveMsgCacheKeyed(a,did,cid,m.id,senderUid,txt);
+      DrgExtra.onObserveRawMessage(a,m);
     }catch(Throwable ignored){}
   }
 
@@ -852,6 +805,7 @@ public class DrgPluginManager {
     if(mo==null||mo.messageOwner==null||a<0||a>=100)return;
     try{
       final long did=mo.getDialogId();
+      DrgExtra.onObserveMessageObject(a,mo);
       if(did==0)return;
       final int mid=mo.getId();
       long channelId=0;
@@ -1079,6 +1033,7 @@ public class DrgPluginManager {
       while(it.hasNext()){
         TLRPC.Update u=it.next();
         if(u==null)continue;
+        if(DrgExtra.shouldDropDestructUpdate(a,u)){it.remove();continue;}
         String cn=u.getClass().getSimpleName();
         if(cn.contains("updateNewMessage")||cn.contains("updateNewChannelMessage")||cn.contains("updateEditMessage")||cn.contains("updateEditChannelMessage")){
           try{
@@ -1299,13 +1254,13 @@ public class DrgPluginManager {
       else if(hostLayout!=null){List<View> all=new ArrayList<>();collectViews(hostLayout,all);for(View v:all)if(v instanceof ActionBarMenuSubItem&&v.getParent() instanceof ViewGroup){target=(ViewGroup)v.getParent();break;}}
       if(target==null)return;
       final ViewGroup box=target;
-      final List<View> origItems=new ArrayList<>(),mainItems=new ArrayList<>(),ghostItems=new ArrayList<>(),voiceItems=new ArrayList<>(),radarItems=new ArrayList<>(),antiDelItems=new ArrayList<>();
+      final List<View> origItems=new ArrayList<>(),mainItems=new ArrayList<>(),ghostItems=new ArrayList<>(),voiceItems=new ArrayList<>(),radarItems=new ArrayList<>(),antiDelItems=new ArrayList<>(),antiDelListItems=new ArrayList<>();
       for(int i=box.getChildCount()-1;i>=0;i--){
         View ch=box.getChildAt(i);
         if("drg_in_item".equals(ch.getTag()))box.removeViewAt(i);
         else if(ch.getVisibility()==View.VISIBLE){origItems.add(ch);ch.setVisibility(View.GONE);}
       }
-      final int[] page={0}; // 0=MAIN, 1=GHOST, 2=VOICE, 3=RADAR, 4=ANTIDEL
+      final int[] page={0}; // 0=MAIN, 1=GHOST, 2=VOICE, 3=RADAR, 4=ANTIDEL_FOLDERS, 5=ANTIDEL_LIST
 
       final Runnable syncPages=()->{
         for(View v:mainItems)v.setVisibility(page[0]==0?View.VISIBLE:View.GONE);
@@ -1313,6 +1268,7 @@ public class DrgPluginManager {
         for(View v:voiceItems)v.setVisibility(page[0]==2?View.VISIBLE:View.GONE);
         for(View v:radarItems)v.setVisibility(page[0]==3?View.VISIBLE:View.GONE);
         for(View v:antiDelItems)v.setVisibility(page[0]==4?View.VISIBLE:View.GONE);
+        for(View v:antiDelListItems)v.setVisibility(page[0]==5?View.VISIBLE:View.GONE);
         scrollHostToTop(box);
         box.requestLayout();
         if(hostLayout!=null)hostLayout.requestLayout();
@@ -1332,29 +1288,43 @@ public class DrgPluginManager {
       iGhost.setOnClickListener(v->{page[0]=1;syncPages.run();});
       box.addView(iGhost);mainItems.add(iGhost);
 
-      // 2. Forward chat
+      // 2. Forward chat (Clean no-author + media caption choice)
       ActionBarMenuSubItem iFwd=new ActionBarMenuSubItem(ctx,false,false,fRp);
       iFwd.setTag("drg_in_item");
       iFwd.setTextAndIcon(DrgLang.get("pl_fwd"),0,DrgIcons.makeSvg(DrgIcons.FORWARD_CHAT,Color.WHITE));
       styleSubRow(iFwd,null,0,0);
-      iFwd.setOnClickListener(v->{dismissAll.run();if(did!=0)pickTarget(ctx,a,did);});
+      iFwd.setOnClickListener(v->{dismissAll.run();if(did!=0)DrgExtra.pickForwardTarget(ctx,a,did);});
       box.addView(iFwd);mainItems.add(iFwd);
 
-      // 3. Online radar
+      // 3. Bypass protect ("Зняти захист", ON by default)
+      final ActionBarMenuSubItem iByp=new ActionBarMenuSubItem(ctx,false,false,fRp);
+      iByp.setTag("drg_in_item");
+      iByp.setTextAndIcon(DrgLang.get("pl_bypass"),0,DrgIcons.makeSvg(DrgIcons.BYPASS_PROTECT,Color.WHITE));
+      final View tglByp=DrgIcons.makeSwitchView(ctx,DrgExtra.isBypassProtect(a));
+      styleSubRow(iByp,tglByp,38,22);
+      iByp.setOnClickListener(v->{
+        boolean nx=!DrgExtra.isBypassProtect(a);
+        DrgExtra.setBypassProtect(a,nx);
+        DrgIcons.setSwitchState(tglByp,nx);
+        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+      });
+      box.addView(iByp);mainItems.add(iByp);
+
+      // 4. Online radar
       final ActionBarMenuSubItem iOn=new ActionBarMenuSubItem(ctx,false,false,fRp);
       iOn.setTag("drg_in_item");
       iOn.setTextAndIcon(DrgLang.get("pl_radar")+" ("+watched(a).size()+")",0,DrgIcons.makeSvg(DrgIcons.RADAR,Color.WHITE));
       styleSubRow(iOn,makeChevronView(ctx),18,18);
       box.addView(iOn);mainItems.add(iOn);
 
-      // 4. Anti-delete (Native SwipeBack picker like Online Radar, people & chats)
+      // 5. Anti-delete (3 folders: Private / Groups / Channels + view-once protection)
       final ActionBarMenuSubItem iAd=new ActionBarMenuSubItem(ctx,false,false,fRp);
       iAd.setTag("drg_in_item");
       iAd.setTextAndIcon(DrgLang.get("pl_antidel")+" ("+antiDelWatched(a).size()+")",0,DrgIcons.makeSvg(DrgIcons.ANTI_DELETE,Color.WHITE));
       styleSubRow(iAd,makeChevronView(ctx),18,18);
       box.addView(iAd);mainItems.add(iAd);
 
-      // 5. Unlimited select (Switch)
+      // 6. Unlimited select (Switch)
       final ActionBarMenuSubItem iSel=new ActionBarMenuSubItem(ctx,false,false,fRp);
       iSel.setTag("drg_in_item");
       iSel.setTextAndIcon(DrgLang.get("pl_unlim"),0,DrgIcons.makeSvg(DrgIcons.UNLIM_SELECT,Color.WHITE));
@@ -1368,7 +1338,7 @@ public class DrgPluginManager {
       });
       box.addView(iSel);mainItems.add(iSel);
 
-      // 6. Voice changer (Native SwipeBack submenu)
+      // 7. Voice changer (Native SwipeBack submenu)
       final String[] vNames=DrgVoice.getVoiceNames();
       final int curVm=Math.max(0,Math.min(vNames.length-1,getVoiceMode(a)));
       final ActionBarMenuSubItem iVc=new ActionBarMenuSubItem(ctx,false,false,fRp);
@@ -1378,7 +1348,7 @@ public class DrgPluginManager {
       iVc.setOnClickListener(v->{page[0]=2;syncPages.run();});
       box.addView(iVc);mainItems.add(iVc);
 
-      // 7. Voice timing (Switch)
+      // 8. Voice timing (Switch)
       final ActionBarMenuSubItem iVt=new ActionBarMenuSubItem(ctx,false,false,fRp);
       iVt.setTag("drg_in_item");
       iVt.setTextAndIcon(DrgLang.get("pl_vtime"),0,DrgIcons.makeSvg(DrgIcons.VOICE_TIMING,Color.WHITE));
@@ -1392,7 +1362,7 @@ public class DrgPluginManager {
       });
       box.addView(iVt);mainItems.add(iVt);
 
-      // 8. Mute PM (Switch)
+      // 9. Mute PM (Switch)
       final ActionBarMenuSubItem iMp=new ActionBarMenuSubItem(ctx,false,false,fRp);
       iMp.setTag("drg_in_item");
       iMp.setTextAndIcon(DrgLang.get("pl_mutepm"),0,DrgIcons.makeSvg(DrgIcons.MUTE_PM,Color.WHITE));
@@ -1411,7 +1381,7 @@ public class DrgPluginManager {
       });
       box.addView(iMp);mainItems.add(iMp);
 
-      // 9. Delete own messages
+      // 10. Delete own messages
       ActionBarMenuSubItem iOd=new ActionBarMenuSubItem(ctx,false,false,fRp);
       iOd.setTag("drg_in_item");
       iOd.setTextAndIcon(DrgLang.get("pl_delown"),0,DrgIcons.makeSvg(DrgIcons.DELETE_OWN,Color.WHITE));
@@ -1419,7 +1389,7 @@ public class DrgPluginManager {
       iOd.setOnClickListener(v->{dismissAll.run();addTrashConfirmButton(anchor,ctx,a,did);});
       box.addView(iOd);mainItems.add(iOd);
 
-      // 10. Log
+      // 11. Log
       ActionBarMenuSubItem iLog=new ActionBarMenuSubItem(ctx,false,true,fRp);
       iLog.setTag("drg_in_item");
       iLog.setTextAndIcon(DrgLang.get("pl_log"),0,DrgIcons.makeSvg(DrgIcons.LOG,Color.WHITE));
@@ -1427,7 +1397,7 @@ public class DrgPluginManager {
       iLog.setOnClickListener(v->{dismissAll.run();String l=sp(a).getString("log","");new AlertDialog.Builder(safeDialogCtx(ctx)).setTitle(DrgLang.get("pl_log")).setMessage(l.isEmpty()?tr("Порожньо","Пусто","Empty"):l).setPositiveButton("OK",null).setNeutralButton(tr("Очистити","Очистить","Clear"),(d,w2)->sp(a).edit().putString("log","").apply()).show();});
       box.addView(iLog);mainItems.add(iLog);
 
-      // Ghost submenu (6 items with themed white SVG icons and green/red switches)
+      // Ghost submenu (6 items)
       final String[] gKeys={"gh_msg","gh_stories","gh_online","gh_typing","gh_offline","gh_interact"};
       final int[] gIcons={DrgIcons.GHOST_MSG,DrgIcons.GHOST_STORIES,DrgIcons.GHOST_ONLINE,DrgIcons.GHOST_TYPING,DrgIcons.GHOST_AUTO_OFFLINE,DrgIcons.GHOST_INTERACT};
       for(int i=0;i<6;i++){
@@ -1452,7 +1422,7 @@ public class DrgPluginManager {
         box.addView(sub);ghostItems.add(sub);
       }
 
-      // Voice changer submenu (all 13 voices natively inside popup)
+      // Voice changer submenu (all 13 voices)
       final ImageView[] voiceChecks=new ImageView[vNames.length];
       for(int i=0;i<vNames.length;i++){
         final int idx=i;
@@ -1479,7 +1449,7 @@ public class DrgPluginManager {
         box.addView(vSub);voiceItems.add(vSub);
       }
 
-      // Online radar submenu (lazy-built, people only, avatars + green/red switches)
+      // Online radar submenu
       iOn.setOnClickListener(v->{
         for(View rv:radarItems)box.removeView(rv);
         radarItems.clear();
@@ -1527,54 +1497,78 @@ public class DrgPluginManager {
         syncPages.run();
       });
 
-      // Anti-delete submenu (lazy-built, people + chats/channels, avatars + green/red switches)
-      iAd.setOnClickListener(v->{
-        for(View av2:antiDelItems)box.removeView(av2);
-        antiDelItems.clear();
-        List<Long> dialogs=collectAntiDelDialogIds(a,did);
-        if(dialogs.isEmpty()){
-          ActionBarMenuSubItem empty=new ActionBarMenuSubItem(ctx,false,true,fRp);
-          empty.setTag("drg_in_item");
-          empty.setTextAndIcon(DrgLang.get("antidel_empty"),0,DrgIcons.makeSvg(DrgIcons.ANTI_DELETE,Color.WHITE));
-          styleSubRow(empty,null,0,0);
-          box.addView(empty);antiDelItems.add(empty);
-        }else{
-          for(int i=0;i<dialogs.size();i++){
-            final long itemDid=dialogs.get(i);
-            final String title=antiDelDialogTitle(a,itemDid);
-            final ActionBarMenuSubItem aSub=new ActionBarMenuSubItem(ctx,false,i==dialogs.size()-1,fRp);
-            aSub.setTag("drg_in_item");
-            aSub.setTextAndIcon(title,0,DrgIcons.makeTransparentIcon());
-            for(int c=0;c<aSub.getChildCount();c++){
-              View ch=aSub.getChildAt(c);
-              if(ch instanceof ImageView&&!"drg_right_acc".equals(ch.getTag())){
-                ch.setVisibility(View.INVISIBLE);
-                break;
+      // Anti-delete 3 folders (Private / Groups / Channels)
+      final ActionBarMenuSubItem[] adFolderBtns=new ActionBarMenuSubItem[3];
+      final String[] adFKeys={"ad_private","ad_groups","ad_channels"};
+      final int[] adFIcons={DrgIcons.FOLDER_PRIVATE,DrgIcons.FOLDER_GROUPS,DrgIcons.FOLDER_CHANNELS};
+      for(int fi=0;fi<3;fi++){
+        final int folder=fi;
+        final ActionBarMenuSubItem fBtn=new ActionBarMenuSubItem(ctx,false,fi==2,fRp);
+        fBtn.setTag("drg_in_item");
+        fBtn.setTextAndIcon(DrgLang.get(adFKeys[fi])+" ("+DrgExtra.countAntiDelByFolder(a,fi)+")",0,DrgIcons.makeSvg(adFIcons[fi],Color.WHITE));
+        styleSubRow(fBtn,makeChevronView(ctx),18,18);
+        fBtn.setVisibility(View.GONE);
+        fBtn.setOnClickListener(fv->{
+          for(View av2:antiDelListItems)box.removeView(av2);
+          antiDelListItems.clear();
+          List<Long> dialogs=DrgExtra.collectAntiDelByFolder(a,did,folder);
+          if(dialogs.isEmpty()){
+            ActionBarMenuSubItem empty=new ActionBarMenuSubItem(ctx,false,true,fRp);
+            empty.setTag("drg_in_item");
+            empty.setTextAndIcon(DrgLang.get("antidel_empty"),0,DrgIcons.makeSvg(adFIcons[folder],Color.WHITE));
+            styleSubRow(empty,null,0,0);
+            box.addView(empty);antiDelListItems.add(empty);
+          }else{
+            for(int i=0;i<dialogs.size();i++){
+              final long itemDid=dialogs.get(i);
+              final String title=antiDelDialogTitle(a,itemDid);
+              final ActionBarMenuSubItem aSub=new ActionBarMenuSubItem(ctx,false,i==dialogs.size()-1,fRp);
+              aSub.setTag("drg_in_item");
+              aSub.setTextAndIcon(title,0,DrgIcons.makeTransparentIcon());
+              for(int c=0;c<aSub.getChildCount();c++){
+                View ch=aSub.getChildAt(c);
+                if(ch instanceof ImageView&&!"drg_right_acc".equals(ch.getTag())){
+                  ch.setVisibility(View.INVISIBLE);
+                  break;
+                }
               }
-            }
-            BackupImageView av=makeDialogAvatar(ctx,a,itemDid,title);
-            FrameLayout.LayoutParams alp=new FrameLayout.LayoutParams(AndroidUtilities.dp(28),AndroidUtilities.dp(28),Gravity.START|Gravity.CENTER_VERTICAL);
-            if(Build.VERSION.SDK_INT>=17)alp.setMarginStart(AndroidUtilities.dp(12));
-            alp.leftMargin=AndroidUtilities.dp(12);
-            aSub.addView(av,alp);
+              BackupImageView av=makeDialogAvatar(ctx,a,itemDid,title);
+              FrameLayout.LayoutParams alp=new FrameLayout.LayoutParams(AndroidUtilities.dp(28),AndroidUtilities.dp(28),Gravity.START|Gravity.CENTER_VERTICAL);
+              if(Build.VERSION.SDK_INT>=17)alp.setMarginStart(AndroidUtilities.dp(12));
+              alp.leftMargin=AndroidUtilities.dp(12);
+              aSub.addView(av,alp);
 
-            final View aTgl=DrgIcons.makeSwitchView(ctx,isAntiDelWatched(a,itemDid));
-            styleSubRow(aSub,aTgl,38,22,54);
-            aSub.setOnClickListener(rv->{
-              toggleAntiDelWatch(a,itemDid);
-              DrgIcons.setSwitchState(aTgl,isAntiDelWatched(a,itemDid));
-              iAd.setText(DrgLang.get("pl_antidel")+" ("+antiDelWatched(a).size()+")");
-              rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            });
-            box.addView(aSub);antiDelItems.add(aSub);
+              final View aTgl=DrgIcons.makeSwitchView(ctx,isAntiDelWatched(a,itemDid));
+              styleSubRow(aSub,aTgl,38,22,54);
+              aSub.setOnClickListener(rv->{
+                toggleAntiDelWatch(a,itemDid);
+                DrgIcons.setSwitchState(aTgl,isAntiDelWatched(a,itemDid));
+                iAd.setText(DrgLang.get("pl_antidel")+" ("+antiDelWatched(a).size()+")");
+                fBtn.setText(DrgLang.get(adFKeys[folder])+" ("+DrgExtra.countAntiDelByFolder(a,folder)+")");
+                rv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+              });
+              box.addView(aSub);antiDelListItems.add(aSub);
+            }
           }
+          page[0]=5;
+          syncPages.run();
+        });
+        adFolderBtns[fi]=fBtn;
+        box.addView(fBtn);antiDelItems.add(fBtn);
+      }
+      iAd.setOnClickListener(v->{
+        for(int fi=0;fi<3;fi++){
+          adFolderBtns[fi].setText(DrgLang.get(adFKeys[fi])+" ("+DrgExtra.countAntiDelByFolder(a,fi)+")");
         }
         page[0]=4;
         syncPages.run();
       });
 
       iBack.setOnClickListener(v->{
-        if(page[0]!=0){
+        if(page[0]==5){
+          page[0]=4;
+          syncPages.run();
+        }else if(page[0]!=0){
           page[0]=0;
           syncPages.run();
         }else{
@@ -1588,12 +1582,6 @@ public class DrgPluginManager {
     }catch(Throwable t){toast(t.getMessage());}
   }
 
-  private static void addTrashConfirmButton(View anchor,final Context ctx,final int a,final long did){try{View root=anchor.getRootView();if(root instanceof ViewGroup){final ViewGroup vg=(ViewGroup)root;View old=vg.findViewWithTag("drg_trash_glass");if(old!=null)vg.removeView(old);final ImageView btn=new ImageView(ctx);btn.setTag("drg_trash_glass");btn.setImageResource(R.drawable.msg_delete);btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);int pad=AndroidUtilities.dp(9);btn.setPadding(pad,pad,pad,pad);btn.setBackground(makeLiquidGlass(22));int sz=AndroidUtilities.dp(42);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.RIGHT);lp.topMargin=AndroidUtilities.dp(98);lp.rightMargin=AndroidUtilities.dp(12);btn.setOnClickListener(v->{new AlertDialog.Builder(safeDialogCtx(ctx)).setTitle(DrgLang.get("pl_delown")).setMessage(tr("Видалити всі ваші повідомлення в цьому чаті у обох?","Удалить все ваши сообщения в этом чате у обоих?","Delete all your messages in this chat for both sides?")).setPositiveButton(tgStr("Delete","Видалити","Удалить","Delete"),(d,w)->{vg.removeView(btn);deleteOwnMessages(a,did,0);}).setNegativeButton(tgStr("Cancel","Скасувати","Отмена","Cancel"),(d,w)->vg.removeView(btn)).show();});vg.addView(btn,lp);toast(tr("Натисніть скляну кнопку смітника справа для підтвердження","Нажмите стеклянную кнопку корзины справа для підтвердження","Tap the glass trash button on the right to confirm"));}}catch(Throwable ignored){}}
+  private static void addTrashConfirmButton(View anchor,final Context ctx,final int a,final long did){try{View root=anchor.getRootView();if(root instanceof ViewGroup){final ViewGroup vg=(ViewGroup)root;View old=vg.findViewWithTag("drg_trash_glass");if(old!=null)vg.removeView(old);final ImageView btn=new ImageView(ctx);btn.setTag("drg_trash_glass");btn.setImageResource(R.drawable.msg_delete);btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);int pad=AndroidUtilities.dp(9);btn.setPadding(pad,pad,pad,pad);btn.setBackground(makeLiquidGlass(22));int sz=AndroidUtilities.dp(42);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.RIGHT);lp.topMargin=AndroidUtilities.dp(98);lp.rightMargin=AndroidUtilities.dp(12);btn.setOnClickListener(v->{new AlertDialog.Builder(safeDialogCtx(ctx)).setTitle(DrgLang.get("pl_delown")).setMessage(tr("Видалити всі ваші повідомлення в цьому чаті у обох?","Удалить все ваши сообщения в этом чате у обоих?","Delete all your messages in this chat for both sides?")).setPositiveButton(tgStr("Delete","Видалити","Удалить","Delete"),(d,w)->{vg.removeView(btn);deleteOwnMessages(a,did,0);}).setNegativeButton(tgStr("Cancel","Скасувати","Отмена","Cancel"),(d,w)->vg.removeView(btn)).show();});vg.addView(btn,lp);toast(tr("Натисніть скляну кнопку смітника справа для підтвердження","Нажмите стеклянную кнопку корзины справа для подтверждения","Tap the glass trash button on the right to confirm"));}}catch(Throwable ignored){}}
   private static void deleteOwnMessages(final int a,final long did,final int off){TLRPC.TL_messages_getHistory r=new TLRPC.TL_messages_getHistory();r.peer=MessagesController.getInstance(a).getInputPeer(did);r.offset_id=off;r.limit=100;ConnectionsManager.getInstance(a).sendRequest(r,(res,err)->{if(res instanceof TLRPC.messages_Messages){TLRPC.messages_Messages ms=(TLRPC.messages_Messages)res;if(ms.messages==null||ms.messages.isEmpty()){toast(tr("Всі ваші СМС видалено","Все ваши СМС удалены","All your messages deleted"));return;}final ArrayList<Integer> own=new ArrayList<>();int min=Integer.MAX_VALUE;for(TLRPC.Message m:ms.messages){if(m==null)continue;if(m.id<min)min=m.id;if(m.out&&m.id>0)own.add(m.id);}if(!own.isEmpty())H.post(()->MessagesController.getInstance(a).deleteMessages(own,null,null,did,0,true,0));final int nx=min;if(nx>1&&nx!=off)H.postDelayed(()->deleteOwnMessages(a,did,nx),600);else toast(tr("Всі ваші СМС видалено","Все ваши СМС удалены","All your messages deleted"));}});}
-  private static void pickTarget(final Context ctx,final int a,final long fromId){try{final List<Long> ids=new ArrayList<>();final List<String> nms=new ArrayList<>();long me=UserConfig.getInstance(a).getClientUserId();ids.add(me);nms.add(tr("Збережене","Избранное","Saved Messages"));for(TLRPC.Dialog d:MessagesController.getInstance(a).allDialogs){if(d==null||d.id==me||d.id==fromId)continue;if(d.id>0){TLRPC.User u=MessagesController.getInstance(a).getUser(d.id);if(u!=null){ids.add(d.id);nms.add(u.first_name!=null?u.first_name:("ID "+d.id));}}else if(d.id<0){TLRPC.Chat c=MessagesController.getInstance(a).getChat(-d.id);if(c!=null&&c.title!=null){ids.add(d.id);nms.add(c.title);}}if(ids.size()>=60)break;}new AlertDialog.Builder(safeDialogCtx(ctx)).setTitle(DrgLang.get("pl_fwd")).setItems(nms.toArray(new String[0]),(d,ix)->{updateProgressBanner(tr("Прогрузка історії: 0%","Прогрузка истории: 0%","Loading history: 0%"),false);fetchHist(a,fromId,ids.get(ix),0,0,new ArrayList<>());}).setNegativeButton(tgStr("Cancel","Скасувати","Отмена","Cancel"),null).show();}catch(Throwable ignored){}}
-  private static void fetchHist(final int a,final long f,final long t,final int off,final int totalEst,final List<Integer> col){TLRPC.TL_messages_getHistory r=new TLRPC.TL_messages_getHistory();r.peer=MessagesController.getInstance(a).getInputPeer(f);r.offset_id=off;r.limit=100;ConnectionsManager.getInstance(a).sendRequest(r,(res,err)->{if(err!=null){if(err.text!=null&&err.text.startsWith("FLOOD_WAIT_"))H.postDelayed(()->fetchHist(a,f,t,off,totalEst,col),(parseWait(err.text)+2)*1000L);else updateProgressBanner("",true);return;}if(res instanceof TLRPC.messages_Messages){TLRPC.messages_Messages ms=(TLRPC.messages_Messages)res;if(ms.messages==null||ms.messages.isEmpty()){startFwd(a,f,t,col);return;}int tot=totalEst>0?totalEst:(ms.count>0?ms.count:0),min=Integer.MAX_VALUE;for(TLRPC.Message m:ms.messages){if(m==null)continue;if(m.id<min)min=m.id;if(!(m instanceof TLRPC.TL_messageService)&&m.id>0&&!col.contains(m.id))col.add(m.id);}int pct=tot>0?Math.min(99,(col.size()*100)/tot):100;updateProgressBanner(tr("Прогрузка чату: ","Прогрузка чата: ","Loading chat: ")+pct+"% ("+col.size()+(tot>0?("/"+tot):"")+")",false);final int nx=min,fTot=tot;if(nx<=1||nx==off||nx==Integer.MAX_VALUE)startFwd(a,f,t,col);else H.postDelayed(()->fetchHist(a,f,t,nx,fTot,col),300);}});}
-  private static void startFwd(final int a,final long f,final long t,final List<Integer> ids){if(ids.isEmpty()){updateProgressBanner("",true);toast(tr("Чат порожній","Чат пуст","Chat is empty"));return;}Collections.reverse(ids);fwdBatch(a,f,t,ids,0);}
-  private static void fwdBatch(final int a,final long f,final long t,final List<Integer> ids,final int st){if(st>=ids.size()){updateProgressBanner(tr("Переслано: 100% (","Переслано: 100% (","Forwarded: 100% (")+ids.size()+"/"+ids.size()+")",false);H.postDelayed(()->updateProgressBanner("",true),2500);toast(tr("Пересилання завершено: 100%","Пересылка завершена: 100%","Forwarding complete: 100%"));return;}final int end=Math.min(st+100,ids.size()),pct=(end*100)/ids.size();updateProgressBanner(tr("Пересилання: ","Пересылка: ","Forwarding: ")+pct+"% ("+end+"/"+ids.size()+")",false);TLRPC.TL_messages_forwardMessages r=new TLRPC.TL_messages_forwardMessages();r.from_peer=MessagesController.getInstance(a).getInputPeer(f);r.to_peer=MessagesController.getInstance(a).getInputPeer(t);r.id=new ArrayList<>(ids.subList(st,end));Random rnd=new Random();for(int i=0;i<r.id.size();i++)r.random_id.add(rnd.nextLong());ConnectionsManager.getInstance(a).sendRequest(r,(res,err)->{if(res instanceof TLRPC.Updates)MessagesController.getInstance(a).processUpdates((TLRPC.Updates)res,false);if(err!=null&&err.text!=null&&err.text.startsWith("FLOOD_WAIT_")){final int w=parseWait(err.text);updateProgressBanner("FloodWait "+w+"s ("+pct+"%)",false);H.postDelayed(()->fwdBatch(a,f,t,ids,st),(w+2)*1000L);return;}H.postDelayed(()->fwdBatch(a,f,t,ids,end),2200);});}
-  private static int parseWait(String e){try{return Integer.parseInt(e.replaceAll("[^0-9]",""));}catch(Throwable t){return 15;}}
 }
-// === КІНЕЦЬ ФАЙЛУ ===
