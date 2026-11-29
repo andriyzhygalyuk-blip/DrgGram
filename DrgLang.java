@@ -100,6 +100,34 @@ public class DrgLang {
     M.put("mute_pm_only",new String[]{
       "Available in private chats only","Доступно лише в особистих чатах","Доступно только в личных чатах","متاح في المحادثات الخاصة فقط","فقط در چت‌های خصوصی در دسترس است","Yalnızca özel sohbetlerde kullanılabilir","Nur in privaten Chats verfügbar","Disponible uniquement en privé","Solo disponible en chats privados","Disponibile solo nelle chat private","Disponível apenas em chats privados","Dostępne tylko w czatach prywatnych","Hanya tersedia di obrolan pribadi","केवल निजी चैट में उपलब्ध","仅在私聊中可用","個人チャットでのみ利用可能","개인 채팅에서만 사용 가능","Faqat shaxsiy chatlarda mavjud","Тек жеке чаттарда қолжетімді","Даступна толькі ў асабістых чатах","Yalnız şəxsi söhbətlərdə mövcuddur","Chỉ khả dụng trong trò chuyện riêng tư","ใช้ได้เฉพาะในแชทส่วนตัวเท่านั้น","Alleen beschikbaar in privéchats","Dostupné pouze v soukromých chatech","Disponibil doar în chaturi private","זמין בצ'אטים פרטיים בלבד"
     });
+
+    M.put("pl_bypass",new String[]{
+      "Allow saving","Зняти захист","Снять защиту","إزالة الحماية","حذف محدودیت","Korumayı kaldır","Schutz aufheben","Lever la protection","Quitar protección","Rimuovi protezione","Remover proteção","Zdejmij ochronę","Hapus proteksi","सुरक्षा हटाएं","解除保存限制","保存制限を解除","저장 제한 해제","Himoyani olish","Қорғанысты алу","Зняць абарону","Qorumanı sil","Bỏ chặn lưu","ปลดล็อกการบันทึก","Beveiliging opheffen","Zrušit ochranu","Elimină protecția","הסר הגנה"
+    });
+    M.put("ad_private",new String[]{
+      "Private","Особисті","Личные","الخاصة","شخصی","Kişisel","Privat","Privés","Privados","Privati","Privados","Prywatne","Pribadi","निजी","私聊","個人","개인","Shaxsiy","Жеке","Асабістыя","Şəxsi","Riêng tư","ส่วนตัว","Privé","Soukromé","Private","פרטיים"
+    });
+    M.put("ad_groups",new String[]{
+      "Groups","Групи","Группы","المجموعات","گروه‌ها","Gruplar","Gruppen","Groupes","Grupos","Gruppi","Grupos","Grupy","Grup","समूह","群组","グループ","그룹","Guruhlar","Топтар","Групы","Qruplar","Nhóm","กลุ่ม","Groepen","Skupiny","Grupuri","קבוצות"
+    });
+    M.put("ad_channels",new String[]{
+      "Channels","Канали","Каналы","القنوات","کانال‌ها","Kanallar","Kanäle","Chaînes","Canales","Canali","Canais","Kanały","Saluran","चैनल","频道","チャンネル","채널","Kanallar","Арналар","Каналы","Kanallar","Kênh","ช่อง","Kanalen","Kanály","Canale","ערוצים"
+    });
+    M.put("fwd_cap_title",new String[]{
+      "Media captions","Опис до медіа","Описание к медиа","وصف الوسائط","توضیحات رسانه","Medya açıklaması","Medien-Text","Légendes média","Descripción media","Didascalie media","Legendas de mídia","Opisy mediów","Keterangan media","मीडिया कैप्शन","媒体说明","メディアの説明","미디어 설명","Media izohi","Медиа сипаттамасы","Апісанне да медыя","Media açıqlaması","Chú thích media","คำอธิบายสื่อ","Mediabijschriften","Popisky médií","Descrieri media","כיתובי מדיה"
+    });
+    M.put("fwd_cap_msg",new String[]{
+      "Messages will be sent cleanly without \"Forwarded from\". Keep media captions?","Повідомлення перешлються чисто без «Переслано від». Залишити опис до медіа?","Сообщения перешлются чисто без «Переслано от». Оставить описание к медиа?","سيتم الإرسال بدون «معاد توجيهه». الاحتفاظ بوصف الوسائط؟","پیام‌ها بدون نام فرستنده ارسال می‌شوند. توضیحات رسانه بماند؟","Mesajlar gönderen olmadan iletilecek. Medya açıklamaları kalsın mı?","Nachrichten werden ohne Autor weitergeleitet. Medien-Text behalten?","Envoi sans l'auteur. Garder les légendes des médias ?","Se enviará sin autor. ¿Mantener la descripción de los medios?","Invio senza autore. Mantenere le didascalie dei media?","Envio sem autor. Manter legendas das mídias?","Wysyłka bez autora. Zachować opisy mediów?","Pesan dikirim tanpa pengirim. Pertahankan keterangan media?","संदेश बिना लेखक के भेजे जाएंगे। मीडिया कैप्शन रखें?","将不显示转发来源。是否保留媒体说明文字？","転送元なしで送信します。メディアの説明を残しますか？","작성자 표시 없이 전달됩니다. 미디어 설명을 유지할까요?","Xabarlar muallifsiz yuboriladi. Media izohlari qolsinmi?","Хабарлар авторсыз жіберіледі. Медиа сипаттамасы қалсын ба?","Паведамленні прыйдуць без аўтара. Пакінуць апісанне да медыя?","Mesajlar müəllifsiz göndəriləcək. Media açıqlaması qalsın?","Tin nhắn sẽ gửi sạch không hiện nguồn. Giữ lại chú thích media?","ข้อความจะถูกส่งแบบไม่แสดงผู้ส่ง ต้องการเก็บคำอธิบายสื่อหรือไม่?","Berichten worden zonder afzender verzonden. Bijschriften behouden?","Zprávy se odešlou bez autora. Ponechat popisky médií?","Mesajele se trimit fără autor. Păstrezi descrierile media?","ההודעות יישלחו ללא שם שולח. לשמור כיתובי מדיה?"
+    });
+    M.put("fwd_keep_cap",new String[]{
+      "Keep captions","Залишити опис","Оставить описание","إبقاء الوصف","نگه داشتن","Açıklama kalsın","Text behalten","Garder","Con descripción","Mantieni","Manter","Z opisem","Simpan teks","कैप्शन रखें","保留说明","説明を残す","설명 유지","Izoh bilan","Сипаттамамен","З апісаннем","Açıqlama ilə","Giữ chú thích","เก็บคำอธิบาย","Met tekst","S popiskem","Cu descriere","שמור כיתוב"
+    });
+    M.put("fwd_drop_cap",new String[]{
+      "No captions","Без опису","Без описания","بدون وصف","بدون توضیح","Açıklamasız","Ohne Text","Sans légende","Sin descripción","Senza","Sem legenda","Bez opisu","Tanpa teks","बिना कैप्शन","无说明","説明なし","설명 없음","Izohsiz","Сипаттамасыз","Без апісання","Açıqlamasız","Không chú thích","ไม่มีคำอธิบาย","Zonder tekst","Bez popisku","Fără descriere","ללא כיתוב"
+    });
+    M.put("ad_ttl_saved",new String[]{
+      "View-once media saved","Збережено одноразове медіа","Сохранено одноразовое медиа","تم حفظ وسائط العرض مرة واحدة","رسانه یک‌بارمصرف ذخیره شد","Tek seferlik medya kaydedildi","Einmal-Medium gespeichert","Média éphémère enregistré","Media efímero guardado","Media effimero salvato","Mídia única salva","Zapisano media jednorazowe","Media sekali lihat disimpan","एक बार देखने वाला मीडिया सहेजा गया","已保存阅后即焚媒体","一度きりメディアを保存","일회성 미디어 저장됨","Bir martalik media saqlandi","Бір реттік медиа сақталды","Захавана аднаразовае медыя","Bir dəfəlik media saxlandı","Đã lưu media xem một lần","บันทึกสื่อดูครั้งเดียวแล้ว","Eenmalige media opgeslagen","Jednorázové médium uloženo","Media unică salvată","מדיה חד-פעמית נשמרה"
+    });
   }
 
   public static String lang(){
@@ -168,4 +196,3 @@ public class DrgLang {
     return !sr.isEmpty()&&l.equals(sr.toLowerCase(Locale.ROOT).trim());
   }
 }
-// === КІНЕЦЬ ФАЙЛУ ===
