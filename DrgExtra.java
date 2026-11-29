@@ -58,6 +58,12 @@ public class DrgExtra {
 
   // ===== 2. ANTI-DELETE 3 FOLDERS (Private / Groups / Channels) =====
 
+  private static boolean isRealPrivateUser(TLRPC.User u, long me) {
+    if (u == null) return false;
+    if (u.id <= 0 || u.id == me || u.id == 777000 || u.id == 333000 || u.id == 42777 || u.id == 424000) return false;
+    return !u.self && !u.bot && !u.deleted && !u.support;
+  }
+
   public static boolean isBroadcastChannel(int a, long did) {
     if (did >= 0) return false;
     try {
@@ -75,10 +81,18 @@ public class DrgExtra {
 
   public static int countAntiDelByFolder(int a, int folder) {
     int cnt = 0;
+    long me = 0;
+    try { me = UserConfig.getInstance(a).getClientUserId(); } catch (Throwable ignored) {}
+    MessagesController mc = MessagesController.getInstance(a);
     for (String ws : new ArrayList<>(DrgPluginManager.antiDelWatched(a))) {
       try {
         long did = Long.parseLong(ws);
-        if (did != 0 && folderForDialog(a, did) == folder) cnt++;
+        if (did == 0 || folderForDialog(a, did) != folder) continue;
+        if (folder == FOLDER_PRIVATE) {
+          TLRPC.User u = mc.getUser(did);
+          if (u != null && !isRealPrivateUser(u, me)) continue;
+        }
+        cnt++;
       } catch (Throwable ignored) {}
     }
     return cnt;
@@ -91,14 +105,19 @@ public class DrgExtra {
     MessagesController mc = MessagesController.getInstance(a);
 
     if (currentDid != 0 && currentDid != me && currentDid != 777000 && folderForDialog(a, currentDid) == folder) {
-      ids.add(currentDid);
+      if (folder != FOLDER_PRIVATE || isRealPrivateUser(mc.getUser(currentDid), me)) {
+        ids.add(currentDid);
+      }
     }
     for (String ws : new ArrayList<>(DrgPluginManager.antiDelWatched(a))) {
       try {
         long wId = Long.parseLong(ws);
-        if (wId != 0 && wId != me && wId != 777000 && !ids.contains(wId) && folderForDialog(a, wId) == folder) {
-          ids.add(wId);
+        if (wId == 0 || wId == me || wId == 777000 || ids.contains(wId) || folderForDialog(a, wId) != folder) continue;
+        if (folder == FOLDER_PRIVATE) {
+          TLRPC.User wu = mc.getUser(wId);
+          if (wu != null && !isRealPrivateUser(wu, me)) continue;
         }
+        ids.add(wId);
       } catch (Throwable ignored) {}
     }
     ArrayList<TLRPC.Dialog> dls = mc.allDialogs;
@@ -108,7 +127,7 @@ public class DrgExtra {
         if (folderForDialog(a, d.id) != folder) continue;
         if (d.id > 0) {
           TLRPC.User u = mc.getUser(d.id);
-          if (u != null && !u.self && !u.deleted) {
+          if (isRealPrivateUser(u, me)) {
             ids.add(d.id);
             if (ids.size() >= 70) break;
           }
@@ -128,7 +147,7 @@ public class DrgExtra {
           for (TLRPC.TL_contact c : contacts) {
             if (c == null || c.user_id <= 0 || c.user_id == me || ids.contains(c.user_id)) continue;
             TLRPC.User u = mc.getUser(c.user_id);
-            if (u != null && !u.self && !u.deleted) {
+            if (isRealPrivateUser(u, me)) {
               ids.add(c.user_id);
               if (ids.size() >= 70) break;
             }
