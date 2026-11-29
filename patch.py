@@ -573,3 +573,61 @@ patch("messenger/MessagesController.java", r"(private\s+void\s+updateInterfaceWi
 patch("messenger/MessagesController.java", r"(public\s+void\s+deleteMessagesByPush\s*\([^)]*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgPluginManager.isAntiDelete(currentAccount)) return;")
 patch("messenger/NotificationsService.java", r"(public\s+void\s+onCreate\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("notif_svc_onCreate"); org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
 patch("messenger/NotificationsService.java", r"(public\s+int\s+onStartCommand\s*\([^)]*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
+
+# === DrgBypass: зняття noforwards + FLAG_SECURE ===
+def patch_noforwards_reads(rel):
+  p = J + rel
+  if not os.path.exists(p): return 0
+  with open(p, "r", encoding="utf-8") as f: s = f.read()
+  if "&& !org.telegram.messenger.DrgExtra.isBypassProtect()" in s: return 0
+  pat = re.compile(r"(?<![.)\w])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(noforwards|noforwards_peer_enabled)\b(?!\s*(?:=(?!=)|[|&^]=|\())")
+  out, i, n, cnt = [], 0, len(s), 0
+  in_str = in_chr = in_lc = in_bc = esc = False
+  seg_start = 0
+  def flush_code(end_idx):
+    nonlocal cnt
+    if end_idx <= seg_start: return
+    chunk = s[seg_start:end_idx]
+    chunk2, k = pat.subn(r"(\1.\2 && !org.telegram.messenger.DrgExtra.isBypassProtect())", chunk)
+    cnt += k
+    out.append(chunk2)
+  while i < n:
+    ch, nx = s[i], (s[i + 1] if i + 1 < n else "")
+    if in_lc:
+      if ch == "\n": in_lc = False; out.append(s[seg_start:i + 1]); seg_start = i + 1
+      i += 1
+    elif in_bc:
+      if ch == "*" and nx == "/": in_bc = False; out.append(s[seg_start:i + 2]); seg_start = i + 2; i += 2
+      else: i += 1
+    elif in_str:
+      if esc: esc = False
+      elif ch == "\\": esc = True
+      elif ch == '"': in_str = False; out.append(s[seg_start:i + 1]); seg_start = i + 1
+      i += 1
+    elif in_chr:
+      if esc: esc = False
+      elif ch == "\\": esc = True
+      elif ch == "'": in_chr = False; out.append(s[seg_start:i + 1]); seg_start = i + 1
+      i += 1
+    else:
+      if ch == "/" and nx == "/": flush_code(i); seg_start = i; in_lc = True; i += 2
+      elif ch == "/" and nx == "*": flush_code(i); seg_start = i; in_bc = True; i += 2
+      elif ch == '"': flush_code(i); seg_start = i; in_str = True; i += 1
+      elif ch == "'": flush_code(i); seg_start = i; in_chr = True; i += 1
+      else: i += 1
+  if not (in_lc or in_bc or in_str or in_chr): flush_code(n)
+  else: out.append(s[seg_start:n])
+  if cnt > 0:
+    with open(p, "w", encoding="utf-8") as f: f.write("".join(out))
+  return cnt
+
+nf_log = {}
+for rel_nf in ["ui/ChatActivity.java", "ui/PhotoViewer.java", "ui/DialogsActivity.java", "ui/Components/SharedMediaLayout.java", "ui/Stories/StoryViewer.java", "messenger/MessageObject.java", "messenger/MessagesController.java"]:
+  c = patch_noforwards_reads(rel_nf)
+  if c > 0: nf_log[rel_nf] = c
+patch("messenger/MessagesController.java", r"((?:public|protected|private)\s+(?:static\s+)?boolean\s+is\w*NoForwards\s*\([^)]*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgExtra.isBypassProtect()) return false;", 0)
+patch("messenger/MessageObject.java", r"((?:public|protected|private)\s+(?:static\s+)?boolean\s+(?:is\w*NoForwards|isFo?r?wardingRestricted)\s*\([^)]*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgExtra.isBypassProtect()) return false;", 0)
+for rel_sec in ["ui/ChatActivity.java", "ui/PhotoViewer.java", "ui/SecretMediaViewer.java", "ui/Stories/StoryViewer.java", "ui/LaunchActivity.java", "messenger/AndroidUtilities.java"]:
+  patch(rel_sec, r"\.addFlags\s*\(\s*(?:android\.view\.)?WindowManager\.LayoutParams\.FLAG_SECURE\s*\)", ".addFlags(org.telegram.messenger.DrgExtra.flagSecure())", 0)
+  patch(rel_sec, r"\.setFlags\s*\(\s*(?:android\.view\.)?WindowManager\.LayoutParams\.FLAG_SECURE\s*,\s*(?:android\.view\.)?WindowManager\.LayoutParams\.FLAG_SECURE\s*\)", ".setFlags(org.telegram.messenger.DrgExtra.flagSecure(), android.view.WindowManager.LayoutParams.FLAG_SECURE)", 0)
+print("[DrgBypass] noforwards patched:", nf_log)
