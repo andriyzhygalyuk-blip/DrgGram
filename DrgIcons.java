@@ -27,6 +27,11 @@ public class DrgIcons {
   public static final int CHEVRON_RIGHT = 17;
   public static final int CHECK = 18;
 
+  public static final int BYPASS_PROTECT = 19;
+  public static final int FOLDER_PRIVATE = 20;
+  public static final int FOLDER_GROUPS = 21;
+  public static final int FOLDER_CHANNELS = 22;
+
   public static View makeSwitchView(Context ctx, boolean initialOn) {
     final View v = new View(ctx);
     v.setTag(Boolean.valueOf(initialOn));
@@ -302,6 +307,50 @@ public class DrgIcons {
             c.drawPath(path, p);
             break;
           }
+          case BYPASS_PROTECT: {
+            // Unlocked padlock
+            c.drawRoundRect(new RectF(cx - r * 0.68f, cy - r * 0.14f, cx + r * 0.68f, cy + r * 0.84f), r * 0.2f, r * 0.2f, p);
+            path.moveTo(cx - r * 0.42f, cy - r * 0.14f);
+            path.lineTo(cx - r * 0.42f, cy - r * 0.44f);
+            path.cubicTo(cx - r * 0.42f, cy - r * 0.94f, cx + r * 0.46f, cy - r * 0.94f, cx + r * 0.46f, cy - r * 0.44f);
+            c.drawPath(path, p);
+            c.drawCircle(cx, cy + r * 0.34f, r * 0.12f, fillP);
+            break;
+          }
+          case FOLDER_PRIVATE: {
+            // Single person
+            c.drawCircle(cx, cy - r * 0.34f, r * 0.34f, p);
+            path.moveTo(cx - r * 0.72f, cy + r * 0.78f);
+            path.cubicTo(cx - r * 0.72f, cy + r * 0.22f, cx + r * 0.72f, cy + r * 0.22f, cx + r * 0.72f, cy + r * 0.78f);
+            c.drawPath(path, p);
+            break;
+          }
+          case FOLDER_GROUPS: {
+            // Two people
+            c.drawCircle(cx - r * 0.26f, cy - r * 0.3f, r * 0.28f, p);
+            path.moveTo(cx - r * 0.82f, cy + r * 0.72f);
+            path.cubicTo(cx - r * 0.82f, cy + r * 0.24f, cx + r * 0.3f, cy + r * 0.24f, cx + r * 0.3f, cy + r * 0.72f);
+            c.drawCircle(cx + r * 0.38f, cy - r * 0.24f, r * 0.22f, p);
+            path.moveTo(cx + r * 0.26f, cy + r * 0.22f);
+            path.cubicTo(cx + r * 0.62f, cy + r * 0.24f, cx + r * 0.86f, cy + r * 0.44f, cx + r * 0.86f, cy + r * 0.72f);
+            c.drawPath(path, p);
+            break;
+          }
+          case FOLDER_CHANNELS: {
+            // Megaphone
+            path.moveTo(cx - r * 0.78f, cy - r * 0.16f);
+            path.lineTo(cx - r * 0.3f, cy - r * 0.16f);
+            path.lineTo(cx + r * 0.56f, cy - r * 0.68f);
+            path.lineTo(cx + r * 0.56f, cy + r * 0.52f);
+            path.lineTo(cx - r * 0.3f, cy + r * 0.16f);
+            path.lineTo(cx - r * 0.78f, cy + r * 0.16f);
+            path.close();
+            path.moveTo(cx - r * 0.44f, cy + r * 0.16f);
+            path.lineTo(cx - r * 0.28f, cy + r * 0.78f);
+            c.drawPath(path, p);
+            c.drawArc(new RectF(cx + r * 0.48f, cy - r * 0.4f, cx + r * 0.92f, cy + r * 0.24f), -55, 110, false, p);
+            break;
+          }
           case CHECK:
           default: {
             path.moveTo(cx - r * 0.6f, cy);
@@ -321,4 +370,3 @@ public class DrgIcons {
     };
   }
 }
-// === КІНЕЦЬ ФАЙЛУ ===
