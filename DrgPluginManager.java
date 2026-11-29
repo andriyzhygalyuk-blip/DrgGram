@@ -382,7 +382,7 @@ public class DrgPluginManager {
     }catch(Throwable ignored){}
   }
   public static void playIntroSound(final boolean force){long now=System.currentTimeMillis();if(now-lastIntroPlayMs<5000L)return;if(introPlayer!=null){try{if(introPlayer.isPlaying())return;}catch(Throwable ignored){}}if(!force&&gsp().getBoolean("intro_asset_v8",false))return;lastIntroPlayMs=now;new Thread(()->{try{Context c=ApplicationLoader.applicationContext;File f=new File(c.getCacheDir(),"drg_intro_v8.mp3");InputStream is=null;try{is=c.getAssets().open("drg_intro.mp3");}catch(Throwable t1){int rid=c.getResources().getIdentifier("drg_intro","raw",c.getPackageName());if(rid!=0)is=c.getResources().openRawResource(rid);}if(is==null)return;try(FileOutputStream fos=new FileOutputStream(f)){byte[] buf=new byte[8192];int r;while((r=is.read(buf))!=-1)fos.write(buf,0,r);}finally{try{is.close();}catch(Throwable ignored){}}if(f.length()<=64)return;gsp().edit().putBoolean("intro_asset_v8",true).apply();H.post(()->{try{if(introPlayer!=null){try{if(introPlayer.isPlaying())return;introPlayer.release();}catch(Throwable ignored){}introPlayer=null;}AudioManager am=(AudioManager)c.getSystemService(Context.AUDIO_SERVICE);if(am!=null&&am.getStreamVolume(AudioManager.STREAM_MUSIC)==0)am.setStreamVolume(AudioManager.STREAM_MUSIC,Math.max(1,am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)/3),0);FileInputStream fis=new FileInputStream(f);MediaPlayer mp=new MediaPlayer();introPlayer=mp;if(Build.VERSION.SDK_INT>=21)mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());mp.setDataSource(fis.getFD());fis.close();mp.setVolume(1f,1f);mp.setOnCompletionListener(m->{try{m.release();}catch(Throwable ignored){}if(introPlayer==m)introPlayer=null;});mp.prepare();mp.start();}catch(Throwable ignored){}});}catch(Throwable ignored){}}).start();}
-  private static void syncIntroViewsNow(View root){try{if(root==null)return;List<View> all=new ArrayList<>();collectViews(root,all);View animV=null;for(View v:all){if(v instanceof TextView){TextView tv=(TextView)v;CharSequence cs=tv.getText();if(cs!=null&&cs.toString().contains("Telegram"))tv.setText(AndroidUtilities.replaceTags(cs.toString().replace("Telegram","**DrgGram**")));}else if(v instanceof TextureView||v instanceof SurfaceView||v.getClass().getSimpleName().contains("RLottie")||v.getClass().getSimpleName().contains("Intro")){animV=v;v.setAlpha(0f);v.setVisibility(View.INVISIBLE);}}if(animV!=null&&animV.getParent() instanceof ViewGroup){ViewGroup p=(ViewGroup)animV.getParent();if(p.findViewWithTag("drg_intro_logo")==null){ImageView iv=new ImageView(p.getContext());iv.setTag("drg_intro_logo");iv.setImageResource(R.drawable.drg_intro_clean);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);int sz=AndroidUtilities.dp(150);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER_HORIZONTAL);if(animV.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)lp.topMargin=((ViewGroup.MarginLayoutParams)animV.getLayoutParams()).topMargin;p.addView(iv,lp);}}}catch(Throwable ignored){}}
+  private static void syncIntroViewsNow(View root){try{if(root==null)return;DrgProxy.attachIntroProxyButton(root);List<View> all=new ArrayList<>();collectViews(root,all);View animV=null;for(View v:all){if(v instanceof TextView){TextView tv=(TextView)v;CharSequence cs=tv.getText();if(cs!=null&&cs.toString().contains("Telegram"))tv.setText(AndroidUtilities.replaceTags(cs.toString().replace("Telegram","**DrgGram**")));}else if(v instanceof TextureView||v instanceof SurfaceView||v.getClass().getSimpleName().contains("RLottie")||v.getClass().getSimpleName().contains("Intro")){animV=v;v.setAlpha(0f);v.setVisibility(View.INVISIBLE);}}if(animV!=null&&animV.getParent() instanceof ViewGroup){ViewGroup p=(ViewGroup)animV.getParent();if(p.findViewWithTag("drg_intro_logo")==null){ImageView iv=new ImageView(p.getContext());iv.setTag("drg_intro_logo");iv.setImageResource(R.drawable.drg_intro_clean);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);int sz=AndroidUtilities.dp(150);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER_HORIZONTAL);if(animV.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)lp.topMargin=((ViewGroup.MarginLayoutParams)animV.getLayoutParams()).topMargin;p.addView(iv,lp);}}}catch(Throwable ignored){}}
   public static void applyIntroLogoOverlay(final View root){if(root==null)return;syncIntroViewsNow(root);playIntroSound(true);final Runnable syncIntro=new Runnable(){@Override public void run(){try{if(!root.isAttachedToWindow())return;syncIntroViewsNow(root);H.postDelayed(this,150);}catch(Throwable ignored){}}};H.postDelayed(syncIntro,16);}
   public static void onLaunchResume(final Context ctx){playIntroSound(false);if(ctx instanceof Activity)currentRootView=((Activity)ctx).getWindow().getDecorView();H.postDelayed(()->{startupUiReady=true;startWatcher();pauseInactiveAccountsSafe();syncDocChannelAndJoinAll(true);},2400L);}
   public static void onDialogsResume(){inChatScreen=false;H.postDelayed(()->{startupUiReady=true;startWatcher();pauseInactiveAccountsSafe();},600L);}
@@ -1217,6 +1217,14 @@ public class DrgPluginManager {
     BackupImageView av=new BackupImageView(ctx);
     av.setRoundRadius(AndroidUtilities.dp(14));
     AvatarDrawable ad=new AvatarDrawable();
+    try{
+      if(id>0&&id==UserConfig.getInstance(a).getClientUserId()){
+        int savedType=AvatarDrawable.class.getField("AVATAR_TYPE_SAVED").getInt(null);
+        ad.getClass().getMethod("setAvatarType",int.class).invoke(ad,savedType);
+        av.setImageDrawable(ad);
+        return av;
+      }
+    }catch(Throwable ignored){}
     MessagesController mc=MessagesController.getInstance(a);
     if(id>0){
       TLRPC.User u=mc.getUser(id);
@@ -1254,13 +1262,13 @@ public class DrgPluginManager {
       else if(hostLayout!=null){List<View> all=new ArrayList<>();collectViews(hostLayout,all);for(View v:all)if(v instanceof ActionBarMenuSubItem&&v.getParent() instanceof ViewGroup){target=(ViewGroup)v.getParent();break;}}
       if(target==null)return;
       final ViewGroup box=target;
-      final List<View> origItems=new ArrayList<>(),mainItems=new ArrayList<>(),ghostItems=new ArrayList<>(),voiceItems=new ArrayList<>(),radarItems=new ArrayList<>(),antiDelItems=new ArrayList<>(),antiDelListItems=new ArrayList<>();
+      final List<View> origItems=new ArrayList<>(),mainItems=new ArrayList<>(),ghostItems=new ArrayList<>(),voiceItems=new ArrayList<>(),radarItems=new ArrayList<>(),antiDelItems=new ArrayList<>(),antiDelListItems=new ArrayList<>(),fwdItems=new ArrayList<>();
       for(int i=box.getChildCount()-1;i>=0;i--){
         View ch=box.getChildAt(i);
         if("drg_in_item".equals(ch.getTag()))box.removeViewAt(i);
         else if(ch.getVisibility()==View.VISIBLE){origItems.add(ch);ch.setVisibility(View.GONE);}
       }
-      final int[] page={0}; // 0=MAIN, 1=GHOST, 2=VOICE, 3=RADAR, 4=ANTIDEL_FOLDERS, 5=ANTIDEL_LIST
+      final int[] page={0}; // 0=MAIN, 1=GHOST, 2=VOICE, 3=RADAR, 4=ANTIDEL_FOLDERS, 5=ANTIDEL_LIST, 6=FWD_TARGETS
 
       final Runnable syncPages=()->{
         for(View v:mainItems)v.setVisibility(page[0]==0?View.VISIBLE:View.GONE);
@@ -1269,6 +1277,7 @@ public class DrgPluginManager {
         for(View v:radarItems)v.setVisibility(page[0]==3?View.VISIBLE:View.GONE);
         for(View v:antiDelItems)v.setVisibility(page[0]==4?View.VISIBLE:View.GONE);
         for(View v:antiDelListItems)v.setVisibility(page[0]==5?View.VISIBLE:View.GONE);
+        for(View v:fwdItems)v.setVisibility(page[0]==6?View.VISIBLE:View.GONE);
         scrollHostToTop(box);
         box.requestLayout();
         if(hostLayout!=null)hostLayout.requestLayout();
@@ -1288,12 +1297,11 @@ public class DrgPluginManager {
       iGhost.setOnClickListener(v->{page[0]=1;syncPages.run();});
       box.addView(iGhost);mainItems.add(iGhost);
 
-      // 2. Forward chat (Clean no-author + media caption choice)
-      ActionBarMenuSubItem iFwd=new ActionBarMenuSubItem(ctx,false,false,fRp);
+      // 2. Forward chat (Native SwipeBack target picker with avatars)
+      final ActionBarMenuSubItem iFwd=new ActionBarMenuSubItem(ctx,false,false,fRp);
       iFwd.setTag("drg_in_item");
       iFwd.setTextAndIcon(DrgLang.get("pl_fwd"),0,DrgIcons.makeSvg(DrgIcons.FORWARD_CHAT,Color.WHITE));
-      styleSubRow(iFwd,null,0,0);
-      iFwd.setOnClickListener(v->{dismissAll.run();if(did!=0)DrgExtra.pickForwardTarget(ctx,a,did);});
+      styleSubRow(iFwd,makeChevronView(ctx),18,18);
       box.addView(iFwd);mainItems.add(iFwd);
 
       // 3. Bypass protect ("Зняти захист", ON by default)
@@ -1396,6 +1404,50 @@ public class DrgPluginManager {
       styleSubRow(iLog,null,0,0);
       iLog.setOnClickListener(v->{dismissAll.run();String l=sp(a).getString("log","");new AlertDialog.Builder(safeDialogCtx(ctx)).setTitle(DrgLang.get("pl_log")).setMessage(l.isEmpty()?tr("Порожньо","Пусто","Empty"):l).setPositiveButton("OK",null).setNeutralButton(tr("Очистити","Очистить","Clear"),(d,w2)->sp(a).edit().putString("log","").apply()).show();});
       box.addView(iLog);mainItems.add(iLog);
+
+      // Forward chat target picker submenu (with round avatars, like Online Radar)
+      iFwd.setOnClickListener(v->{
+        if(did==0)return;
+        for(View fv:fwdItems)box.removeView(fv);
+        fwdItems.clear();
+        List<Long> targets=DrgExtra.collectForwardTargets(a,did);
+        if(targets.isEmpty()){
+          ActionBarMenuSubItem empty=new ActionBarMenuSubItem(ctx,false,true,fRp);
+          empty.setTag("drg_in_item");
+          empty.setTextAndIcon(DrgLang.get("antidel_empty"),0,DrgIcons.makeSvg(DrgIcons.FORWARD_CHAT,Color.WHITE));
+          styleSubRow(empty,null,0,0);
+          box.addView(empty);fwdItems.add(empty);
+        }else{
+          for(int i=0;i<targets.size();i++){
+            final long targetDid=targets.get(i);
+            final String title=DrgExtra.forwardTargetTitle(a,targetDid);
+            final ActionBarMenuSubItem fSub=new ActionBarMenuSubItem(ctx,false,i==targets.size()-1,fRp);
+            fSub.setTag("drg_in_item");
+            fSub.setTextAndIcon(title,0,DrgIcons.makeTransparentIcon());
+            for(int c=0;c<fSub.getChildCount();c++){
+              View ch=fSub.getChildAt(c);
+              if(ch instanceof ImageView&&!"drg_right_acc".equals(ch.getTag())){
+                ch.setVisibility(View.INVISIBLE);
+                break;
+              }
+            }
+            BackupImageView av=makeDialogAvatar(ctx,a,targetDid,title);
+            FrameLayout.LayoutParams alp=new FrameLayout.LayoutParams(AndroidUtilities.dp(28),AndroidUtilities.dp(28),Gravity.START|Gravity.CENTER_VERTICAL);
+            if(Build.VERSION.SDK_INT>=17)alp.setMarginStart(AndroidUtilities.dp(12));
+            alp.leftMargin=AndroidUtilities.dp(12);
+            fSub.addView(av,alp);
+
+            styleSubRow(fSub,null,0,0,54);
+            fSub.setOnClickListener(rv->{
+              dismissAll.run();
+              DrgExtra.askCaptionModeAndStart(ctx,a,did,targetDid);
+            });
+            box.addView(fSub);fwdItems.add(fSub);
+          }
+        }
+        page[0]=6;
+        syncPages.run();
+      });
 
       // Ghost submenu (6 items)
       final String[] gKeys={"gh_msg","gh_stories","gh_online","gh_typing","gh_offline","gh_interact"};
