@@ -217,6 +217,12 @@ public class DrgProxy {
     showQuickProxyDialog(ctx);
   }
 
+  private static String proxyHost(Object p){return pStr(p,"address","host","ip","server");}
+  private static int proxyPort(Object p){return pInt(p,"port");}
+  private static String proxySecret(Object p){return pStr(p,"secret");}
+  private static String proxyUser(Object p){return pStr(p,"username","user");}
+  private static String proxyPass(Object p){return pStr(p,"password","pass");}
+
   private static void showQuickProxyDialog(final Context rawCtx){
     try{
       final Context ctx=DrgPluginManager.safeDialogCtx(rawCtx);
@@ -226,8 +232,9 @@ public class DrgProxy {
       final List<String> labels=new ArrayList<>();
       for(SharedConfig.ProxyInfo p:list){
         boolean active=enabled&&p==SharedConfig.currentProxy;
-        String kind=(p.secret!=null&&!p.secret.isEmpty())?"MTProto":"SOCKS5";
-        labels.add((active?"✓ ":"")+p.address+":"+p.port+" ("+kind+")");
+        String sec=proxySecret(p);
+        String kind=(sec!=null&&!sec.isEmpty())?"MTProto":"SOCKS5";
+        labels.add((active?"✓ ":"")+proxyHost(p)+":"+proxyPort(p)+" ("+kind+")");
       }
       String title=tgStr("ProxySettings","Проксі","Прокси","Proxy");
       String addTxt=tgStr("AddProxy","Додати проксі","Добавить прокси","Add Proxy");
@@ -242,7 +249,7 @@ public class DrgProxy {
         b.setItems(labels.toArray(new String[0]),(d,ix)->{
           SharedConfig.ProxyInfo chosen=list.get(ix);
           applyProxyConfig(chosen,true);
-          DrgPluginManager.toast(DrgPluginManager.tr("Проксі увімкнено: ","Прокси включён: ","Proxy enabled: ")+chosen.address+":"+chosen.port);
+          DrgPluginManager.toast(DrgPluginManager.tr("Проксі увімкнено: ","Прокси включён: ","Proxy enabled: ")+proxyHost(chosen)+":"+proxyPort(chosen));
         });
       }
       b.setPositiveButton(addTxt,(d,w)->showAddQuickProxyDialog(ctx));
@@ -306,7 +313,7 @@ public class DrgProxy {
           return;
         }
         addAndEnableProxy(pi);
-        DrgPluginManager.toast(DrgPluginManager.tr("Проксі підключено: ","Прокси подключён: ","Proxy connected: ")+pi.address+":"+pi.port);
+        DrgPluginManager.toast(DrgPluginManager.tr("Проксі підключено: ","Прокси подключён: ","Proxy connected: ")+proxyHost(pi)+":"+proxyPort(pi));
       });
       b.setNegativeButton(tgStr("Cancel","Скасувати","Отмена","Cancel"),null);
       b.show();
@@ -350,11 +357,105 @@ public class DrgProxy {
     }
   }
 
+  private static Object buildProxySettingsObj(Class<?> psCls,String addr,int port,String user,String pass,String secret){
+    if(psCls==null)return null;
+    String u=user!=null?user:"",pw=pass!=null?pass:"",sc=secret!=null?secret:"";
+    // 1. Direct constructors on psCls
+    for(Constructor<?> c:psCls.getDeclaredConstructors()){
+      try{
+        c.setAccessible(true);
+        Class<?>[] pt=c.getParameterTypes();
+        if(pt.length==5&&pt[0]==String.class&&pt[1]==int.class&&pt[2]==String.class&&pt[3]==String.class&&pt[4]==String.class){
+          return c.newInstance(addr,port,u,pw,sc);
+        }
+      }catch(Throwable ignored){}
+    }
+    // 2. Static factory methods on psCls (e.g., mtproto / socks5 / of / create)
+    boolean isMt=!sc.isEmpty();
+    for(Method m:psCls.getDeclaredMethods()){
+      if(!Modifier.isStatic(m.getModifiers())||!psCls.isAssignableFrom(m.getReturnType()))continue;
+      String mn=m.getName().toLowerCase(Locale.US);
+      Class<?>[] pt=m.getParameterTypes();
+      try{
+        m.setAccessible(true);
+        if(pt.length==5&&pt[0]==String.class&&pt[1]==int.class&&pt[2]==String.class&&pt[3]==String.class&&pt[4]==String.class){
+          return m.invoke(null,addr,port,u,pw,sc);
+        }
+        if(isMt&&pt.length==3&&pt[0]==String.class&&pt[1]==int.class&&pt[2]==String.class&&(mn.contains("mtproto")||mn.contains("secret")||mn.contains("create")||mn.contains("of"))){
+          return m.invoke(null,addr,port,sc);
+        }
+        if(!isMt&&pt.length==4&&pt[0]==String.class&&pt[1]==int.class&&pt[2]==String.class&&pt[3]==String.class&&(mn.contains("socks")||mn.contains("create")||mn.contains("of"))){
+          return m.invoke(null,addr,port,u,pw);
+        }
+      }catch(Throwable ignored){}
+    }
+    // 3. Nested subclasses (e.g., ProxySettings$Mtproto / ProxySettings$Socks5)
+    for(Class<?> sub:psCls.getDeclaredClasses()){
+      if(!psCls.isAssignableFrom(sub))continue;
+      String sn=sub.getSimpleName().toLowerCase(Locale.US);
+      for(Constructor<?> c:sub.getDeclaredConstructors()){
+        try{
+          c.setAccessible(true);
+          Class<?>[] pt=c.getParameterTypes();
+          if(isMt&&sn.contains("mtproto")&&pt.length==3&&pt[0]==String.class&&pt[1]==int.class&&pt[2]==String.class){
+            return c.newInstance(addr,port,sc);
+          }
+          if(!isMt&&sn.contains("socks")&&pt.length==4&&pt[0]==String.class&&pt[1]==int.class&&pt[2]==String.class&&pt[3]==String.class){
+            return c.newInstance(addr,port,u,pw);
+          }
+        }catch(Throwable ignored){}
+      }
+    }
+    // 4. Fallback 3-arg / 4-arg constructors directly on psCls
+    for(Constructor<?> c:psCls.getDeclaredConstructors()){
+      try{
+        c.setAccessible(true);
+        Class<?>[] pt=c.getParameterTypes();
+        if(isMt&&pt.length==3&&pt[0]==String.class&&pt[1]==int.class&&pt[2]==String.class){
+          return c.newInstance(addr,port,sc);
+        }
+        if(!isMt&&pt.length==4&&pt[0]==String.class&&pt[1]==int.class&&pt[2]==String.class&&pt[3]==String.class){
+          return c.newInstance(addr,port,u,pw);
+        }
+      }catch(Throwable ignored){}
+    }
+    return null;
+  }
+
   private static SharedConfig.ProxyInfo createProxyInfo(String addr,int port,String user,String pass,String secret){
-    try{
-      Constructor<SharedConfig.ProxyInfo> c=SharedConfig.ProxyInfo.class.getConstructor(String.class,int.class,String.class,String.class,String.class);
-      return c.newInstance(addr,port,user!=null?user:"",pass!=null?pass:"",secret!=null?secret:"");
-    }catch(Throwable ignored){}
+    String u=user!=null?user:"",pw=pass!=null?pass:"",sc=secret!=null?secret:"";
+    // 1. Legacy 5-arg ProxyInfo(address, port, user, pass, secret)
+    for(Constructor<?> c:SharedConfig.ProxyInfo.class.getDeclaredConstructors()){
+      try{
+        c.setAccessible(true);
+        Class<?>[] pt=c.getParameterTypes();
+        if(pt.length==5&&pt[0]==String.class&&pt[1]==int.class&&pt[2]==String.class&&pt[3]==String.class&&pt[4]==String.class){
+          return (SharedConfig.ProxyInfo)c.newInstance(addr,port,u,pw,sc);
+        }
+      }catch(Throwable ignored){}
+    }
+    // 2. Modern ProxyInfo(ProxySettings)
+    for(Constructor<?> c:SharedConfig.ProxyInfo.class.getDeclaredConstructors()){
+      try{
+        c.setAccessible(true);
+        Class<?>[] pt=c.getParameterTypes();
+        if(pt.length==1&&pt[0].getSimpleName().contains("ProxySettings")){
+          Object ps=buildProxySettingsObj(pt[0],addr,port,u,pw,sc);
+          if(ps!=null)return (SharedConfig.ProxyInfo)c.newInstance(ps);
+        }
+      }catch(Throwable ignored){}
+    }
+    // 3. Static factory on ProxyInfo
+    for(Method m:SharedConfig.ProxyInfo.class.getDeclaredMethods()){
+      if(!Modifier.isStatic(m.getModifiers())||m.getReturnType()!=SharedConfig.ProxyInfo.class)continue;
+      try{
+        m.setAccessible(true);
+        Class<?>[] pt=m.getParameterTypes();
+        if(pt.length==5&&pt[0]==String.class&&pt[1]==int.class){
+          return (SharedConfig.ProxyInfo)m.invoke(null,addr,port,u,pw,sc);
+        }
+      }catch(Throwable ignored){}
+    }
     return null;
   }
 
@@ -380,20 +481,21 @@ public class DrgProxy {
         Method m=SharedConfig.class.getMethod("saveProxyList");
         m.invoke(null);
       }catch(Throwable ignored){}
-      String addr=(enable&&p!=null&&p.address!=null)?p.address:"";
-      int port=(enable&&p!=null)?p.port:1080;
-      String user=(enable&&p!=null&&p.username!=null)?p.username:"";
-      String pass=(enable&&p!=null&&p.password!=null)?p.password:"";
-      String sec=(enable&&p!=null&&p.secret!=null)?p.secret:"";
+
+      String addr=(p!=null)?proxyHost(p):"";
+      int port=(p!=null&&proxyPort(p)>0)?proxyPort(p):1080;
+      String user=(p!=null)?proxyUser(p):"";
+      String pass=(p!=null)?proxyPass(p):"";
+      String sec=(p!=null)?proxySecret(p):"";
 
       SharedPreferences.Editor ed=MessagesController.getGlobalMainSettings().edit();
       ed.putBoolean("proxy_enabled",enable);
       if(p!=null){
-        ed.putString("proxy_ip",p.address!=null?p.address:"");
-        ed.putInt("proxy_port",p.port);
-        ed.putString("proxy_user",p.username!=null?p.username:"");
-        ed.putString("proxy_pass",p.password!=null?p.password:"");
-        ed.putString("proxy_secret",p.secret!=null?p.secret:"");
+        ed.putString("proxy_ip",addr);
+        ed.putInt("proxy_port",port);
+        ed.putString("proxy_user",user);
+        ed.putString("proxy_pass",pass);
+        ed.putString("proxy_secret",sec);
       }
       ed.apply();
 
@@ -402,19 +504,21 @@ public class DrgProxy {
         m.invoke(null,enable);
       }catch(Throwable ignored){}
 
-      try{
-        ConnectionsManager.setProxySettings(enable,addr,port,user,pass,sec);
-      }catch(Throwable t2){
-        for(Method m:ConnectionsManager.class.getDeclaredMethods()){
-          if("setProxySettings".equals(m.getName())){
-            Class<?>[] pt=m.getParameterTypes();
-            if(pt.length==6&&pt[0]==boolean.class){
-              m.setAccessible(true);
-              m.invoke(null,enable,addr,port,user,pass,sec);
-              break;
-            }
+      Object settingsObj=(enable&&p!=null)?getSettingsObj(p):null;
+      for(Method m:ConnectionsManager.class.getDeclaredMethods()){
+        if(!"setProxySettings".equals(m.getName()))continue;
+        Class<?>[] pt=m.getParameterTypes();
+        try{
+          m.setAccessible(true);
+          if(pt.length==2&&pt[0]==boolean.class){
+            Object arg=(settingsObj!=null&&pt[1].isInstance(settingsObj))?settingsObj:null;
+            m.invoke(null,enable,arg);
+            break;
+          }else if(pt.length==6&&pt[0]==boolean.class&&pt[1]==String.class&&pt[2]==int.class){
+            m.invoke(null,enable,enable?addr:"",enable?port:1080,enable?user:"",enable?pass:"",enable?sec:"");
+            break;
           }
-        }
+        }catch(Throwable ignored){}
       }
       NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
     }catch(Throwable ignored){}
@@ -875,6 +979,8 @@ public class DrgProxy {
   private static void collect(View v,List<View> out){if(v==null)return;out.add(v);if(v instanceof ViewGroup){ViewGroup vg=(ViewGroup)v;for(int i=0;i<vg.getChildCount();i++)collect(vg.getChildAt(i),out);}}
   private static Object getSettingsObj(Object p){if(p==null)return null;try{for(Field f:p.getClass().getDeclaredFields()){if(f.getType().getSimpleName().contains("ProxySettings")){f.setAccessible(true);Object v=f.get(p);if(v!=null)return v;}}}catch(Throwable ignored){}return p;}
   private static Field findField(Class<?> cls,String n){while(cls!=null&&cls!=Object.class){try{Field f=cls.getDeclaredField(n);f.setAccessible(true);return f;}catch(Throwable ignored){}cls=cls.getSuperclass();}return null;}
+  private static String pStr(Object p,String... nms){if(p==null)return "";for(Object t:new Object[]{p,getSettingsObj(p)}){if(t==null)continue;for(String n:nms){try{Field f=findField(t.getClass(),n);if(f!=null){Object v=f.get(t);if(v instanceof String)return (String)v;}}catch(Throwable ignored){}}}return "";}
+  private static int pInt(Object p,String... nms){if(p==null)return 0;for(Object t:new Object[]{p,getSettingsObj(p)}){if(t==null)continue;for(String n:nms){try{Field f=findField(t.getClass(),n);if(f!=null)return f.getInt(t);}catch(Throwable ignored){}}}return 0;}
   private static long pLong(Object p,String... nms){if(p==null)return 0L;for(Object t:new Object[]{p,getSettingsObj(p)}){if(t==null)continue;for(String n:nms){try{Field f=findField(t.getClass(),n);if(f!=null)return f.getLong(t);}catch(Throwable ignored){}}}return 0L;}
   private static boolean pBool(Object p,String... nms){if(p==null)return false;for(Object t:new Object[]{p,getSettingsObj(p)}){if(t==null)continue;for(String n:nms){try{Field f=findField(t.getClass(),n);if(f!=null)return f.getBoolean(t);}catch(Throwable ignored){}}}return false;}
   private static void pSet(Object p,Object val,String... nms){if(p==null)return;for(Object t:new Object[]{p,getSettingsObj(p)}){if(t==null)continue;for(String n:nms){try{Field f=findField(t.getClass(),n);if(f!=null){f.set(t,val);return;}}catch(Throwable ignored){}}}}
