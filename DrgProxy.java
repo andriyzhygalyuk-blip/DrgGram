@@ -6,15 +6,18 @@ import android.graphics.drawable.*;
 import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
@@ -79,6 +82,342 @@ public class DrgProxy {
     if(Theme.isCurrentThemeDark())return true;
     float lum=(0.299f*Color.red(c)+0.587f*Color.green(c)+0.114f*Color.blue(c))/255f;
     return lum<0.5f;
+  }
+
+  private static int adaptiveShieldColor(){
+    int bg=Theme.getColor(Theme.key_windowBackgroundWhite);
+    return isDarkSurface(bg)?Color.WHITE:0xFF222222;
+  }
+
+  // ===== PRE-LOGIN PROXY BUTTONS (IntroActivity top-left & LoginActivity top-right) =====
+
+  public static void attachIntroProxyButton(final View root){
+    try{
+      if(!(root instanceof ViewGroup))return;
+      final ViewGroup vg=(ViewGroup)root;
+      final int icCol=adaptiveShieldColor();
+      View existing=vg.findViewWithTag("drg_intro_proxy_btn");
+      if(existing instanceof ImageView){
+        Object prevCol=existing.getTag(0x7F000011);
+        if(!(prevCol instanceof Integer)||((Integer)prevCol)!=icCol){
+          ((ImageView)existing).setImageDrawable(makeSvg(0,icCol));
+          existing.setTag(0x7F000011,icCol);
+        }
+        existing.bringToFront();
+        return;
+      }
+      Context ctx=vg.getContext();
+      ImageView btn=new ImageView(ctx);
+      btn.setTag("drg_intro_proxy_btn");
+      btn.setTag(0x7F000011,icCol);
+      btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+      int pad=AndroidUtilities.dp(10);
+      btn.setPadding(pad,pad,pad,pad);
+      btn.setImageDrawable(makeSvg(0,icCol));
+      btn.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
+      try{btn.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector),1));}catch(Throwable ignored){}
+      btn.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),null));
+      int sz=AndroidUtilities.dp(44);
+      int topM=Math.max(AndroidUtilities.dp(10),AndroidUtilities.statusBarHeight+AndroidUtilities.dp(6));
+      if(vg instanceof FrameLayout){
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.LEFT);
+        lp.topMargin=topM;
+        lp.leftMargin=AndroidUtilities.dp(10);
+        vg.addView(btn,lp);
+      }else{
+        ViewGroup.MarginLayoutParams lp=new ViewGroup.MarginLayoutParams(sz,sz);
+        lp.topMargin=topM;
+        lp.leftMargin=AndroidUtilities.dp(10);
+        vg.addView(btn,lp);
+      }
+      btn.bringToFront();
+    }catch(Throwable ignored){}
+  }
+
+  public static void attachLoginProxyButton(final Object frag,final View root){
+    if(!(frag instanceof BaseFragment))return;
+    final BaseFragment bf=(BaseFragment)frag;
+    final int icCol=adaptiveShieldColor();
+    try{
+      ActionBar ab=bf.getActionBar();
+      if(ab!=null){
+        ActionBarMenu menu=ab.createMenu();
+        if(menu!=null){
+          View ex=menu.findViewWithTag("drg_login_proxy_btn");
+          if(ex instanceof ActionBarMenuItem){
+            tintMenuItem((ActionBarMenuItem)ex,icCol);
+            ex.setVisibility(View.VISIBLE);
+            return;
+          }
+          ActionBarMenuItem item=menu.addItem(991099,makeSvg(0,Color.WHITE));
+          if(item!=null){
+            item.setTag("drg_login_proxy_btn");
+            tintMenuItem(item,icCol);
+            item.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
+            item.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),bf));
+            return;
+          }
+        }
+      }
+    }catch(Throwable ignored){}
+    try{
+      if(!(root instanceof ViewGroup))return;
+      ViewGroup vg=(ViewGroup)root;
+      View ex=vg.findViewWithTag("drg_login_proxy_btn");
+      if(ex instanceof ImageView){
+        ((ImageView)ex).setImageDrawable(makeSvg(0,icCol));
+        ex.bringToFront();
+        return;
+      }
+      ImageView btn=new ImageView(vg.getContext());
+      btn.setTag("drg_login_proxy_btn");
+      btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+      int pad=AndroidUtilities.dp(10);
+      btn.setPadding(pad,pad,pad,pad);
+      btn.setImageDrawable(makeSvg(0,icCol));
+      btn.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
+      try{btn.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector),1));}catch(Throwable ignored){}
+      btn.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),bf));
+      int sz=AndroidUtilities.dp(44);
+      int topM=Math.max(AndroidUtilities.dp(10),AndroidUtilities.statusBarHeight+AndroidUtilities.dp(6));
+      if(vg instanceof FrameLayout){
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.RIGHT);
+        lp.topMargin=topM;
+        lp.rightMargin=AndroidUtilities.dp(10);
+        vg.addView(btn,lp);
+      }else{
+        vg.addView(btn,new ViewGroup.LayoutParams(sz,sz));
+      }
+      btn.bringToFront();
+    }catch(Throwable ignored){}
+  }
+
+  public static void openPreLoginProxyDialog(final Context ctx,final BaseFragment bf){
+    if(bf!=null){
+      try{
+        final ProxyListActivity pla=new ProxyListActivity();
+        bf.presentFragment(pla);
+        DrgPluginManager.H.postDelayed(()->{
+          try{if(pla.getFragmentView()!=null)attachToNativeProxyList(pla,pla.getFragmentView());}catch(Throwable ignored){}
+        },120);
+        return;
+      }catch(Throwable ignored){}
+    }
+    try{
+      BaseFragment last=LaunchActivity.getLastFragment();
+      if(last!=null){
+        final ProxyListActivity pla=new ProxyListActivity();
+        last.presentFragment(pla);
+        DrgPluginManager.H.postDelayed(()->{
+          try{if(pla.getFragmentView()!=null)attachToNativeProxyList(pla,pla.getFragmentView());}catch(Throwable ignored){}
+        },120);
+        return;
+      }
+    }catch(Throwable ignored){}
+    showQuickProxyDialog(ctx);
+  }
+
+  private static void showQuickProxyDialog(final Context rawCtx){
+    try{
+      final Context ctx=DrgPluginManager.safeDialogCtx(rawCtx);
+      SharedConfig.loadProxyList();
+      final List<SharedConfig.ProxyInfo> list=new ArrayList<>(SharedConfig.proxyList);
+      final boolean enabled=SharedConfig.isProxyEnabled();
+      final List<String> labels=new ArrayList<>();
+      for(SharedConfig.ProxyInfo p:list){
+        boolean active=enabled&&p==SharedConfig.currentProxy;
+        String kind=(p.secret!=null&&!p.secret.isEmpty())?"MTProto":"SOCKS5";
+        labels.add((active?"✓ ":"")+p.address+":"+p.port+" ("+kind+")");
+      }
+      String title=tgStr("ProxySettings","Проксі","Прокси","Proxy");
+      String addTxt=tgStr("AddProxy","Додати проксі","Добавить прокси","Add Proxy");
+      String offTxt=DrgPluginManager.tr("Вимкнути проксі","Отключить прокси","Disable Proxy");
+      String closeTxt=tgStr("Close","Закрити","Закрыть","Close");
+
+      AlertDialog.Builder b=new AlertDialog.Builder(ctx);
+      b.setTitle(title+(enabled?" (ON)":""));
+      if(list.isEmpty()){
+        b.setMessage(DrgPluginManager.tr("Немає збережених проксі. Натисніть «Додати проксі», щоб вставити посилання t.me/proxy або ввести сервер.","Нет сохранённых прокси. Нажмите «Добавить прокси», чтобы вставить ссылку t.me/proxy или ввести сервер.","No saved proxies. Tap \"Add Proxy\" to paste a t.me/proxy link or enter server details."));
+      }else{
+        b.setItems(labels.toArray(new String[0]),(d,ix)->{
+          SharedConfig.ProxyInfo chosen=list.get(ix);
+          applyProxyConfig(chosen,true);
+          DrgPluginManager.toast(DrgPluginManager.tr("Проксі увімкнено: ","Прокси включён: ","Proxy enabled: ")+chosen.address+":"+chosen.port);
+        });
+      }
+      b.setPositiveButton(addTxt,(d,w)->showAddQuickProxyDialog(ctx));
+      if(enabled){
+        b.setNeutralButton(offTxt,(d,w)->{
+          applyProxyConfig(SharedConfig.currentProxy,false);
+          DrgPluginManager.toast(DrgPluginManager.tr("Проксі вимкнено","Прокси отключён","Proxy disabled"));
+        });
+      }
+      b.setNegativeButton(closeTxt,null);
+      b.show();
+    }catch(Throwable t){
+      DrgPluginManager.toast("Proxy: "+t.getMessage());
+    }
+  }
+
+  private static void showAddQuickProxyDialog(final Context ctx){
+    try{
+      LinearLayout box=new LinearLayout(ctx);
+      box.setOrientation(LinearLayout.VERTICAL);
+      int pad=AndroidUtilities.dp(20);
+      box.setPadding(pad,AndroidUtilities.dp(8),pad,AndroidUtilities.dp(4));
+
+      int txtCol=Theme.getColor(Theme.key_dialogTextBlack);
+      if(txtCol==0)txtCol=Color.WHITE;
+      int hintCol=Theme.getColor(Theme.key_dialogTextGray3);
+      if(hintCol==0)hintCol=0xFF8899AA;
+
+      final EditText etLink=new EditText(ctx);
+      etLink.setHint(DrgPluginManager.tr("Посилання t.me/proxy?... або сервер:порт[:секрет]","Ссылка t.me/proxy?... или сервер:порт[:секрет]","Link t.me/proxy?... or host:port[:secret]"));
+      etLink.setTextColor(txtCol);
+      etLink.setHintTextColor(hintCol);
+      etLink.setSingleLine(true);
+      box.addView(etLink,new LinearLayout.LayoutParams(-1,-2));
+
+      final EditText etUser=new EditText(ctx);
+      etUser.setHint(DrgPluginManager.tr("Логін SOCKS5 (необов'язково)","Логин SOCKS5 (необязательно)","SOCKS5 username (optional)"));
+      etUser.setTextColor(txtCol);
+      etUser.setHintTextColor(hintCol);
+      etUser.setSingleLine(true);
+      box.addView(etUser,new LinearLayout.LayoutParams(-1,-2));
+
+      final EditText etPass=new EditText(ctx);
+      etPass.setHint(DrgPluginManager.tr("Пароль SOCKS5 (необов'язково)","Пароль SOCKS5 (необязательно)","SOCKS5 password (optional)"));
+      etPass.setTextColor(txtCol);
+      etPass.setHintTextColor(hintCol);
+      etPass.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+      etPass.setSingleLine(true);
+      box.addView(etPass,new LinearLayout.LayoutParams(-1,-2));
+
+      AlertDialog.Builder b=new AlertDialog.Builder(ctx);
+      b.setTitle(tgStr("AddProxy","Додати проксі","Добавить прокси","Add Proxy"));
+      b.setView(box);
+      b.setPositiveButton(DrgPluginManager.tgStr("Done","Готово","Готово","Done"),(d,w)->{
+        String raw=etLink.getText()!=null?etLink.getText().toString().trim():"";
+        String uIn=etUser.getText()!=null?etUser.getText().toString().trim():"";
+        String pIn=etPass.getText()!=null?etPass.getText().toString().trim():"";
+        SharedConfig.ProxyInfo pi=parseProxyInput(raw,uIn,pIn);
+        if(pi==null){
+          DrgPluginManager.toast(DrgPluginManager.tr("Невірний формат проксі","Неверный формат прокси","Invalid proxy format"));
+          return;
+        }
+        addAndEnableProxy(pi);
+        DrgPluginManager.toast(DrgPluginManager.tr("Проксі підключено: ","Прокси подключён: ","Proxy connected: ")+pi.address+":"+pi.port);
+      });
+      b.setNegativeButton(tgStr("Cancel","Скасувати","Отмена","Cancel"),null);
+      b.show();
+    }catch(Throwable ignored){}
+  }
+
+  private static SharedConfig.ProxyInfo parseProxyInput(String raw,String uIn,String pIn){
+    if(raw==null||raw.isEmpty())return null;
+    String addr="",user=uIn!=null?uIn:"",pass=pIn!=null?pIn:"",secret="";
+    int port=0;
+    try{
+      if(raw.contains("://")||raw.contains("server=")){
+        String normalized=raw.contains("://")?raw:("https://"+raw);
+        Uri uri=Uri.parse(normalized);
+        String s=uri.getQueryParameter("server");
+        String pt=uri.getQueryParameter("port");
+        String sc=uri.getQueryParameter("secret");
+        String us=uri.getQueryParameter("user");
+        String pw=uri.getQueryParameter("pass");
+        if(s!=null)addr=s.trim();
+        if(pt!=null)port=Integer.parseInt(pt.trim());
+        if(sc!=null)secret=sc.trim();
+        if(us!=null&&!us.isEmpty())user=us.trim();
+        if(pw!=null&&!pw.isEmpty())pass=pw.trim();
+      }else{
+        String[] parts=raw.split(":");
+        if(parts.length>=2){
+          addr=parts[0].trim();
+          port=Integer.parseInt(parts[1].trim());
+          if(parts.length==3)secret=parts[2].trim();
+          else if(parts.length>=4){
+            if(user.isEmpty())user=parts[2].trim();
+            if(pass.isEmpty())pass=parts[3].trim();
+          }
+        }
+      }
+      if(addr.isEmpty()||port<=0||port>65535)return null;
+      return createProxyInfo(addr,port,user,pass,secret);
+    }catch(Throwable ignored){
+      return null;
+    }
+  }
+
+  private static SharedConfig.ProxyInfo createProxyInfo(String addr,int port,String user,String pass,String secret){
+    try{
+      Constructor<SharedConfig.ProxyInfo> c=SharedConfig.ProxyInfo.class.getConstructor(String.class,int.class,String.class,String.class,String.class);
+      return c.newInstance(addr,port,user!=null?user:"",pass!=null?pass:"",secret!=null?secret:"");
+    }catch(Throwable ignored){}
+    return null;
+  }
+
+  private static void addAndEnableProxy(SharedConfig.ProxyInfo pi){
+    if(pi==null)return;
+    try{
+      SharedConfig.ProxyInfo added=pi;
+      try{
+        Method m=SharedConfig.class.getMethod("addProxy",SharedConfig.ProxyInfo.class);
+        Object r=m.invoke(null,pi);
+        if(r instanceof SharedConfig.ProxyInfo)added=(SharedConfig.ProxyInfo)r;
+      }catch(Throwable t1){
+        SharedConfig.proxyList.add(pi);
+      }
+      applyProxyConfig(added,true);
+    }catch(Throwable ignored){}
+  }
+
+  private static void applyProxyConfig(SharedConfig.ProxyInfo p,boolean enable){
+    try{
+      if(p!=null)SharedConfig.currentProxy=p;
+      try{
+        Method m=SharedConfig.class.getMethod("saveProxyList");
+        m.invoke(null);
+      }catch(Throwable ignored){}
+      String addr=(enable&&p!=null&&p.address!=null)?p.address:"";
+      int port=(enable&&p!=null)?p.port:1080;
+      String user=(enable&&p!=null&&p.username!=null)?p.username:"";
+      String pass=(enable&&p!=null&&p.password!=null)?p.password:"";
+      String sec=(enable&&p!=null&&p.secret!=null)?p.secret:"";
+
+      SharedPreferences.Editor ed=MessagesController.getGlobalMainSettings().edit();
+      ed.putBoolean("proxy_enabled",enable);
+      if(p!=null){
+        ed.putString("proxy_ip",p.address!=null?p.address:"");
+        ed.putInt("proxy_port",p.port);
+        ed.putString("proxy_user",p.username!=null?p.username:"");
+        ed.putString("proxy_pass",p.password!=null?p.password:"");
+        ed.putString("proxy_secret",p.secret!=null?p.secret:"");
+      }
+      ed.apply();
+
+      try{
+        Method m=SharedConfig.class.getMethod("setProxyEnable",boolean.class);
+        m.invoke(null,enable);
+      }catch(Throwable ignored){}
+
+      try{
+        ConnectionsManager.setProxySettings(enable,addr,port,user,pass,sec);
+      }catch(Throwable t2){
+        for(Method m:ConnectionsManager.class.getDeclaredMethods()){
+          if("setProxySettings".equals(m.getName())){
+            Class<?>[] pt=m.getParameterTypes();
+            if(pt.length==6&&pt[0]==boolean.class){
+              m.setAccessible(true);
+              m.invoke(null,enable,addr,port,user,pass,sec);
+              break;
+            }
+          }
+        }
+      }
+      NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+    }catch(Throwable ignored){}
   }
 
   private static Drawable makeAdaptivePill(int rippleTint,boolean dark){
@@ -320,6 +659,7 @@ public class DrgProxy {
         return;
       }
     }catch(Throwable ignored){}
+    showQuickProxyDialog(ctx);
   }
 
   private static void doRefreshProxies(BaseFragment bf){
@@ -592,4 +932,3 @@ public class DrgProxy {
       DrgPluginManager.H.post(()->{try{tv.setText(fc);}catch(Throwable ignored){}});
     }).start();}
 }
-// === КІНЕЦЬ ФАЙЛУ ===
