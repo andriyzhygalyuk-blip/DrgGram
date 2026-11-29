@@ -140,10 +140,10 @@ for root, _, files in os.walk("."):
           s = re.sub(rf"{k}\s*\(\s*\"[^\"]+\"\s*,\s*[^,]+\s*,\s*[^,]+", f'{k}("DrgIcon{idx}", R.drawable.drg_bg_black, R.drawable.drg_fg_{idx}', s)
         s = s.replace(", true)", ", false)")
         with open(p, "w", encoding="utf-8") as file: file.write(s)
-      elif f == "build.gradle":
+      elif f in ("build.gradle", "build.gradle.kts"):
         with open(p, "r", encoding="utf-8") as file: c = file.read()
         c = c.replace('applicationIdSuffix ".web"', 'applicationIdSuffix ".drggram"').replace("applicationIdSuffix '.web'", "applicationIdSuffix '.drggram'")
-        c = re.sub(rf'(resValue\s+["\']string["\']\s*,\s*["\'](?:{tg_keys_alt})["\']\s*,\s*)["\'][^"\']*["\']', r'\1"DrgGram"', c)
+        c = re.sub(rf'(resValue[\s(]+["\']string["\']\s*,\s*["\'](?:{tg_keys_alt})["\']\s*,\s*)["\'][^"\']*["\']', r'\1"DrgGram"', c)
         if os.environ.get("FAST_BUILD") == "1" and "TMessagesProj" in p: c = re.sub(r"path\s+['\"]jni/CMakeLists\.txt['\"]", "// prebuilt", c)
         with open(p, "w", encoding="utf-8") as file: file.write(c)
       elif f == "google-services.json":
@@ -385,80 +385,77 @@ def patch_locale_controller():
   p = J + "messenger/LocaleController.java"
   if not os.path.exists(p): return
   with open(p, "r", encoding="utf-8") as f: s = f.read()
-  if "drgFixAppTitle" in s: return
-  def wrap_returns(body):
-    out, i, n = [], 0, len(body)
-    in_str = in_chr = in_lc = in_bc = esc = False
-    while i < n:
-      ch, nx = body[i], (body[i + 1] if i + 1 < n else "")
-      if in_lc:
-        out.append(ch); in_lc = (ch != "\n"); i += 1; continue
-      if in_bc:
-        out.append(ch)
-        if ch == "*" and nx == "/": out.append("/"); in_bc = False; i += 2
-        else: i += 1
-        continue
-      if in_str:
-        out.append(ch)
-        if esc: esc = False
-        elif ch == "\\": esc = True
-        elif ch == '"': in_str = False
-        i += 1; continue
-      if in_chr:
-        out.append(ch)
-        if esc: esc = False
-        elif ch == "\\": esc = True
-        elif ch == "'": in_chr = False
-        i += 1; continue
-      if ch == "/" and nx == "/": out.append("//"); in_lc = True; i += 2; continue
-      if ch == "/" and nx == "*": out.append("/*"); in_bc = True; i += 2; continue
-      if ch == '"': out.append(ch); in_str = True; i += 1; continue
-      if ch == "'": out.append(ch); in_chr = True; i += 1; continue
-      if body.startswith("return", i) and (i == 0 or not (body[i - 1].isalnum() or body[i - 1] == "_")) and (i + 6 < n and body[i + 6].isspace()):
-        j = i + 6
-        while j < n and body[j].isspace(): j += 1
-        k, p_dep, s2, c2, e2, semi = j, 0, False, False, False, -1
-        while k < n:
-          ck = body[k]
-          if s2:
-            if e2: e2 = False
-            elif ck == "\\": e2 = True
-            elif ck == '"': s2 = False
-          elif c2:
-            if e2: e2 = False
-            elif ck == "\\": e2 = True
-            elif ck == "'": c2 = False
-          else:
-            if ck == '"': s2 = True
-            elif ck == "'": c2 = True
-            elif ck in "([{": p_dep += 1
-            elif ck in ")]}": p_dep -= 1
-            elif ck == ";" and p_dep == 0: semi = k; break
-          k += 1
-        if semi > j:
-          expr = body[j:semi].strip()
-          if expr and expr != "null" and "drgFixAppTitle" not in expr:
-            out.append(f"return drgFixAppTitle({expr});"); i = semi + 1; continue
-      out.append(ch); i += 1
-    return "".join(out)
+  if "drgBrand(" in s: return
 
-  pat = re.compile(r"(?m)^([ \t]*(?:@[A-Za-z0-9_.]+(?:\([^)]*\))?\s+)*(?:(?:public|private|protected)\s+)?(?:static\s+)?(?:final\s+)?(?:synchronized\s+)?String\s+(?:getString|getStringInternal|getLocaleString)\s*\([^)]*\)\s*\{)")
-  res, pos, cnt = [], 0, 0
-  while True:
-    m = pat.search(s, pos)
-    if not m: res.append(s[pos:]); break
-    cnt += 1
-    res.append(s[pos:m.end()])
-    end_i = find_brace_end(s, m.end())
-    res.append(wrap_returns(s[m.end():end_i]))
-    if end_i < len(s): res.append("}"); pos = end_i + 1
-    else: pos = end_i
-  print(f"[DrgTitle] LocaleController methods={cnt}")
-  s2 = "".join(res)
-  helper = '\n  private static String drgFixAppTitle(String s) { if (s != null) { String t = s.trim(); if ("Telegram".equalsIgnoreCase(t) || "Telegram Beta".equalsIgnoreCase(t) || "\\u0422\\u0435\\u043b\\u0435\\u0433\\u0440\\u0430\\u043c".equalsIgnoreCase(t)) return "DrgGram"; } return s; }\n'
-  lb = s2.rfind("}")
+  has_beta_res = False
+  for r, _, fs in os.walk("TMessagesProj/src/main/res"):
+    if "strings.xml" in fs:
+      try:
+        if 'name="AppNameBeta"' in open(os.path.join(r, "strings.xml"), encoding="utf-8").read():
+          has_beta_res = True
+          break
+      except Exception:
+        pass
+  beta_cond = " || stringRes == R.string.AppNameBeta" if has_beta_res else ""
+
+  s = re.sub(
+      r"(@Nullable\s+private\s+String\s+)getStringV2(\s*\(\s*String\s+key\s*,\s*@StringRes\s+int\s+stringRes\s*,\s*String\s+fallback\s*\)\s*\{)",
+      f'''@Nullable
+    private String getStringV2(String key, @StringRes int stringRes, String fallback) {{
+        if (stringRes == R.string.AppName{beta_cond} || "AppName".equals(key) || "AppNameBeta".equals(key)) {{
+            return "DrgGram";
+        }}
+        return drgBrand(getStringV2Raw(key, stringRes, fallback));
+    }}
+
+    \\1getStringV2Raw\\2''',
+      s,
+      count=1
+  )
+
+  s = re.sub(
+      r"(public\s+static\s+String\s+)getServerString(\s*\(\s*String\s+key\s*\)\s*\{)",
+      '''public static String getServerString(String key) {
+        if ("AppName".equals(key) || "AppNameBeta".equals(key)) return "DrgGram";
+        return drgBrand(getServerStringRaw(key));
+    }
+
+    private static String getServerStringRaw\\2''',
+      s,
+      count=1
+  )
+
+  s = re.sub(
+      r"(private\s+String\s+)getLocalizedString(\s*\(\s*String\s+key\s*\)\s*\{)",
+      '''private String getLocalizedString(String key) {
+        if ("AppName".equals(key) || "AppNameBeta".equals(key)) return "DrgGram";
+        return drgBrand(getLocalizedStringRaw(key));
+    }
+
+    \\1getLocalizedStringRaw\\2''',
+      s,
+      count=1
+  )
+
+  helper = r'''
+    private static final java.util.regex.Pattern DRG_BRAND_PAT = java.util.regex.Pattern.compile(
+        "(?<![./@\\w])Telegram(?:\\s+Beta)?(?!\\.(?:org|me|com|dog|dev)\\b)(?![/\\w])|(?<![\\p{L}\\d_])(?:\\u0422\\u0435\\u043b\\u0435\\u0433\\u0440\\u0430\\u043c|\\u0422\\u0435\\u043b\\u0435\\u0433\\u0440\\u0430\\u043c\\u043c)(?![\\p{L}\\d_])",
+        java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
+    );
+
+    private static String drgBrand(String s) {
+        if (s == null || s.isEmpty()) return s;
+        if (s.indexOf('T') < 0 && s.indexOf('t') < 0 && s.indexOf('\u0422') < 0 && s.indexOf('\u0442') < 0) {
+            return s;
+        }
+        return DRG_BRAND_PAT.matcher(s).replaceAll("DrgGram");
+    }
+'''
+  lb = s.rfind("}")
   if lb > 0:
-    with open(p, "w", encoding="utf-8") as f: f.write(s2[:lb] + helper + s2[lb:])
+    s = s[:lb] + helper + s[lb:]
+    with open(p, "w", encoding="utf-8") as f: f.write(s)
+    print("[DrgTitle] LocaleController getStringV2 patched OK")
 
 patch("ui/IntroActivity.java", r"return\s+fragmentView\s*;", "org.telegram.messenger.DrgPluginManager.applyIntroLogoOverlay(fragmentView); return fragmentView;", 0)
 patch("ui/IntroActivity.java", r"headerTextView\.setText\([^)]*\);", 'headerTextView.setText("DrgGram");', 0)
@@ -535,4 +532,3 @@ patch("messenger/MessagesController.java", r"(private\s+void\s+updateInterfaceWi
 patch("messenger/MessagesController.java", r"(public\s+void\s+deleteMessagesByPush\s*\([^)]*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgPluginManager.isAntiDelete(currentAccount)) return;")
 patch("messenger/NotificationsService.java", r"(public\s+void\s+onCreate\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("notif_svc_onCreate"); org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
 patch("messenger/NotificationsService.java", r"(public\s+int\s+onStartCommand\s*\([^)]*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
-# === КІНЕЦЬ ФАЙЛУ ===
