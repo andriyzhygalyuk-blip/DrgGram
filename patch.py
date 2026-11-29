@@ -116,6 +116,7 @@ mip_png_map = {"ic_launcher.png":1,"ic_launcher_round.png":1,"ic_launcher_drg.pn
 mip_xml_map = {k.replace(".png",".xml"): v for k, v in mip_png_map.items()}
 ctrl_slots = {"DEFAULT":1,"NOX":2,"PREMIUM":3,"AQUA":4,"TURBO":5,"VINTAGE":6}
 man_slots = {"DefaultIcon":1,"NoxIcon":2,"PremiumIcon":3,"AquaIcon":4,"TurboIcon":5,"VintageIcon":6}
+logo_files = []
 
 for root, _, files in os.walk("."):
   for f in files:
@@ -189,9 +190,19 @@ for root, _, files in os.walk("."):
         jc = jc.replace("LocaleController.getString(R.string.AddAccount)", "org.telegram.messenger.DrgPluginManager.formatAddAccountLabel(LocaleController.getString(R.string.AddAccount))")
         jc = jc.replace("getString(R.string.AddAccount)", "org.telegram.messenger.DrgPluginManager.formatAddAccountLabel(getString(R.string.AddAccount))")
         jc = tg_getstr_re.sub('"DrgGram"', jc)
+        if "telegram_logo_2" in jc:
+          jc2 = re.sub(r"\.setImageResource\s*\(\s*(?:org\.telegram\.messenger\.)?R\.drawable\.telegram_logo_2\s*\)", ".setImageDrawable(org.telegram.ui.ActionBar.ActionBar.drgLogoDrawable())", jc)
+          jc2 = re.sub(r"\bContextCompat\.getDrawable\s*\(\s*[^,)]+,\s*(?:org\.telegram\.messenger\.)?R\.drawable\.telegram_logo_2\s*\)", "org.telegram.ui.ActionBar.ActionBar.drgLogoDrawable()", jc2)
+          jc2 = re.sub(r"(?<![.\w])(?:(?:getContext\(\)|context|getParentActivity\(\)|ApplicationLoader\.applicationContext)\.)?(?:getResources\(\)\.)?getDrawable\s*\(\s*(?:org\.telegram\.messenger\.)?R\.drawable\.telegram_logo_2\s*\)", "org.telegram.ui.ActionBar.ActionBar.drgLogoDrawable()", jc2)
+          if jc2 != jc:
+            jc = jc2
+            logo_files.append(f)
+          else:
+            logo_files.append(f + "(UNMATCHED)")
         if jc != orig:
           with open(p, "w", encoding="utf-8") as file: file.write(jc)
     except Exception: pass
+print("[DrgLogo] files:", logo_files)
 
 J = "TMessagesProj/src/main/java/org/telegram/"
 def patch(rel, pat, rep, cnt=1):
@@ -295,8 +306,38 @@ def patch_actionbar_helpers():
   p = J + "ui/ActionBar/ActionBar.java"
   if not os.path.exists(p): return
   with open(p, "r", encoding="utf-8") as f: s = f.read()
-  if "drgFixTitle(" in s: return
+  if "drgLogoDrawable(" in s: return
   helper = '''
+  public static android.graphics.drawable.Drawable drgLogoDrawable() {
+    return new android.graphics.drawable.Drawable() {
+      private final android.text.TextPaint tp = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+      {
+        tp.setColor(0xFFFFFFFF);
+        tp.setTypeface(org.telegram.messenger.AndroidUtilities.bold());
+        tp.setTextSize(org.telegram.messenger.AndroidUtilities.dpf2(19.5f));
+        tp.setTextAlign(android.graphics.Paint.Align.LEFT);
+      }
+      @Override public void draw(android.graphics.Canvas c) {
+        android.graphics.Rect b = getBounds();
+        if (b.width() <= 0 || b.height() <= 0) return;
+        float tw = tp.measureText("DrgGram");
+        android.graphics.Paint.FontMetrics fm = tp.getFontMetrics();
+        float y = b.exactCenterY() - (fm.ascent + fm.descent) / 2f;
+        c.save();
+        if (tw > b.width() && tw > 0) {
+          float sc = b.width() / tw;
+          c.scale(sc, sc, b.left, b.exactCenterY());
+        }
+        c.drawText("DrgGram", b.left, y, tp);
+        c.restore();
+      }
+      @Override public void setAlpha(int a) { tp.setAlpha(a); }
+      @Override public void setColorFilter(android.graphics.ColorFilter cf) { tp.setColorFilter(cf); }
+      @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+      @Override public int getIntrinsicWidth() { return org.telegram.messenger.AndroidUtilities.dp(90); }
+      @Override public int getIntrinsicHeight() { return org.telegram.messenger.AndroidUtilities.dp(22); }
+    };
+  }
   public boolean drgIsMainTitleBar() {
     return !(parentFragment instanceof org.telegram.ui.ChatActivity) && !(parentFragment instanceof org.telegram.ui.ProfileActivity);
   }
