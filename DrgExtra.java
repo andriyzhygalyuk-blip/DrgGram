@@ -290,32 +290,54 @@ public class DrgExtra {
     return false;
   }
 
-  // ===== 4. CLEAN FORWARD CHAT (NO AUTHOR + CAPTION CHOICE) & PROTECTED FORWARD COPY =====
+  // ===== 4. CLEAN FORWARD CHAT (NO AUTHOR + CAPTION CHOICE + AVATAR TARGETS) =====
+
+  public static List<Long> collectForwardTargets(int a, long fromId) {
+    List<Long> ids = new ArrayList<>();
+    try {
+      long me = UserConfig.getInstance(a).getClientUserId();
+      if (me > 0 && me != fromId) {
+        ids.add(me);
+      }
+      MessagesController mc = MessagesController.getInstance(a);
+      ArrayList<TLRPC.Dialog> dls = mc.allDialogs;
+      if (dls != null) {
+        for (TLRPC.Dialog d : dls) {
+          if (d == null || d.id == 0 || d.id == me || d.id == fromId || d.id == 777000 || ids.contains(d.id)) continue;
+          if (d.id > 0) {
+            TLRPC.User u = mc.getUser(d.id);
+            if (u != null && !u.deleted) {
+              ids.add(d.id);
+              if (ids.size() >= 65) break;
+            }
+          } else {
+            TLRPC.Chat c = mc.getChat(Math.abs(d.id));
+            if (c != null && c.title != null && !c.title.isEmpty()) {
+              ids.add(d.id);
+              if (ids.size() >= 65) break;
+            }
+          }
+        }
+      }
+    } catch (Throwable ignored) {}
+    return ids;
+  }
+
+  public static String forwardTargetTitle(int a, long did) {
+    try {
+      long me = UserConfig.getInstance(a).getClientUserId();
+      if (did > 0 && did == me) {
+        return DrgPluginManager.tgStr("SavedMessages", "Збережене", "Избранное", "Saved Messages");
+      }
+    } catch (Throwable ignored) {}
+    return DrgPluginManager.antiDelDialogTitle(a, did);
+  }
 
   public static void pickForwardTarget(final Context ctx, final int a, final long fromId) {
     try {
-      final List<Long> ids = new ArrayList<>();
+      final List<Long> ids = collectForwardTargets(a, fromId);
       final List<String> nms = new ArrayList<>();
-      long me = UserConfig.getInstance(a).getClientUserId();
-      ids.add(me);
-      nms.add(DrgPluginManager.tr("Збережене", "Избранное", "Saved Messages"));
-      for (TLRPC.Dialog d : MessagesController.getInstance(a).allDialogs) {
-        if (d == null || d.id == me || d.id == fromId) continue;
-        if (d.id > 0) {
-          TLRPC.User u = MessagesController.getInstance(a).getUser(d.id);
-          if (u != null) {
-            ids.add(d.id);
-            nms.add(DrgPluginManager.radarUserTitle(a, u, d.id));
-          }
-        } else if (d.id < 0) {
-          TLRPC.Chat c = MessagesController.getInstance(a).getChat(-d.id);
-          if (c != null && c.title != null) {
-            ids.add(d.id);
-            nms.add(c.title);
-          }
-        }
-        if (ids.size() >= 60) break;
-      }
+      for (Long id : ids) nms.add(forwardTargetTitle(a, id));
       new AlertDialog.Builder(DrgPluginManager.safeDialogCtx(ctx))
           .setTitle(DrgLang.get("pl_fwd"))
           .setItems(nms.toArray(new String[0]), (d, ix) -> askCaptionModeAndStart(ctx, a, fromId, ids.get(ix)))
@@ -324,7 +346,7 @@ public class DrgExtra {
     } catch (Throwable ignored) {}
   }
 
-  private static void askCaptionModeAndStart(final Context ctx, final int a, final long fromId, final long toId) {
+  public static void askCaptionModeAndStart(final Context ctx, final int a, final long fromId, final long toId) {
     try {
       new AlertDialog.Builder(DrgPluginManager.safeDialogCtx(ctx))
           .setTitle(DrgLang.get("fwd_cap_title"))
