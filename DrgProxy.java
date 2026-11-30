@@ -1,4 +1,5 @@
 package org.telegram.messenger;
+import android.app.Activity;
 import android.content.*;
 import android.content.res.ColorStateList;
 import android.graphics.*;
@@ -89,6 +90,18 @@ public class DrgProxy {
     return isDarkSurface(bg)?Color.WHITE:0xFF222222;
   }
 
+  private static int getRealStatusBarHeight(View v){
+    int h=AndroidUtilities.statusBarHeight;
+    if(h<=0&&v!=null){
+      try{
+        int rid=v.getResources().getIdentifier("status_bar_height","dimen","android");
+        if(rid>0)h=v.getResources().getDimensionPixelSize(rid);
+      }catch(Throwable ignored){}
+    }
+    if(h<=0)h=AndroidUtilities.dp(28);
+    return h;
+  }
+
   private static FrameLayout findOverlayFrame(View root){
     if(root==null)return null;
     if(root instanceof FrameLayout&&!(root instanceof ScrollView)&&!(root instanceof HorizontalScrollView)){
@@ -110,13 +123,75 @@ public class DrgProxy {
     return null;
   }
 
+  private static View findTopCornerRef(ViewGroup searchRoot,FrameLayout host,View ignore,boolean rightSide){
+    if(searchRoot==null||host==null||host.getWidth()<=0)return null;
+    int hw=host.getWidth();
+    int maxY=AndroidUtilities.dp(150);
+    int maxSz=AndroidUtilities.dp(72);
+    int minSz=AndroidUtilities.dp(16);
+    List<View> all=new ArrayList<>();
+    collect(searchRoot,all);
+    int[] hostLoc=new int[2],vLoc=new int[2];
+    host.getLocationInWindow(hostLoc);
+    View best=null;
+    int bestEdge=Integer.MAX_VALUE;
+    for(View v:all){
+      if(v==null||v==host||v==ignore||v.getVisibility()!=View.VISIBLE)continue;
+      if(!(v instanceof ImageView))continue;
+      int vw=v.getWidth(),vh=v.getHeight();
+      if(vw<minSz||vh<minSz||vw>maxSz||vh>maxSz)continue;
+      v.getLocationInWindow(vLoc);
+      int relX=vLoc[0]-hostLoc[0];
+      int relY=vLoc[1]-hostLoc[1];
+      if(relY<AndroidUtilities.dp(4)||relY>maxY)continue;
+      if(rightSide){
+        if(relX<hw/2)continue;
+        int edge=hw-(relX+vw);
+        if(edge>=0&&edge<bestEdge){bestEdge=edge;best=v;}
+      }else{
+        if(relX>hw/2)continue;
+        if(relX>=0&&relX<bestEdge){bestEdge=relX;best=v;}
+      }
+    }
+    return best;
+  }
+
+  private static void alignShieldToRef(FrameLayout host,View btn,View ref,boolean btnOnRight,int sz){
+    try{
+      if(host==null||btn==null||ref==null||ref.getWidth()<=0||ref.getHeight()<=0||host.getWidth()<=0)return;
+      if(!(btn.getLayoutParams() instanceof FrameLayout.LayoutParams))return;
+      int[] hLoc=new int[2],rLoc=new int[2];
+      host.getLocationInWindow(hLoc);
+      ref.getLocationInWindow(rLoc);
+      int refRelY=rLoc[1]-hLoc[1];
+      int refRelX=rLoc[0]-hLoc[0];
+      int refCenterY=refRelY+ref.getHeight()/2;
+      int newTop=Math.max(AndroidUtilities.dp(4),refCenterY-sz/2);
+      int refDistFromEdge=btnOnRight?(refRelX+ref.getWidth()/2):(host.getWidth()-(refRelX+ref.getWidth()/2));
+      int newSide=Math.max(AndroidUtilities.dp(4),refDistFromEdge-sz/2);
+
+      FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)btn.getLayoutParams();
+      boolean changed=false;
+      if(Math.abs(lp.topMargin-newTop)>1){lp.topMargin=newTop;changed=true;}
+      if(btnOnRight){
+        if(Math.abs(lp.rightMargin-newSide)>1){lp.rightMargin=newSide;changed=true;}
+      }else{
+        if(Math.abs(lp.leftMargin-newSide)>1){lp.leftMargin=newSide;changed=true;}
+      }
+      if(changed){
+        btn.setLayoutParams(lp);
+      }
+    }catch(Throwable ignored){}
+  }
+
   // ===== PRE-LOGIN PROXY BUTTONS (IntroActivity top-left & LoginActivity top-right) =====
 
   public static void attachIntroProxyButton(final View root){
     try{
-      FrameLayout host=findOverlayFrame(root);
+      final FrameLayout host=findOverlayFrame(root);
       if(host==null)return;
       final int icCol=adaptiveShieldColor();
+      final int sz=AndroidUtilities.dp(44);
       View existing=host.findViewWithTag("drg_intro_proxy_btn");
       if(existing instanceof ImageView){
         Object prevCol=existing.getTag(0x7F000011);
@@ -124,11 +199,14 @@ public class DrgProxy {
           ((ImageView)existing).setImageDrawable(makeSvg(0,icCol));
           existing.setTag(0x7F000011,icCol);
         }
+        ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
+        View moon=findTopCornerRef(sr,host,existing,true);
+        if(moon!=null)alignShieldToRef(host,existing,moon,false,sz);
         existing.setVisibility(View.VISIBLE);
         existing.bringToFront();
         return;
       }
-      ImageView btn=new ImageView(host.getContext());
+      final ImageView btn=new ImageView(host.getContext());
       btn.setTag("drg_intro_proxy_btn");
       btn.setTag(0x7F000011,icCol);
       btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -140,22 +218,29 @@ public class DrgProxy {
       if(Build.VERSION.SDK_INT>=21)btn.setElevation(AndroidUtilities.dp(8));
       btn.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),null));
 
-      int sz=AndroidUtilities.dp(44);
-      int topM=Math.max(AndroidUtilities.dp(8),AndroidUtilities.statusBarHeight-host.getPaddingTop()+AndroidUtilities.dp(6));
+      int sbH=getRealStatusBarHeight(host);
+      int topM=Math.max(AndroidUtilities.dp(12),sbH-host.getPaddingTop()+AndroidUtilities.dp(10));
       FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.LEFT);
       lp.topMargin=topM;
       lp.leftMargin=AndroidUtilities.dp(10);
       host.addView(btn,lp);
       btn.bringToFront();
+      host.post(()->{
+        ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
+        View moon=findTopCornerRef(sr,host,btn,true);
+        if(moon!=null)alignShieldToRef(host,btn,moon,false,sz);
+      });
     }catch(Throwable ignored){}
   }
 
   private static void placeLoginShield(final BaseFragment bf,final View root){
     try{
       View vRoot=(root!=null)?root:(bf!=null?bf.getFragmentView():null);
-      FrameLayout host=findOverlayFrame(vRoot);
+      final FrameLayout host=findOverlayFrame(vRoot);
       final int icCol=adaptiveShieldColor();
+      final int sz=AndroidUtilities.dp(44);
       if(host!=null){
+        ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
         View ex=host.findViewWithTag("drg_login_proxy_btn");
         if(ex instanceof ImageView){
           Object prevCol=ex.getTag(0x7F000011);
@@ -163,11 +248,13 @@ public class DrgProxy {
             ((ImageView)ex).setImageDrawable(makeSvg(0,icCol));
             ex.setTag(0x7F000011,icCol);
           }
+          View backRef=findTopCornerRef(sr,host,ex,false);
+          if(backRef!=null)alignShieldToRef(host,ex,backRef,true,sz);
           ex.setVisibility(View.VISIBLE);
           ex.bringToFront();
           return;
         }
-        ImageView btn=new ImageView(host.getContext());
+        final ImageView btn=new ImageView(host.getContext());
         btn.setTag("drg_login_proxy_btn");
         btn.setTag(0x7F000011,icCol);
         btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -179,13 +266,18 @@ public class DrgProxy {
         if(Build.VERSION.SDK_INT>=21)btn.setElevation(AndroidUtilities.dp(8));
         btn.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),bf));
 
-        int sz=AndroidUtilities.dp(44);
-        int topM=Math.max(AndroidUtilities.dp(6),AndroidUtilities.statusBarHeight-host.getPaddingTop()+AndroidUtilities.dp(6));
+        int sbH=getRealStatusBarHeight(host);
+        int topM=Math.max(AndroidUtilities.dp(10),sbH-host.getPaddingTop()+AndroidUtilities.dp(10));
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.RIGHT);
         lp.topMargin=topM;
         lp.rightMargin=AndroidUtilities.dp(10);
         host.addView(btn,lp);
         btn.bringToFront();
+        host.post(()->{
+          ViewGroup sr2=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
+          View backRef=findTopCornerRef(sr2,host,btn,false);
+          if(backRef!=null)alignShieldToRef(host,btn,backRef,true,sz);
+        });
         return;
       }
       if(bf!=null){
@@ -217,6 +309,7 @@ public class DrgProxy {
     final BaseFragment bf=(BaseFragment)frag;
     placeLoginShield(bf,root);
     DrgPluginManager.H.postDelayed(()->placeLoginShield(bf,bf.getFragmentView()!=null?bf.getFragmentView():root),180L);
+    DrgPluginManager.H.postDelayed(()->placeLoginShield(bf,bf.getFragmentView()!=null?bf.getFragmentView():root),450L);
   }
 
   public static void openPreLoginProxyDialog(final Context ctx,final BaseFragment bf){
@@ -235,6 +328,17 @@ public class DrgProxy {
       if(last!=null){
         final ProxyListActivity pla=new ProxyListActivity();
         last.presentFragment(pla);
+        DrgPluginManager.H.postDelayed(()->{
+          try{if(pla.getFragmentView()!=null)attachToNativeProxyList(pla,pla.getFragmentView());}catch(Throwable ignored){}
+        },120);
+        return;
+      }
+    }catch(Throwable ignored){}
+    try{
+      Context act=DrgPluginManager.safeDialogCtx(ctx);
+      if(act instanceof LaunchActivity){
+        final ProxyListActivity pla=new ProxyListActivity();
+        ((LaunchActivity)act).presentFragment(pla);
         DrgPluginManager.H.postDelayed(()->{
           try{if(pla.getFragmentView()!=null)attachToNativeProxyList(pla,pla.getFragmentView());}catch(Throwable ignored){}
         },120);
