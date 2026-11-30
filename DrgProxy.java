@@ -89,25 +89,46 @@ public class DrgProxy {
     return isDarkSurface(bg)?Color.WHITE:0xFF222222;
   }
 
+  private static FrameLayout findOverlayFrame(View root){
+    if(root==null)return null;
+    if(root instanceof FrameLayout&&!(root instanceof ScrollView)&&!(root instanceof HorizontalScrollView)){
+      return (FrameLayout)root;
+    }
+    ViewParent p=root.getParent();
+    if(p instanceof FrameLayout&&!(p instanceof ScrollView)&&!(p instanceof HorizontalScrollView)){
+      return (FrameLayout)p;
+    }
+    if(root instanceof ViewGroup){
+      ViewGroup vg=(ViewGroup)root;
+      for(int i=0;i<vg.getChildCount();i++){
+        View ch=vg.getChildAt(i);
+        if(ch instanceof FrameLayout&&!(ch instanceof ScrollView)&&!(ch instanceof HorizontalScrollView)){
+          return (FrameLayout)ch;
+        }
+      }
+    }
+    return null;
+  }
+
   // ===== PRE-LOGIN PROXY BUTTONS (IntroActivity top-left & LoginActivity top-right) =====
 
   public static void attachIntroProxyButton(final View root){
     try{
-      if(!(root instanceof ViewGroup))return;
-      final ViewGroup vg=(ViewGroup)root;
+      FrameLayout host=findOverlayFrame(root);
+      if(host==null)return;
       final int icCol=adaptiveShieldColor();
-      View existing=vg.findViewWithTag("drg_intro_proxy_btn");
+      View existing=host.findViewWithTag("drg_intro_proxy_btn");
       if(existing instanceof ImageView){
         Object prevCol=existing.getTag(0x7F000011);
         if(!(prevCol instanceof Integer)||((Integer)prevCol)!=icCol){
           ((ImageView)existing).setImageDrawable(makeSvg(0,icCol));
           existing.setTag(0x7F000011,icCol);
         }
+        existing.setVisibility(View.VISIBLE);
         existing.bringToFront();
         return;
       }
-      Context ctx=vg.getContext();
-      ImageView btn=new ImageView(ctx);
+      ImageView btn=new ImageView(host.getContext());
       btn.setTag("drg_intro_proxy_btn");
       btn.setTag(0x7F000011,icCol);
       btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -116,80 +137,86 @@ public class DrgProxy {
       btn.setImageDrawable(makeSvg(0,icCol));
       btn.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
       try{btn.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector),1));}catch(Throwable ignored){}
+      if(Build.VERSION.SDK_INT>=21)btn.setElevation(AndroidUtilities.dp(8));
       btn.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),null));
+
       int sz=AndroidUtilities.dp(44);
-      int topM=Math.max(AndroidUtilities.dp(10),AndroidUtilities.statusBarHeight+AndroidUtilities.dp(6));
-      if(vg instanceof FrameLayout){
-        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.LEFT);
-        lp.topMargin=topM;
-        lp.leftMargin=AndroidUtilities.dp(10);
-        vg.addView(btn,lp);
-      }else{
-        ViewGroup.MarginLayoutParams lp=new ViewGroup.MarginLayoutParams(sz,sz);
-        lp.topMargin=topM;
-        lp.leftMargin=AndroidUtilities.dp(10);
-        vg.addView(btn,lp);
-      }
+      int topM=Math.max(AndroidUtilities.dp(8),AndroidUtilities.statusBarHeight-host.getPaddingTop()+AndroidUtilities.dp(6));
+      FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.LEFT);
+      lp.topMargin=topM;
+      lp.leftMargin=AndroidUtilities.dp(10);
+      host.addView(btn,lp);
       btn.bringToFront();
+    }catch(Throwable ignored){}
+  }
+
+  private static void placeLoginShield(final BaseFragment bf,final View root){
+    try{
+      View vRoot=(root!=null)?root:(bf!=null?bf.getFragmentView():null);
+      FrameLayout host=findOverlayFrame(vRoot);
+      final int icCol=adaptiveShieldColor();
+      if(host!=null){
+        View ex=host.findViewWithTag("drg_login_proxy_btn");
+        if(ex instanceof ImageView){
+          Object prevCol=ex.getTag(0x7F000011);
+          if(!(prevCol instanceof Integer)||((Integer)prevCol)!=icCol){
+            ((ImageView)ex).setImageDrawable(makeSvg(0,icCol));
+            ex.setTag(0x7F000011,icCol);
+          }
+          ex.setVisibility(View.VISIBLE);
+          ex.bringToFront();
+          return;
+        }
+        ImageView btn=new ImageView(host.getContext());
+        btn.setTag("drg_login_proxy_btn");
+        btn.setTag(0x7F000011,icCol);
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int pad=AndroidUtilities.dp(10);
+        btn.setPadding(pad,pad,pad,pad);
+        btn.setImageDrawable(makeSvg(0,icCol));
+        btn.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
+        try{btn.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector),1));}catch(Throwable ignored){}
+        if(Build.VERSION.SDK_INT>=21)btn.setElevation(AndroidUtilities.dp(8));
+        btn.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),bf));
+
+        int sz=AndroidUtilities.dp(44);
+        int topM=Math.max(AndroidUtilities.dp(6),AndroidUtilities.statusBarHeight-host.getPaddingTop()+AndroidUtilities.dp(6));
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.RIGHT);
+        lp.topMargin=topM;
+        lp.rightMargin=AndroidUtilities.dp(10);
+        host.addView(btn,lp);
+        btn.bringToFront();
+        return;
+      }
+      if(bf!=null){
+        ActionBar ab=bf.getActionBar();
+        if(ab!=null&&ab.getParent()!=null&&ab.getVisibility()==View.VISIBLE){
+          ActionBarMenu menu=ab.createMenu();
+          if(menu!=null){
+            View ex=menu.findViewWithTag("drg_login_proxy_btn");
+            if(ex instanceof ActionBarMenuItem){
+              tintMenuItem((ActionBarMenuItem)ex,icCol);
+              ex.setVisibility(View.VISIBLE);
+              return;
+            }
+            ActionBarMenuItem item=menu.addItem(991099,makeSvg(0,Color.WHITE));
+            if(item!=null){
+              item.setTag("drg_login_proxy_btn");
+              tintMenuItem(item,icCol);
+              item.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
+              item.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),bf));
+            }
+          }
+        }
+      }
     }catch(Throwable ignored){}
   }
 
   public static void attachLoginProxyButton(final Object frag,final View root){
     if(!(frag instanceof BaseFragment))return;
     final BaseFragment bf=(BaseFragment)frag;
-    final int icCol=adaptiveShieldColor();
-    try{
-      ActionBar ab=bf.getActionBar();
-      if(ab!=null){
-        ActionBarMenu menu=ab.createMenu();
-        if(menu!=null){
-          View ex=menu.findViewWithTag("drg_login_proxy_btn");
-          if(ex instanceof ActionBarMenuItem){
-            tintMenuItem((ActionBarMenuItem)ex,icCol);
-            ex.setVisibility(View.VISIBLE);
-            return;
-          }
-          ActionBarMenuItem item=menu.addItem(991099,makeSvg(0,Color.WHITE));
-          if(item!=null){
-            item.setTag("drg_login_proxy_btn");
-            tintMenuItem(item,icCol);
-            item.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
-            item.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),bf));
-            return;
-          }
-        }
-      }
-    }catch(Throwable ignored){}
-    try{
-      if(!(root instanceof ViewGroup))return;
-      ViewGroup vg=(ViewGroup)root;
-      View ex=vg.findViewWithTag("drg_login_proxy_btn");
-      if(ex instanceof ImageView){
-        ((ImageView)ex).setImageDrawable(makeSvg(0,icCol));
-        ex.bringToFront();
-        return;
-      }
-      ImageView btn=new ImageView(vg.getContext());
-      btn.setTag("drg_login_proxy_btn");
-      btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-      int pad=AndroidUtilities.dp(10);
-      btn.setPadding(pad,pad,pad,pad);
-      btn.setImageDrawable(makeSvg(0,icCol));
-      btn.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
-      try{btn.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector),1));}catch(Throwable ignored){}
-      btn.setOnClickListener(v->openPreLoginProxyDialog(v.getContext(),bf));
-      int sz=AndroidUtilities.dp(44);
-      int topM=Math.max(AndroidUtilities.dp(10),AndroidUtilities.statusBarHeight+AndroidUtilities.dp(6));
-      if(vg instanceof FrameLayout){
-        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.TOP|Gravity.RIGHT);
-        lp.topMargin=topM;
-        lp.rightMargin=AndroidUtilities.dp(10);
-        vg.addView(btn,lp);
-      }else{
-        vg.addView(btn,new ViewGroup.LayoutParams(sz,sz));
-      }
-      btn.bringToFront();
-    }catch(Throwable ignored){}
+    placeLoginShield(bf,root);
+    DrgPluginManager.H.postDelayed(()->placeLoginShield(bf,bf.getFragmentView()!=null?bf.getFragmentView():root),180L);
   }
 
   public static void openPreLoginProxyDialog(final Context ctx,final BaseFragment bf){
@@ -360,7 +387,6 @@ public class DrgProxy {
   private static Object buildProxySettingsObj(Class<?> psCls,String addr,int port,String user,String pass,String secret){
     if(psCls==null)return null;
     String u=user!=null?user:"",pw=pass!=null?pass:"",sc=secret!=null?secret:"";
-    // 1. Direct constructors on psCls
     for(Constructor<?> c:psCls.getDeclaredConstructors()){
       try{
         c.setAccessible(true);
@@ -370,7 +396,6 @@ public class DrgProxy {
         }
       }catch(Throwable ignored){}
     }
-    // 2. Static factory methods on psCls (e.g., mtproto / socks5 / of / create)
     boolean isMt=!sc.isEmpty();
     for(Method m:psCls.getDeclaredMethods()){
       if(!Modifier.isStatic(m.getModifiers())||!psCls.isAssignableFrom(m.getReturnType()))continue;
@@ -389,7 +414,6 @@ public class DrgProxy {
         }
       }catch(Throwable ignored){}
     }
-    // 3. Nested subclasses (e.g., ProxySettings$Mtproto / ProxySettings$Socks5)
     for(Class<?> sub:psCls.getDeclaredClasses()){
       if(!psCls.isAssignableFrom(sub))continue;
       String sn=sub.getSimpleName().toLowerCase(Locale.US);
@@ -406,7 +430,6 @@ public class DrgProxy {
         }catch(Throwable ignored){}
       }
     }
-    // 4. Fallback 3-arg / 4-arg constructors directly on psCls
     for(Constructor<?> c:psCls.getDeclaredConstructors()){
       try{
         c.setAccessible(true);
@@ -424,7 +447,6 @@ public class DrgProxy {
 
   private static SharedConfig.ProxyInfo createProxyInfo(String addr,int port,String user,String pass,String secret){
     String u=user!=null?user:"",pw=pass!=null?pass:"",sc=secret!=null?secret:"";
-    // 1. Legacy 5-arg ProxyInfo(address, port, user, pass, secret)
     for(Constructor<?> c:SharedConfig.ProxyInfo.class.getDeclaredConstructors()){
       try{
         c.setAccessible(true);
@@ -434,7 +456,6 @@ public class DrgProxy {
         }
       }catch(Throwable ignored){}
     }
-    // 2. Modern ProxyInfo(ProxySettings)
     for(Constructor<?> c:SharedConfig.ProxyInfo.class.getDeclaredConstructors()){
       try{
         c.setAccessible(true);
@@ -445,7 +466,6 @@ public class DrgProxy {
         }
       }catch(Throwable ignored){}
     }
-    // 3. Static factory on ProxyInfo
     for(Method m:SharedConfig.ProxyInfo.class.getDeclaredMethods()){
       if(!Modifier.isStatic(m.getModifiers())||m.getReturnType()!=SharedConfig.ProxyInfo.class)continue;
       try{
