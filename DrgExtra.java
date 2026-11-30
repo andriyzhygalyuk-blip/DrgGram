@@ -290,7 +290,7 @@ public class DrgExtra {
     return false;
   }
 
-  // ===== 4. CLEAN FORWARD CHAT (NO AUTHOR + CAPTION CHOICE + AVATAR TARGETS) =====
+  // ===== 4. CLEAN FORWARD CHAT (NO AUTHOR + CAPTION CHOICE + AVATAR TARGETS, NO BOTS) =====
 
   public static List<Long> collectForwardTargets(int a, long fromId) {
     List<Long> ids = new ArrayList<>();
@@ -306,7 +306,7 @@ public class DrgExtra {
           if (d == null || d.id == 0 || d.id == me || d.id == fromId || d.id == 777000 || ids.contains(d.id)) continue;
           if (d.id > 0) {
             TLRPC.User u = mc.getUser(d.id);
-            if (u != null && !u.deleted) {
+            if (isRealPrivateUser(u, me)) {
               ids.add(d.id);
               if (ids.size() >= 65) break;
             }
