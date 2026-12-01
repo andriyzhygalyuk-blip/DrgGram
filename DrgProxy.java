@@ -184,7 +184,19 @@ public class DrgProxy {
     }catch(Throwable ignored){}
   }
 
-  // ===== TDATA BLUE PILL BUTTON (IntroActivity + LoginActivity next to blue arrow FAB) =====
+  // ===== TDATA BLUE PILL BUTTON (IntroActivity + LoginActivity phone step only) =====
+
+  private static boolean isLoginOnPhoneStep(BaseFragment bf){
+    if(bf==null)return true;
+    try{
+      Field f=findField(bf.getClass(),"currentViewNum");
+      if(f!=null){
+        int cur=f.getInt(bf);
+        if(cur!=0)return false;
+      }
+    }catch(Throwable ignored){}
+    return true;
+  }
 
   private static LinearLayout makeTdataBluePillButton(Context ctx){
     LinearLayout btn=new LinearLayout(ctx);
@@ -237,7 +249,7 @@ public class DrgProxy {
     View best=null;
     int bestRightEdge=Integer.MAX_VALUE;
     for(View v:all){
-      if(v==null||v==host||v==ignoreBtn||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.2f)continue;
+      if(v==null||v==host||v==ignoreBtn||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.5f||v.getScaleX()<0.5f)continue;
       if("drg_login_proxy_btn".equals(v.getTag())||"drg_login_tdata_btn".equals(v.getTag()))continue;
       int vw=v.getWidth(),vh=v.getHeight();
       if(vw<minSz||vh<minSz||vw>maxSz||vh>maxSz)continue;
@@ -279,6 +291,24 @@ public class DrgProxy {
     }catch(Throwable ignored){}
   }
 
+  private static void syncLoginTdataState(BaseFragment bf,FrameLayout host,View btn){
+    try{
+      if(host==null||btn==null)return;
+      if(!isLoginOnPhoneStep(bf)){
+        if(btn.getVisibility()!=View.GONE)btn.setVisibility(View.GONE);
+        return;
+      }
+      ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
+      View fab=findLoginBlueFab(sr,host,btn);
+      if(fab==null){
+        if(btn.getVisibility()!=View.GONE)btn.setVisibility(View.GONE);
+        return;
+      }
+      if(btn.getVisibility()!=View.VISIBLE)btn.setVisibility(View.VISIBLE);
+      alignTdataNextToFab(host,btn,fab);
+    }catch(Throwable ignored){}
+  }
+
   private static void attachIntroTdataButton(final FrameLayout host){
     try{
       if(host==null)return;
@@ -302,34 +332,48 @@ public class DrgProxy {
     }catch(Throwable ignored){}
   }
 
-  private static void placeLoginTdataButton(final FrameLayout host){
+  private static void placeLoginTdataButton(final BaseFragment bf,final FrameLayout host){
     try{
       if(host==null)return;
-      ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
       View existing=host.findViewWithTag("drg_login_tdata_btn");
       if(existing!=null){
         View lbl=existing.findViewWithTag("drg_td_lbl");
         if(lbl instanceof TextView)((TextView)lbl).setText(DrgLang.get("td_login"));
-        View fab=findLoginBlueFab(sr,host,existing);
-        if(fab!=null)alignTdataNextToFab(host,existing,fab);
-        existing.setVisibility(View.VISIBLE);
-        existing.bringToFront();
+        syncLoginTdataState(bf,host,existing);
         return;
       }
       final LinearLayout btn=makeTdataBluePillButton(host.getContext());
       btn.setTag("drg_login_tdata_btn");
+      btn.setVisibility(View.GONE);
       FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);
       lp.topMargin=host.getHeight()>0?(int)(host.getHeight()*0.62f):AndroidUtilities.dp(420);
       lp.rightMargin=AndroidUtilities.dp(82);
       host.addView(btn,lp);
-      btn.bringToFront();
-      Runnable alignRun=()->{
-        ViewGroup sr2=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
-        View fab=findLoginBlueFab(sr2,host,btn);
-        if(fab!=null)alignTdataNextToFab(host,btn,fab);
-      };
-      host.post(alignRun);
-      host.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->host.post(alignRun));
+
+      final Runnable syncRun=()->syncLoginTdataState(bf,host,btn);
+      host.post(syncRun);
+      host.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->host.post(syncRun));
+
+      if(!Boolean.TRUE.equals(btn.getTag(0x7F000012))){
+        btn.setTag(0x7F000012,Boolean.TRUE);
+        final int[] waitAttach={0};
+        DrgPluginManager.H.postDelayed(new Runnable(){
+          @Override public void run(){
+            try{
+              if(!host.isAttachedToWindow()){
+                if(waitAttach[0]++<25)DrgPluginManager.H.postDelayed(this,150L);
+                else btn.setTag(0x7F000012,null);
+                return;
+              }
+              waitAttach[0]=30;
+              syncLoginTdataState(bf,host,btn);
+              DrgPluginManager.H.postDelayed(this,220L);
+            }catch(Throwable ignored){
+              btn.setTag(0x7F000012,null);
+            }
+          }
+        },120L);
+      }
     }catch(Throwable ignored){}
   }
 
@@ -390,7 +434,7 @@ public class DrgProxy {
       final int icCol=adaptiveShieldColor();
       final int sz=AndroidUtilities.dp(44);
       if(host!=null){
-        placeLoginTdataButton(host);
+        placeLoginTdataButton(bf,host);
         ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
         View ex=host.findViewWithTag("drg_login_proxy_btn");
         if(ex instanceof ImageView){
