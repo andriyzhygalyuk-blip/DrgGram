@@ -296,7 +296,7 @@ public class DrgProxy {
       LinearLayout btn=makeTdataBluePillButton(host.getContext());
       btn.setTag("drg_intro_tdata_btn");
       FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-      lp.bottomMargin=AndroidUtilities.dp(186);
+      lp.bottomMargin=AndroidUtilities.dp(240);
       host.addView(btn,lp);
       btn.bringToFront();
     }catch(Throwable ignored){}
