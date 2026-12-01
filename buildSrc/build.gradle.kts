@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+
 plugins {
     `kotlin-dsl`
     // kotlin("jvm") version "2.1.0"
@@ -32,9 +34,9 @@ val checkEmojiKeyboard by tasks.registering(GenerateSchemeTask::class) {
 */
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     incremental = false
-    kotlinOptions {
-        languageVersion = "1.9"
-        apiVersion = "1.9"
+    compilerOptions {
+        languageVersion.set(KotlinVersion.KOTLIN_2_1)
+        apiVersion.set(KotlinVersion.KOTLIN_2_1)
     }
 }
 
