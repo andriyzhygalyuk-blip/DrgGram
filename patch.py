@@ -145,7 +145,7 @@ for root, _, files in os.walk("."):
         with open(p, "r", encoding="utf-8") as file: c = file.read()
         c = c.replace('applicationIdSuffix ".web"', 'applicationIdSuffix ".drggram"').replace("applicationIdSuffix '.web'", "applicationIdSuffix '.drggram'")
         c = re.sub(rf'(resValue[\s(]+["\']string["\']\s*,\s*["\'](?:{tg_keys_alt})["\']\s*,\s*)["\'][^"\']*["\']', r'\1"DrgGram"', c)
-        if os.environ.get("FAST_BUILD") == "1" and "TMessagesProj" in p: c = re.sub(r"path\s+['\"]jni/CMakeLists\.txt['\"]", "// prebuilt", c)
+        if os.environ.get("FAST_BUILD") == "1" and ("TMessagesProj" + os.sep) in p: c = re.sub(r"path\s+['\"]jni/CMakeLists\.txt['\"]", "// prebuilt", c)
         with open(p, "w", encoding="utf-8") as file: file.write(c)
       elif f == "google-services.json":
         with open(p, "r", encoding="utf-8") as file: gs = json.load(file)
@@ -183,7 +183,7 @@ for root, _, files in os.walk("."):
         c = re.sub(r'(<string\b[^>]*>)\s*(?:Telegram(?:\s+Beta)?|Телеграм)\s*(</string>)', r'\1DrgGram\2', c)
         c = re.sub(r'(<string\b[^>]*\bname="Page\d+(?:Title|Message)"[^>]*>)(.*?)(</string>)', lambda m: m.group(1) + m.group(2).replace("Telegram", "DrgGram") + m.group(3), c, flags=re.S)
         with open(p, "w", encoding="utf-8") as file: file.write(c)
-      elif f.endswith(".java") and "TMessagesProj" in p and not f.startswith("Drg"):
+      elif f.endswith(".java") and ("TMessagesProj" + os.sep) in p and not f.startswith("Drg"):
         with open(p, "r", encoding="utf-8") as file: jc = file.read()
         orig = jc
         jc = re.sub(r"\b(audioRecorder|audioRecord)\.read\s*\(", r"org.telegram.messenger.DrgPluginManager.readAudio(\1, ", jc)
