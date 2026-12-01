@@ -128,6 +128,114 @@ public class DrgLang {
     M.put("ad_ttl_saved",new String[]{
       "View-once media saved","Збережено одноразове медіа","Сохранено одноразовое медиа","تم حفظ وسائط العرض مرة واحدة","رسانه یک‌بارمصرف ذخیره شد","Tek seferlik medya kaydedildi","Einmal-Medium gespeichert","Média éphémère enregistré","Media efímero guardado","Media effimero salvato","Mídia única salva","Zapisano media jednorazowe","Media sekali lihat disimpan","एक बार देखने वाला मीडिया सहेजा गया","已保存阅后即焚媒体","一度きりメディアを保存","일회성 미디어 저장됨","Bir martalik media saqlandi","Бір реттік медиа сақталды","Захавана аднаразовае медыя","Bir dəfəlik media saxlandı","Đã lưu media xem một lần","บันทึกสื่อดูครั้งเดียวแล้ว","Eenmalige media opgeslagen","Jednorázové médium uloženo","Media unică salvată","מדיה חד-פעמית נשמרה"
     });
+
+    // ===== TDATA IMPORT / EXPORT (27 languages) =====
+    M.put("td_login",new String[]{
+      "Login via TData","Увійти по TData","Войти по TData","الدخول عبر TData","ورود با TData","TData ile giriş","Per TData anmelden","Connexion TData","Entrar con TData","Accedi con TData","Entrar via TData","Zaloguj przez TData","Masuk via TData","TData से लॉगिन","通过 TData 登录","TDataでログイン","TData로 로그인","TData orqali kirish","TData арқылы кіру","Увайсці па TData","TData ilə giriş","Đăng nhập TData","เข้าสู่ระบบด้วย TData","Inloggen via TData","Přihlásit přes TData","Autentificare TData","התחבר עם TData"
+    });
+    M.put("td_import_instr",new String[]{
+      "1. Pack one account's \"tdata\" folder into a .zip file.\n2. Close this account on PC first so the session key does not conflict (AUTH_KEY_DUPLICATED).\n3. Tap \"Select .zip\" and pick the archive.\n(If TData has a local passcode, you will be asked to enter it.)",
+      "1. Запакуйте папку «tdata» (один акаунт) у .zip архів.\n2. Обов'язково закрийте цей акаунт на ПК, щоб ключ сесії не дублювався (AUTH_KEY_DUPLICATED).\n3. Натисніть «Вибрати .zip» і вкажіть архів.\n(Якщо на TData стоїть пароль — додаток попросить ввести його.)",
+      "1. Упакуйте папку «tdata» (один аккаунт) в .zip архив.\n2. Обязательно закройте этот аккаунт на ПК, чтобы ключ сессии не дублировался (AUTH_KEY_DUPLICATED).\n3. Нажмите «Выбрать .zip» и укажите архив.\n(Если на TData стоит пароль — приложение попросит ввести его.)",
+      "1. اضغط مجلد tdata لحساب واحد في ملف .zip.\n2. أغلق الحساب على الكمبيوتر أولاً لتجنب تعارض المفتاح (AUTH_KEY_DUPLICATED).\n3. اضغط «اختر .zip» وحدد الأرشيف.",
+      "1. پوشه tdata یک حساب را در فایل .zip فشرده کنید.\n2. ابتدا حساب را روی کامپیوتر ببندید تا تداخل کلید رخ ندهد (AUTH_KEY_DUPLICATED).\n3. روی «انتخاب .zip» بزنید.",
+      "1. Tek bir hesabın \"tdata\" klasörünü .zip yapın.\n2. Anahtar çakışmasını (AUTH_KEY_DUPLICATED) önlemek için önce PC'de kapatın.\n3. \".zip seç\" butonuna dokunun.",
+      "1. Packe den Ordner \"tdata\" (1 Konto) in eine .zip-Datei.\n2. Schließe das Konto zuerst am PC, um AUTH_KEY_DUPLICATED zu vermeiden.\n3. Tippe auf \".zip wählen\".",
+      "1. Compressez le dossier « tdata » (1 compte) en .zip.\n2. Fermez d'abord le compte sur PC pour éviter AUTH_KEY_DUPLICATED.\n3. Appuyez sur « Choisir .zip ».",
+      "1. Comprime la carpeta «tdata» (1 cuenta) en un .zip.\n2. Cierra la cuenta en PC primero para evitar AUTH_KEY_DUPLICATED.\n3. Pulsa «Elegir .zip».",
+      "1. Comprimi la cartella \"tdata\" (1 account) in un .zip.\n2. Chiudi prima l'account su PC per evitare AUTH_KEY_DUPLICATED.\n3. Tocca \"Scegli .zip\".",
+      "1. Compacte a pasta \"tdata\" (1 conta) em um .zip.\n2. Feche a conta no PC antes para evitar AUTH_KEY_DUPLICATED.\n3. Toque em \"Escolher .zip\".",
+      "1. Spakuj folder \"tdata\" (1 konto) do pliku .zip.\n2. Zamknij najpierw konto na PC, aby uniknąć AUTH_KEY_DUPLICATED.\n3. Kliknij \"Wybierz .zip\".",
+      "1. Kompres folder \"tdata\" (1 akun) ke file .zip.\n2. Tutup akun di PC dulu agar tidak terjadi AUTH_KEY_DUPLICATED.\n3. Ketuk \"Pilih .zip\".",
+      "1. एक खाते के \"tdata\" फ़ोल्डर को .zip में पैक करें।\n2. AUTH_KEY_DUPLICATED से बचने के लिए पहले PC पर बंद करें।\n3. \".zip चुनें\" पर टैप करें।",
+      "1. 将单个账号的 tdata 文件夹压缩为 .zip 文件。\n2. 请先在电脑端关闭该账号，避免密钥冲突 (AUTH_KEY_DUPLICATED)。\n3. 点击“选择 .zip”导入。",
+      "1. 1アカウントの「tdata」フォルダを.zipに圧縮します。\n2. キー競合(AUTH_KEY_DUPLICATED)を防ぐためPC側を閉じてください。\n3. 「.zipを選択」をタップします。",
+      "1. 계정 1개의 \"tdata\" 폴더를 .zip으로 압축하세요.\n2. 키 충돌(AUTH_KEY_DUPLICATED) 방지를 위해 PC에서 먼저 닫으세요.\n3. \".zip 선택\"을 누르세요.",
+      "1. Bitta akkauntning \"tdata\" papkasini .zip qiling.\n2. Kalit to'qnashuvini (AUTH_KEY_DUPLICATED) oldini olish uchun avval kompyuterda yoping.\n3. \".zip tanlash\" tugmasini bosing.",
+      "1. Бір аккаунттың «tdata» бумасын .zip мұрағатына салыңыз.\n2. Кілт қайталанбауы үшін (AUTH_KEY_DUPLICATED) алдымен ПК-да жабыңыз.\n3. «.zip таңдау» батырмасын басыңыз.",
+      "1. Запакуйце папку «tdata» (адзін акаунт) у .zip архіў.\n2. Закрыйце акаунт на ПК, каб не было AUTH_KEY_DUPLICATED.\n3. Націсніце «Выбраць .zip».",
+      "1. Bir hesabın \"tdata\" qovluğunu .zip edin.\n2. Açar toqquşması (AUTH_KEY_DUPLICATED) olmaması üçün əvvəl PC-də bağlayın.\n3. \".zip seç\" düyməsini basın.",
+      "1. Nén thư mục \"tdata\" (1 tài khoản) thành file .zip.\n2. Đóng tài khoản trên PC trước để tránh trùng khóa (AUTH_KEY_DUPLICATED).\n3. Nhấn \"Chọn .zip\".",
+      "1. บีบอัดโฟลเดอร์ \"tdata\" (1 บัญชี) เป็นไฟล์ .zip\n2. ปิดบัญชีบน PC ก่อนเพื่อป้องกันคีย์ซ้ำ (AUTH_KEY_DUPLICATED)\n3. แตะ \"เลือก .zip\"",
+      "1. Pak de map \"tdata\" (1 account) in als .zip.\n2. Sluit eerst op PC om AUTH_KEY_DUPLICATED te voorkomen.\n3. Tik op \".zip kiezen\".",
+      "1. Zabalte složku \"tdata\" (1 účet) do .zip.\n2. Nejprve zavřete účet na PC kvůli AUTH_KEY_DUPLICATED.\n3. Klepněte na \"Vybrat .zip\".",
+      "1. Arhivează folderul \"tdata\" (1 cont) într-un .zip.\n2. Închide întâi contul pe PC pentru a evita AUTH_KEY_DUPLICATED.\n3. Apasă \"Alege .zip\".",
+      "1. דחוס את תיקיית \"tdata\" (חשבון אחד) לקובץ .zip.\n2. סגור קודם את החשבון במחשב כדי למנוע AUTH_KEY_DUPLICATED.\n3. לחץ על \"בחר .zip\"."
+    });
+    M.put("td_pick_zip",new String[]{
+      "Select .zip","Вибрати .zip","Выбрать .zip","اختر .zip","انتخاب .zip",".zip seç",".zip wählen","Choisir .zip","Elegir .zip","Scegli .zip","Escolher .zip","Wybierz .zip","Pilih .zip",".zip चुनें","选择 .zip",".zipを選択",".zip 선택",".zip tanlash",".zip таңдау","Выбраць .zip",".zip seç","Chọn .zip","เลือก .zip",".zip kiezen","Vybrat .zip","Alege .zip","בחר .zip"
+    });
+    M.put("td_importing",new String[]{
+      "Importing TData...","Імпорт TData...","Импорт TData...","جارٍ استيراد TData...","در حال وارد کردن TData...","TData içe aktarılıyor...","TData wird importiert...","Import TData...","Importando TData...","Importazione TData...","Importando TData...","Importowanie TData...","Mengimpor TData...","TData आयात हो रहा है...","正在导入 TData...","TDataをインポート中...","TData 가져오는 중...","TData import qilinmoqda...","TData импортталуда...","Імпарт TData...","TData idxal olunur...","Đang nhập TData...","กำลังนำเข้า TData...","TData importeren...","Import TData...","Se importă TData...","מייבא TData..."
+    });
+    M.put("td_import_ok",new String[]{
+      "TData imported! Restarting...","TData імпортовано! Перезапуск...","TData импортирована! Перезапуск...","تم استيراد TData! إعادة التشغيل...","TData وارد شد! راه‌اندازی مجدد...","TData aktarıldı! Yeniden başlatılıyor...","TData importiert! Neustart...","TData importé ! Redémarrage...","¡TData importada! Reiniciando...","TData importata! Riavvio...","TData importada! Reiniciando...","TData zaimportowana! Restart...","TData diimpor! Memulai ulang...","TData आयात हो गया! रीस्टार्ट...","TData 导入成功！正在重启...","TDataをインポートしました！再起動中...","TData 가져오기 완료! 재시작 중...","TData yuklandi! Qayta ishga tushmoqda...","TData импортталды! Қайта қосылуда...","TData імпартавана! Перазапуск...","TData yükləndi! Yenidən başladılır...","Đã nhập TData! Đang khởi động lại...","นำเข้า TData แล้ว! กำลังรีสตาร์ท...","TData geïmporteerd! Herstarten...","TData importována! Restart...","TData importat! Repornire...","TData יובא! מפעיל מחדש..."
+    });
+    M.put("td_err_not_found",new String[]{
+      "key_datas / tdata not found in .zip","У .zip не знайдено папку tdata / key_datas","В .zip не найдена папка tdata / key_datas","لم يتم العثور على tdata في الأرشيف","پوشه tdata در فایل پیدا نشد","Arşivde tdata / key_datas bulunamadı","tdata / key_datas nicht im .zip gefunden","tdata / key_datas introuvable dans le .zip","No se encontró tdata en el .zip","tdata non trovato nel file .zip","tdata não encontrada no .zip","Nie znaleziono tdata w pliku .zip","tdata tidak ditemukan di .zip","ज़िप में tdata नहीं मिला","压缩包中未找到 tdata / key_datas","zip内にtdataが見つかりません","zip에서 tdata를 찾을 수 없습니다",".zip ichida tdata topilmadi",".zip ішінде tdata табылмады","У .zip не знойдзена tdata","Arxivdə tdata tapılmadı","Không tìm thấy tdata trong .zip","ไม่พบ tdata ในไฟล์ .zip","tdata niet gevonden in .zip","tdata nebyla v .zip nalezena","tdata nu a fost găsit în .zip","לא נמצא tdata בקובץ .zip"
+    });
+    M.put("td_err_pass",new String[]{
+      "Wrong TData password","Невірний пароль TData","Неверный пароль TData","كلمة مرور TData خاطئة","رمز TData اشتباه است","Yanlış TData şifresi","Falsches TData-Passwort","Mot de passe TData incorrect","Contraseña TData incorrecta","Password TData errata","Senha TData incorreta","Nieprawidłowe hasło TData","Kata sandi TData salah","गलत TData पासवर्ड","TData 密码错误","TDataパスワードが違います","TData 비밀번호가 틀렸습니다","TData paroli noto'g'ri","TData құпиясөзі қате","Няправільны пароль TData","Yanlış TData şifrəsi","Sai mật khẩu TData","รหัสผ่าน TData ไม่ถูกต้อง","Verkeerd TData-wachtwoord","Špatné heslo TData","Parolă TData greșită","סיסמת TData שגויה"
+    });
+    M.put("td_err_full",new String[]{
+      "All 100 account slots are full","Усі 100 слотів акаунтів зайняті","Все 100 слотов аккаунтов заняты","جميع 100 حساب ممتلئة","هر ۱۰۰ جایگاه حساب پر است","Tüm 100 hesap dolu","Alle 100 Konten sind belegt","Les 100 emplacements sont pleins","Los 100 espacios están llenos","Tutti i 100 slot sono pieni","Todos os 100 slots estão cheios","Wszystkie 100 miejsc jest zajętych","Semua 100 slot akun penuh","सभी 100 खाते भरे हैं","100 个账号槽位已满","100アカウントの上限に達しました","100개 계정이 모두 찼습니다","Barcha 100 ta slot band","Барлық 100 орын бос емес","Усе 100 слотаў занятыя","Bütün 100 yer doludur","Đã đầy 100 tài khoản","ครบ 100 บัญชีแล้ว","Alle 100 accounts zijn vol","Všech 100 slotů je plných","Toate cele 100 de conturi sunt pline","כל 100 החשבונות תפוסים"
+    });
+    M.put("td_err_read",new String[]{
+      "Failed to read TData","Помилка читання TData","Ошибка чтения TData","فشل قراءة TData","خطا در خواندن TData","TData okunamadı","TData konnte nicht gelesen werden","Erreur de lecture TData","Error al leer TData","Errore lettura TData","Erro ao ler TData","Błąd odczytu TData","Gagal membaca TData","TData पढ़ने में त्रुटि","读取 TData 失败","TDataの読み込みに失敗","TData 읽기 실패","TData o'qishda xatolik","TData оқу қатесі","Памылка чытання TData","TData oxunmadı","Lỗi đọc TData","อ่าน TData ไม่สำเร็จ","Fout bij lezen van TData","Chyba čtení TData","Eroare citire TData","שגיאה בקריאת TData"
+    });
+    M.put("td_pass_title",new String[]{
+      "TData password","Пароль TData","Пароль TData","كلمة مرور TData","رمز TData","TData şifresi","TData-Passwort","Mot de passe TData","Contraseña TData","Password TData","Senha TData","Hasło TData","Sandi TData","TData पासवर्ड","TData 密码","TDataパスワード","TData 비밀번호","TData paroli","TData құпиясөзі","Пароль TData","TData şifrəsi","Mật khẩu TData","รหัสผ่าน TData","TData-wachtwoord","Heslo TData","Parolă TData","סיסמת TData"
+    });
+    M.put("td_pass_hint",new String[]{
+      "Enter local passcode","Введіть локальний пароль","Введите локальный пароль","أدخل رمز المرور المحلي","رمز محلی را وارد کنید","Yerel parolayı girin","Lokales Passwort eingeben","Entrez le code local","Introduce la contraseña local","Inserisci password locale","Digite a senha local","Wpisz hasło lokalne","Masukkan sandi lokal","स्थानीय पासकोड दर्ज करें","输入本地密码","ローカルパスコードを入力","로컬 비밀번호 입력","Mahalliy parolni kiriting","Жергілікті құпиясөзді енгізіңіз","Увядзіце лакальны пароль","Yerli şifrəni daxil edin","Nhập mật khẩu cục bộ","ป้อนรหัสผ่านภายในเครื่อง","Voer lokaal wachtwoord in","Zadejte lokální heslo","Introdu parola locală","הזן סיסמה מקומית"
+    });
+    M.put("td_export",new String[]{
+      "Export TData","Експорт TData","Экспорт TData","تصدير TData","خروجی TData","TData Dışa Aktar","TData exportieren","Exporter TData","Exportar TData","Esporta TData","Exportar TData","Eksportuj TData","Ekspor TData","TData निर्यात","导出 TData","TDataをエクスポート","TData 내보내기","TData eksport","TData экспорт","Экспарт TData","TData ixrac","Xuất TData","ส่งออก TData","TData exporteren","Export TData","Exportă TData","ייצוא TData"
+    });
+    M.put("td_export_warn",new String[]{
+      "WARNING: Exported TData uses the exact same session key (authKey) as DrgGram.\n\nDo NOT open the exported account on PC or another device while it is active in DrgGram — otherwise the key will duplicate (AUTH_KEY_DUPLICATED) and Telegram will terminate the session on both devices!\n\nDisable background mode or log out of that account in DrgGram before opening it on PC.",
+      "УВАГА: Експортована TData містить той самий ключ сесії (authKey), що і DrgGram.\n\nНЕ заходьте в експортований акаунт на ПК чи іншому пристрої одночасно з DrgGram — інакше ключ задублюється (AUTH_KEY_DUPLICATED) і Telegram скине сесію на обох пристроях!\n\nПеред відкриттям на ПК вимкніть фоновий режим або вийдіть із цього акаунта в DrgGram.",
+      "ВНИМАНИЕ: Экспортированная TData содержит тот же ключ сессии (authKey), что и DrgGram.\n\nНЕ открывайте экспортированный аккаунт на ПК или другом устройстве одновременно с DrgGram — иначе ключ продублируется (AUTH_KEY_DUPLICATED) и Telegram сбросит сессию на обоих устройствах!\n\nПеред открытием на ПК отключите фоновый режим или выйдите из этого аккаунта в DrgGram.",
+      "تحذير: تستخدم TData المصدّرة نفس مفتاح الجلسة (authKey).\n\nلا تفتح الحساب على جهاز آخر في نفس وقت تشغيله في DrgGram وإلا سيحدث تعارض (AUTH_KEY_DUPLICATED) وتنتهي الجلسة على الجهازين!",
+      "هشدار: فایل TData خروجی دقیقاً همان کلید نشست (authKey) را دارد.\n\nحساب را همزمان روی کامپیوتر و DrgGram باز نکنید وگرنه خطای AUTH_KEY_DUPLICATED رخ داده و نشست در هر دو دستگاه بسته می‌شود!",
+      "UYARI: Dışa aktarılan TData aynı oturum anahtarını (authKey) kullanır.\n\nAynı anda PC ve DrgGram'da açmayın, aksi halde anahtar çakışır (AUTH_KEY_DUPLICATED) ve oturum iki cihazda da kapanır!",
+      "ACHTUNG: Exportierte TData nutzt denselben Sitzungsschlüssel (authKey).\n\nÖffne das Konto NICHT gleichzeitig am PC und in DrgGram, sonst führt AUTH_KEY_DUPLICATED zum sofortigen Abmelden auf beiden Geräten!",
+      "ATTENTION : La TData exportée utilise la même clé de session (authKey).\n\nN'ouvrez PAS le compte sur PC en même temps que dans DrgGram, sinon AUTH_KEY_DUPLICATED réinitialisera la session sur les deux appareils !",
+      "ATENCIÓN: La TData exportada usa la misma clave de sesión (authKey).\n\nNO abras la cuenta en PC al mismo tiempo que en DrgGram o AUTH_KEY_DUPLICATED cerrará la sesión en ambos dispositivos.",
+      "ATTENZIONE: La TData esportata usa la stessa chiave di sessione (authKey).\n\nNON aprire l'account su PC contemporaneamente a DrgGram, altrimenti AUTH_KEY_DUPLICATED terminerà la sessione su entrambi i dispositivi!",
+      "AVISO: A TData exportada usa a mesma chave de sessão (authKey).\n\nNÃO abra a conta no PC ao mesmo tempo que no DrgGram, ou AUTH_KEY_DUPLICATED encerrará a sessão nos dois dispositivos!",
+      "UWAGA: Wyeksportowana TData używa tego samego klucza sesji (authKey).\n\nNIE otwieraj konta na PC jednocześnie z DrgGram — duplikat klucza (AUTH_KEY_DUPLICATED) wyloguje oba urządzenia!",
+      "PERINGATAN: TData yang diekspor memakai kunci sesi (authKey) yang sama.\n\nJANGAN buka di PC bersamaan dengan DrgGram, jika tidak AUTH_KEY_DUPLICATED akan memutus sesi di kedua perangkat!",
+      "चेतावनी: निर्यात की गई TData में वही सेशन कुंजी (authKey) है।\n\nइसे PC और DrgGram में एक साथ न खोलें, वरना AUTH_KEY_DUPLICATED के कारण दोनों डिवाइस से सेशन खत्म हो जाएगा!",
+      "警告：导出的 TData 与 DrgGram 使用相同的会话密钥 (authKey)。\n\n切勿在电脑和其他设备上与 DrgGram 同时打开同一账号，否则会触发密钥冲突 (AUTH_KEY_DUPLICATED) 导致两端掉线！",
+      "警告：エクスポートしたTDataはDrgGramと同じセッションキー(authKey)を使用します。\n\nPCとDrgGramで同時に開かないでください。AUTH_KEY_DUPLICATEDにより両端末でセッションが切断されます！",
+      "경고: 내보낸 TData는 DrgGram과 동일한 세션 키(authKey)를 사용합니다.\n\nPC와 DrgGram에서 동시에 열지 마세요. 키 중복(AUTH_KEY_DUPLICATED)으로 양쪽 세션이 종료됩니다!",
+      "DIQQAT: Eksport qilingan TData bir xil sessiya kalitini (authKey) ishlatadi.\n\nDrgGram bilan bir vaqtda PC da ochmang — aks holda AUTH_KEY_DUPLICATED sababli sessiya uziladi!",
+      "ЕСКЕРТУ: Экспортталған TData дәл сол сессия кілтін (authKey) пайдаланады.\n\nDrgGram-мен бір уақытта ПК-да ашпаңыз — әйтпесе AUTH_KEY_DUPLICATED болып екі құрылғыда да сессия үзіледі!",
+      "УВАГА: Экспартаваная TData мае той жа ключ сесіі (authKey).\n\nНЕ адкрывайце акаунт на ПК адначасова з DrgGram — інакш AUTH_KEY_DUPLICATED скіне сесію на абедзвюх прыладах!",
+      "DİQQƏT: İxrac edilən TData eyni sessiya açarını (authKey) istifadə edir.\n\nDrgGram ilə eyni vaxtda PC-də açmayın, əks halda AUTH_KEY_DUPLICATED səbəbilə sessiya bağlanacaq!",
+      "CẢNH BÁO: TData xuất ra dùng chung khóa phiên (authKey) với DrgGram.\n\nKHÔNG mở trên PC cùng lúc với DrgGram, nếu không sẽ trùng khóa (AUTH_KEY_DUPLICATED) và bị đăng xuất trên cả hai thiết bị!",
+      "คำเตือน: TData ที่ส่งออกใช้คีย์เซสชัน (authKey) เดียวกับ DrgGram\n\nห้ามเปิดบน PC พร้อมกับ DrgGram มิฉะนั้นคีย์จะซ้ำ (AUTH_KEY_DUPLICATED) และระบบจะตัดการเชื่อมต่อทั้งสองเครื่อง!",
+      "WAARSCHUWING: Geëxporteerde TData gebruikt dezelfde sessiesleutel (authKey).\n\nOpen het account NIET tegelijk op PC en in DrgGram, anders beëindigt AUTH_KEY_DUPLICATED de sessie op beide apparaten!",
+      "POZOR: Exportovaná TData používá stejný klíč relace (authKey).\n\nNeotevírejte účet na PC současně s DrgGramem, jinak AUTH_KEY_DUPLICATED ukončí relaci na obou zařízeních!",
+      "ATENȚIE: TData exportată folosește aceeași cheie de sesiune (authKey).\n\nNU deschide contul pe PC simultan cu DrgGram, altfel AUTH_KEY_DUPLICATED va închide sesiunea pe ambele dispozitive!",
+      "אזהרה: קובץ TData המיוצא משתמש באותו מפתח הפעלה (authKey).\n\nאל תפתח את החשבון במחשב במקביל ל-DrgGram, אחרת תתרחש התנגשות (AUTH_KEY_DUPLICATED) וההפעלה תנותק בשני המכשירים!"
+    });
+    M.put("td_export_all",new String[]{
+      "Export all","Експортувати всі","Экспортировать все","تصدير الكل","خروجی همه","Tümünü aktar","Alle exportieren","Tout exporter","Exportar todo","Esporta tutti","Exportar todos","Eksportuj wszystkie","Ekspor semua","सभी निर्यात करें","导出全部","すべてエクスポート","모두 내보내기","Hammasini eksport","Барлығын экспорттау","Экспартаваць усе","Hamısını ixrac et","Xuất tất cả","ส่งออกทั้งหมด","Alles exporteren","Exportovat vše","Exportă toate","ייצא הכל"
+    });
+    M.put("td_export_one",new String[]{
+      "One account","Один акаунт","Один аккаунт","حساب واحد","یک حساب","Tek hesap","Ein Konto","Un compte","Una cuenta","Un account","Uma conta","Jedno konto","Satu akun","एक खाता","单个账号","1アカウント","계정 1개","Bitta akkaunt","Бір аккаунт","Адзін акаунт","Bir hesab","Một tài khoản","หนึ่งบัญชี","Één account","Jeden účet","Un cont","חשבון אחד"
+    });
+    M.put("td_exporting",new String[]{
+      "Exporting TData:","Експорт TData:","Экспорт TData:","تصدير TData:","خروجی TData:","TData aktarılıyor:","TData-Export:","Export TData :","Exportando TData:","Esportazione TData:","Exportando TData:","Eksport TData:","Mengekspor TData:","TData निर्यात:","正在导出 TData:","TDataエクスポート:","TData 내보내기:","TData eksport:","TData экспорт:","Экспарт TData:","TData ixrac:","Đang xuất TData:","กำลังส่งออก TData:","TData exporteren:","Export TData:","Export TData:","מייצא TData:"
+    });
+    M.put("td_export_ok",new String[]{
+      "Saved to Downloads:","Збережено в Завантаження:","Сохранено в Загрузки:","تم الحفظ في التنزيلات:","در دانلودها ذخیره شد:","İndirilenlere kaydedildi:","In Downloads gespeichert:","Enregistré dans Téléchargements :","Guardado en Descargas:","Salvato in Download:","Salvo em Downloads:","Zapisano w Pobranych:","Disimpan di Unduhan:","डाउनलोड में सहेजा गया:","已保存到下载文件夹：","ダウンロードに保存しました:","다운로드에 저장됨:","Yuklanmalarga saqlandi:","Жүктеулерге сақталды:","Захавана ў Спампоўкі:","Yükləmələrə saxlandı:","Đã lưu vào Tải xuống:","บันทึกในดาวน์โหลดแล้ว:","Opgeslagen in Downloads:","Uloženo do Stažené:","Salvat în Descărcări:","נשמר בהורדות:"
+    });
+    M.put("td_no_accs",new String[]{
+      "No active accounts","Немає активних акаунтів","Нет активных аккаунтов","لا توجد حسابات نشطة","هیچ حساب فعالی وجود ندارد","Aktif hesap yok","Keine aktiven Konten","Aucun compte actif","No hay cuentas activas","Nessun account attivo","Nenhuma conta ativa","Brak aktywnych kont","Tidak ada akun aktif","कोई सक्रिय खाता नहीं","没有活跃账号","有効なアカウントがありません","활성 계정이 없습니다","Faol akkauntlar yo'q","Белсенді аккаунттар жоқ","Няма актыўных акаунтаў","Aktiv hesab yoxdur","Không có tài khoản nào","ไม่มีบัญชีที่ใช้งานอยู่","Geen actieve accounts","Žádné aktivní účty","Nu există conturi active","אין חשבונות פעילים"
+    });
   }
 
   public static String lang(){
