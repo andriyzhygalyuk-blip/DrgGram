@@ -184,12 +184,162 @@ public class DrgProxy {
     }catch(Throwable ignored){}
   }
 
+  // ===== TDATA BLUE PILL BUTTON (IntroActivity + LoginActivity next to blue arrow FAB) =====
+
+  private static LinearLayout makeTdataBluePillButton(Context ctx){
+    LinearLayout btn=new LinearLayout(ctx);
+    btn.setOrientation(LinearLayout.HORIZONTAL);
+    btn.setGravity(Gravity.CENTER_VERTICAL);
+    btn.setClickable(true);
+    btn.setFocusable(true);
+    btn.setPadding(AndroidUtilities.dp(16),AndroidUtilities.dp(10),AndroidUtilities.dp(18),AndroidUtilities.dp(10));
+    btn.setMinimumHeight(AndroidUtilities.dp(48));
+
+    int blue=Theme.getColor(Theme.key_chats_actionBackground);
+    if(blue==0||Color.alpha(blue)<180)blue=0xFF2FA4E7;
+    GradientDrawable gd=new GradientDrawable();
+    gd.setColor(blue);
+    gd.setCornerRadius(AndroidUtilities.dp(24));
+    if(Build.VERSION.SDK_INT>=21){
+      btn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),gd,gd));
+      btn.setElevation(AndroidUtilities.dp(6));
+    }else{
+      btn.setBackground(gd);
+    }
+
+    ImageView iv=new ImageView(ctx);
+    iv.setImageDrawable(DrgIcons.makeSvg(DrgIcons.TDATA_IMPORT,Color.WHITE));
+    LinearLayout.LayoutParams ilp=new LinearLayout.LayoutParams(AndroidUtilities.dp(20),AndroidUtilities.dp(20));
+    ilp.setMarginEnd(AndroidUtilities.dp(8));
+    btn.addView(iv,ilp);
+
+    TextView tv=new TextView(ctx);
+    tv.setTag("drg_td_lbl");
+    tv.setText(DrgLang.get("td_login"));
+    tv.setTextColor(Color.WHITE);
+    tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP,14.5f);
+    tv.setSingleLine(true);
+    try{tv.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));}catch(Throwable ignored){}
+    btn.addView(tv,new LinearLayout.LayoutParams(-2,-2));
+
+    btn.setOnClickListener(v->DrgTdata.openImportDialog(v.getContext()));
+    return btn;
+  }
+
+  private static View findLoginBlueFab(ViewGroup searchRoot,FrameLayout host,View ignoreBtn){
+    if(searchRoot==null||host==null||host.getWidth()<=0||host.getHeight()<=0)return null;
+    int hw=host.getWidth(),hh=host.getHeight();
+    int minSz=AndroidUtilities.dp(44),maxSz=AndroidUtilities.dp(76);
+    List<View> all=new ArrayList<>();
+    collect(searchRoot,all);
+    int[] hLoc=new int[2],vLoc=new int[2];
+    host.getLocationInWindow(hLoc);
+    View best=null;
+    int bestRightEdge=Integer.MAX_VALUE;
+    for(View v:all){
+      if(v==null||v==host||v==ignoreBtn||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.2f)continue;
+      if("drg_login_proxy_btn".equals(v.getTag())||"drg_login_tdata_btn".equals(v.getTag()))continue;
+      int vw=v.getWidth(),vh=v.getHeight();
+      if(vw<minSz||vh<minSz||vw>maxSz||vh>maxSz)continue;
+      if(Math.abs(vw-vh)>AndroidUtilities.dp(10))continue;
+      if(!v.isClickable()&&!(v instanceof FrameLayout))continue;
+      v.getLocationInWindow(vLoc);
+      int relX=vLoc[0]-hLoc[0];
+      int relY=vLoc[1]-hLoc[1];
+      if(relX<hw*0.65f)continue;
+      if(relY<hh*0.25f||relY>hh*0.88f)continue;
+      int rightEdge=hw-(relX+vw);
+      if(rightEdge>=0&&rightEdge<bestRightEdge){
+        bestRightEdge=rightEdge;
+        best=v;
+      }
+    }
+    return best;
+  }
+
+  private static void alignTdataNextToFab(FrameLayout host,View btn,View fab){
+    try{
+      if(host==null||btn==null||fab==null||fab.getWidth()<=0||fab.getHeight()<=0||host.getWidth()<=0)return;
+      if(!(btn.getLayoutParams() instanceof FrameLayout.LayoutParams))return;
+      int[] hLoc=new int[2],fLoc=new int[2];
+      host.getLocationInWindow(hLoc);
+      fab.getLocationInWindow(fLoc);
+      int fabRelX=fLoc[0]-hLoc[0];
+      int fabRelY=fLoc[1]-hLoc[1];
+      int btnH=btn.getHeight()>0?btn.getHeight():AndroidUtilities.dp(48);
+      int newTop=Math.max(AndroidUtilities.dp(48),fabRelY+(fab.getHeight()-btnH)/2);
+      int newRight=Math.max(AndroidUtilities.dp(74),(host.getWidth()-fabRelX)+AndroidUtilities.dp(12));
+      FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)btn.getLayoutParams();
+      if(Math.abs(lp.topMargin-newTop)>2||Math.abs(lp.rightMargin-newRight)>2){
+        lp.topMargin=newTop;
+        lp.rightMargin=newRight;
+        btn.setLayoutParams(lp);
+      }
+      btn.bringToFront();
+    }catch(Throwable ignored){}
+  }
+
+  private static void attachIntroTdataButton(final FrameLayout host){
+    try{
+      if(host==null)return;
+      View existing=host.findViewWithTag("drg_intro_tdata_btn");
+      if(existing!=null){
+        View lbl=existing.findViewWithTag("drg_td_lbl");
+        if(lbl instanceof TextView){
+          String txt=DrgLang.get("td_login");
+          if(!txt.equals(((TextView)lbl).getText().toString()))((TextView)lbl).setText(txt);
+        }
+        existing.setVisibility(View.VISIBLE);
+        existing.bringToFront();
+        return;
+      }
+      LinearLayout btn=makeTdataBluePillButton(host.getContext());
+      btn.setTag("drg_intro_tdata_btn");
+      FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+      lp.bottomMargin=AndroidUtilities.dp(186);
+      host.addView(btn,lp);
+      btn.bringToFront();
+    }catch(Throwable ignored){}
+  }
+
+  private static void placeLoginTdataButton(final FrameLayout host){
+    try{
+      if(host==null)return;
+      ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
+      View existing=host.findViewWithTag("drg_login_tdata_btn");
+      if(existing!=null){
+        View lbl=existing.findViewWithTag("drg_td_lbl");
+        if(lbl instanceof TextView)((TextView)lbl).setText(DrgLang.get("td_login"));
+        View fab=findLoginBlueFab(sr,host,existing);
+        if(fab!=null)alignTdataNextToFab(host,existing,fab);
+        existing.setVisibility(View.VISIBLE);
+        existing.bringToFront();
+        return;
+      }
+      final LinearLayout btn=makeTdataBluePillButton(host.getContext());
+      btn.setTag("drg_login_tdata_btn");
+      FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);
+      lp.topMargin=host.getHeight()>0?(int)(host.getHeight()*0.62f):AndroidUtilities.dp(420);
+      lp.rightMargin=AndroidUtilities.dp(82);
+      host.addView(btn,lp);
+      btn.bringToFront();
+      Runnable alignRun=()->{
+        ViewGroup sr2=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
+        View fab=findLoginBlueFab(sr2,host,btn);
+        if(fab!=null)alignTdataNextToFab(host,btn,fab);
+      };
+      host.post(alignRun);
+      host.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->host.post(alignRun));
+    }catch(Throwable ignored){}
+  }
+
   // ===== PRE-LOGIN PROXY BUTTONS (IntroActivity top-left & LoginActivity top-right) =====
 
   public static void attachIntroProxyButton(final View root){
     try{
       final FrameLayout host=findOverlayFrame(root);
       if(host==null)return;
+      attachIntroTdataButton(host);
       final int icCol=adaptiveShieldColor();
       final int sz=AndroidUtilities.dp(44);
       View existing=host.findViewWithTag("drg_intro_proxy_btn");
@@ -240,6 +390,7 @@ public class DrgProxy {
       final int icCol=adaptiveShieldColor();
       final int sz=AndroidUtilities.dp(44);
       if(host!=null){
+        placeLoginTdataButton(host);
         ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
         View ex=host.findViewWithTag("drg_login_proxy_btn");
         if(ex instanceof ImageView){
@@ -678,9 +829,10 @@ public class DrgProxy {
         List<View> all=new ArrayList<>();collect(cv,all);
         ViewGroup target=null;
         String proxyLbl=tgStr("ProxySettings","Проксі","Прокси","Proxy").toLowerCase(Locale.ROOT);
-        boolean isDialogsMenu=false,hasNativeProxy=false;
+        boolean isDialogsMenu=false,hasNativeProxy=false,hasProxySub=false,hasTdataSub=false;
         for(View v:all){
-          if("drg_proxy_sub".equals(v.getTag()))return;
+          if("drg_proxy_sub".equals(v.getTag()))hasProxySub=true;
+          if("drg_tdata_exp_sub".equals(v.getTag()))hasTdataSub=true;
           if(v instanceof ActionBarMenuSubItem&&v.getVisibility()==View.VISIBLE){
             ActionBarMenuSubItem si=(ActionBarMenuSubItem)v;
             if(si.getParent() instanceof ViewGroup)target=(ViewGroup)si.getParent();
@@ -691,14 +843,23 @@ public class DrgProxy {
             if(DrgLang.isDialogsMenuLabel(tl))isDialogsMenu=true;
           }
         }
-        if(target==null||hasNativeProxy||!isDialogsMenu)return;
+        if(target==null||!isDialogsMenu)return;
         Context ctx=target.getContext();
-        ActionBarMenuSubItem item=new ActionBarMenuSubItem(ctx,false,true);
-        item.setTag("drg_proxy_sub");
         int icCol=Theme.getColor(Theme.key_actionBarDefaultSubmenuItemIcon);
-        item.setTextAndIcon(tgStr("ProxySettings","Проксі","Прокси","Proxy"),0,makeSvg(0,icCol));
-        item.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}openProxyManagerDialog(ctx);});
-        target.addView(item);
+        if(!hasNativeProxy&&!hasProxySub){
+          ActionBarMenuSubItem item=new ActionBarMenuSubItem(ctx,false,false);
+          item.setTag("drg_proxy_sub");
+          item.setTextAndIcon(tgStr("ProxySettings","Проксі","Прокси","Proxy"),0,makeSvg(0,icCol));
+          item.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}openProxyManagerDialog(ctx);});
+          target.addView(item);
+        }
+        if(!hasTdataSub){
+          ActionBarMenuSubItem tdItem=new ActionBarMenuSubItem(ctx,false,true);
+          tdItem.setTag("drg_tdata_exp_sub");
+          tdItem.setTextAndIcon(DrgLang.get("td_export"),0,DrgIcons.makeSvg(DrgIcons.TDATA_EXPORT,icCol));
+          tdItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgTdata.openExportDialog(ctx);});
+          target.addView(tdItem);
+        }
       }catch(Throwable ignored){}
     },40);
   }
