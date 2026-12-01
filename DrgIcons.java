@@ -32,6 +32,9 @@ public class DrgIcons {
   public static final int FOLDER_GROUPS = 21;
   public static final int FOLDER_CHANNELS = 22;
 
+  public static final int TDATA_IMPORT = 23;
+  public static final int TDATA_EXPORT = 24;
+
   public static View makeSwitchView(Context ctx, boolean initialOn) {
     final View v = new View(ctx);
     v.setTag(Boolean.valueOf(initialOn));
@@ -116,7 +119,6 @@ public class DrgIcons {
 
         switch (type) {
           case GHOST: {
-            // Ghost silhouette with wavy bottom and two eyes
             path.moveTo(cx - r * 0.68f, cy + r * 0.82f);
             path.lineTo(cx - r * 0.68f, cy - r * 0.14f);
             path.cubicTo(cx - r * 0.68f, cy - r * 0.96f, cx + r * 0.68f, cy - r * 0.96f, cx + r * 0.68f, cy - r * 0.14f);
@@ -131,13 +133,11 @@ public class DrgIcons {
             break;
           }
           case FORWARD_CHAT: {
-            // Double forward arrow
             path.moveTo(cx - r * 0.85f, cy + r * 0.55f);
             path.cubicTo(cx - r * 0.85f, cy - r * 0.05f, cx - r * 0.42f, cy - r * 0.28f, cx + r * 0.28f, cy - r * 0.28f);
             path.lineTo(cx + r * 0.02f, cy - r * 0.62f);
             path.moveTo(cx + r * 0.28f, cy - r * 0.28f);
             path.lineTo(cx + r * 0.02f, cy + r * 0.06f);
-            // Second chevron ahead
             path.moveTo(cx + r * 0.48f, cy - r * 0.62f);
             path.lineTo(cx + r * 0.84f, cy - r * 0.28f);
             path.lineTo(cx + r * 0.48f, cy + r * 0.06f);
@@ -145,7 +145,6 @@ public class DrgIcons {
             break;
           }
           case RADAR: {
-            // Concentric radar rings + sweep line + ping dot
             c.drawCircle(cx, cy, r * 0.86f, p);
             c.drawCircle(cx, cy, r * 0.44f, p);
             c.drawCircle(cx, cy, r * 0.11f, fillP);
@@ -154,7 +153,6 @@ public class DrgIcons {
             break;
           }
           case ANTI_DELETE: {
-            // Shield with checkmark/restore protection
             path.moveTo(cx, cy - r * 0.9f);
             path.lineTo(cx + r * 0.74f, cy - r * 0.58f);
             path.lineTo(cx + r * 0.74f, cy + r * 0.02f);
@@ -171,7 +169,6 @@ public class DrgIcons {
             break;
           }
           case UNLIM_SELECT: {
-            // Multi-select checkboxes/checkmarks + list lines
             c.drawRoundRect(new RectF(cx - r * 0.84f, cy - r * 0.68f, cx - r * 0.18f, cy - r * 0.02f), r * 0.14f, r * 0.14f, p);
             path.moveTo(cx - r * 0.68f, cy - r * 0.36f);
             path.lineTo(cx - r * 0.52f, cy - r * 0.2f);
@@ -188,7 +185,6 @@ public class DrgIcons {
             break;
           }
           case VOICE_CHANGER: {
-            // Mic + sound waves
             c.drawRoundRect(new RectF(cx - r * 0.46f, cy - r * 0.82f, cx + r * 0.02f, cy + r * 0.12f), r * 0.24f, r * 0.24f, p);
             c.drawArc(new RectF(cx - r * 0.7f, cy - r * 0.36f, cx + r * 0.26f, cy + r * 0.42f), 0, 180, false, p);
             c.drawLine(cx - r * 0.22f, cy + r * 0.42f, cx - r * 0.22f, cy + r * 0.84f, p);
@@ -198,7 +194,6 @@ public class DrgIcons {
             break;
           }
           case VOICE_TIMING: {
-            // Stopwatch
             c.drawCircle(cx, cy + r * 0.12f, r * 0.74f, p);
             c.drawLine(cx - r * 0.26f, cy - r * 0.86f, cx + r * 0.26f, cy - r * 0.86f, p);
             c.drawLine(cx, cy - r * 0.86f, cx, cy - r * 0.62f, p);
@@ -208,7 +203,6 @@ public class DrgIcons {
             break;
           }
           case MUTE_PM: {
-            // Muted speaker with slash
             path.moveTo(cx - r * 0.78f, cy - r * 0.24f);
             path.lineTo(cx - r * 0.36f, cy - r * 0.24f);
             path.lineTo(cx + r * 0.12f, cy - r * 0.68f);
@@ -222,7 +216,6 @@ public class DrgIcons {
             break;
           }
           case DELETE_OWN: {
-            // Trash bin
             c.drawLine(cx - r * 0.76f, cy - r * 0.48f, cx + r * 0.76f, cy - r * 0.48f, p);
             path.moveTo(cx - r * 0.3f, cy - r * 0.48f);
             path.lineTo(cx - r * 0.22f, cy - r * 0.82f);
@@ -238,7 +231,6 @@ public class DrgIcons {
             break;
           }
           case LOG: {
-            // Document / log sheet with lines
             c.drawRoundRect(new RectF(cx - r * 0.66f, cy - r * 0.84f, cx + r * 0.66f, cy + r * 0.84f), r * 0.18f, r * 0.18f, p);
             c.drawLine(cx - r * 0.36f, cy - r * 0.36f, cx + r * 0.36f, cy - r * 0.36f, p);
             c.drawLine(cx - r * 0.36f, cy, cx + r * 0.36f, cy, p);
@@ -246,7 +238,6 @@ public class DrgIcons {
             break;
           }
           case GHOST_MSG: {
-            // Double checkmarks with slash
             path.moveTo(cx - r * 0.86f, cy + r * 0.08f);
             path.lineTo(cx - r * 0.52f, cy + r * 0.42f);
             path.lineTo(cx + r * 0.12f, cy - r * 0.34f);
@@ -257,7 +248,6 @@ public class DrgIcons {
             break;
           }
           case GHOST_STORIES: {
-            // Stories ring with slash
             c.drawArc(new RectF(cx - r * 0.78f, cy - r * 0.78f, cx + r * 0.78f, cy + r * 0.78f), -65, 220, false, p);
             c.drawArc(new RectF(cx - r * 0.78f, cy - r * 0.78f, cx + r * 0.78f, cy + r * 0.78f), 175, 100, false, p);
             c.drawCircle(cx, cy, r * 0.36f, p);
@@ -265,7 +255,6 @@ public class DrgIcons {
             break;
           }
           case GHOST_ONLINE: {
-            // Signal waves + dot with slash
             c.drawCircle(cx, cy + r * 0.46f, r * 0.13f, fillP);
             c.drawArc(new RectF(cx - r * 0.46f, cy, cx + r * 0.46f, cy + r * 0.92f), -135, 90, false, p);
             c.drawArc(new RectF(cx - r * 0.84f, cy - r * 0.38f, cx + r * 0.84f, cy + r * 1.3f), -135, 90, false, p);
@@ -273,7 +262,6 @@ public class DrgIcons {
             break;
           }
           case GHOST_TYPING: {
-            // Typing bubble with dots and slash
             c.drawRoundRect(new RectF(cx - r * 0.8f, cy - r * 0.56f, cx + r * 0.8f, cy + r * 0.44f), r * 0.32f, r * 0.32f, p);
             c.drawCircle(cx - r * 0.36f, cy - r * 0.06f, r * 0.09f, fillP);
             c.drawCircle(cx, cy - r * 0.06f, r * 0.09f, fillP);
@@ -282,7 +270,6 @@ public class DrgIcons {
             break;
           }
           case GHOST_AUTO_OFFLINE: {
-            // Crescent moon (auto sleep / offline)
             path.moveTo(cx + r * 0.22f, cy - r * 0.8f);
             path.cubicTo(cx - r * 0.54f, cy - r * 0.78f, cx - r * 0.88f, cy + r * 0.18f, cx - r * 0.22f, cy + r * 0.68f);
             path.cubicTo(cx + r * 0.18f, cy + r * 0.96f, cx + r * 0.72f, cy + r * 0.76f, cx + r * 0.84f, cy + r * 0.34f);
@@ -291,7 +278,6 @@ public class DrgIcons {
             break;
           }
           case GHOST_INTERACT: {
-            // Open eye (read on interaction)
             path.moveTo(cx - r * 0.9f, cy);
             path.quadTo(cx, cy - r * 0.74f, cx + r * 0.9f, cy);
             path.quadTo(cx, cy + r * 0.74f, cx - r * 0.9f, cy);
@@ -308,7 +294,6 @@ public class DrgIcons {
             break;
           }
           case BYPASS_PROTECT: {
-            // Unlocked padlock
             c.drawRoundRect(new RectF(cx - r * 0.68f, cy - r * 0.14f, cx + r * 0.68f, cy + r * 0.84f), r * 0.2f, r * 0.2f, p);
             path.moveTo(cx - r * 0.42f, cy - r * 0.14f);
             path.lineTo(cx - r * 0.42f, cy - r * 0.44f);
@@ -318,7 +303,6 @@ public class DrgIcons {
             break;
           }
           case FOLDER_PRIVATE: {
-            // Single person
             c.drawCircle(cx, cy - r * 0.34f, r * 0.34f, p);
             path.moveTo(cx - r * 0.72f, cy + r * 0.78f);
             path.cubicTo(cx - r * 0.72f, cy + r * 0.22f, cx + r * 0.72f, cy + r * 0.22f, cx + r * 0.72f, cy + r * 0.78f);
@@ -326,7 +310,6 @@ public class DrgIcons {
             break;
           }
           case FOLDER_GROUPS: {
-            // Two people
             c.drawCircle(cx - r * 0.26f, cy - r * 0.3f, r * 0.28f, p);
             path.moveTo(cx - r * 0.82f, cy + r * 0.72f);
             path.cubicTo(cx - r * 0.82f, cy + r * 0.24f, cx + r * 0.3f, cy + r * 0.24f, cx + r * 0.3f, cy + r * 0.72f);
@@ -337,7 +320,6 @@ public class DrgIcons {
             break;
           }
           case FOLDER_CHANNELS: {
-            // Megaphone
             path.moveTo(cx - r * 0.78f, cy - r * 0.16f);
             path.lineTo(cx - r * 0.3f, cy - r * 0.16f);
             path.lineTo(cx + r * 0.56f, cy - r * 0.68f);
@@ -349,6 +331,44 @@ public class DrgIcons {
             path.lineTo(cx - r * 0.28f, cy + r * 0.78f);
             c.drawPath(path, p);
             c.drawArc(new RectF(cx + r * 0.48f, cy - r * 0.4f, cx + r * 0.92f, cy + r * 0.24f), -55, 110, false, p);
+            break;
+          }
+          case TDATA_IMPORT: {
+            // Folder with inward/down arrow
+            path.moveTo(cx - r * 0.84f, cy - r * 0.46f);
+            path.lineTo(cx - r * 0.84f, cy - r * 0.62f);
+            path.lineTo(cx - r * 0.18f, cy - r * 0.62f);
+            path.lineTo(cx + r * 0.02f, cy - r * 0.40f);
+            path.lineTo(cx + r * 0.84f, cy - r * 0.40f);
+            path.lineTo(cx + r * 0.84f, cy + r * 0.72f);
+            path.lineTo(cx - r * 0.84f, cy + r * 0.72f);
+            path.close();
+            c.drawPath(path, p);
+            c.drawLine(cx, cy - r * 0.12f, cx, cy + r * 0.46f, p);
+            Path ar = new Path();
+            ar.moveTo(cx - r * 0.26f, cy + r * 0.20f);
+            ar.lineTo(cx, cy + r * 0.46f);
+            ar.lineTo(cx + r * 0.26f, cy + r * 0.20f);
+            c.drawPath(ar, p);
+            break;
+          }
+          case TDATA_EXPORT: {
+            // Folder with outward/up arrow
+            path.moveTo(cx - r * 0.84f, cy - r * 0.46f);
+            path.lineTo(cx - r * 0.84f, cy - r * 0.62f);
+            path.lineTo(cx - r * 0.18f, cy - r * 0.62f);
+            path.lineTo(cx + r * 0.02f, cy - r * 0.40f);
+            path.lineTo(cx + r * 0.84f, cy - r * 0.40f);
+            path.lineTo(cx + r * 0.84f, cy + r * 0.72f);
+            path.lineTo(cx - r * 0.84f, cy + r * 0.72f);
+            path.close();
+            c.drawPath(path, p);
+            c.drawLine(cx, cy + r * 0.46f, cx, cy - r * 0.12f, p);
+            Path ar = new Path();
+            ar.moveTo(cx - r * 0.26f, cy + r * 0.14f);
+            ar.lineTo(cx, cy - r * 0.12f);
+            ar.lineTo(cx + r * 0.26f, cy + r * 0.14f);
+            c.drawPath(ar, p);
             break;
           }
           case CHECK:
