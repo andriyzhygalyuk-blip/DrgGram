@@ -9,7 +9,6 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.text.InputType;
-import android.view.Gravity;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import org.telegram.tgnet.ConnectionsManager;
@@ -164,7 +163,10 @@ public class DrgTdata {
       et.setHint(DrgLang.get("td_pass_hint"));
       int txtCol = Theme.getColor(Theme.key_dialogTextBlack);
       if (txtCol == 0) txtCol = 0xFFFFFFFF;
+      int hintCol = Theme.getColor(Theme.key_dialogTextGray3);
+      if (hintCol == 0) hintCol = 0xFF8899AA;
       et.setTextColor(txtCol);
+      et.setHintTextColor(hintCol);
       et.setSingleLine(true);
       et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
       box.addView(et, new LinearLayout.LayoutParams(-1, -2));
@@ -413,19 +415,19 @@ public class DrgTdata {
       }
       int version = bb.getInt();
       if (version <= 0 || version > 20) return null;
-      readTlBool(bb); // testBackend
-      if (version >= 3) readTlBool(bb); // clientBlocked
-      if (version >= 4) readTlString(bb); // lastInitSystemLangcode
+      readTlBool(bb);
+      if (version >= 3) readTlBool(bb);
+      if (version >= 4) readTlString(bb);
       boolean hasCurrentDc = readTlBool(bb);
       if (!hasCurrentDc) return null;
 
       SessionData sd = new SessionData();
       sd.mainDcId = bb.getInt();
-      bb.getInt(); // timeDifference
-      bb.getInt(); // lastDcUpdateTime
-      bb.getLong(); // pushSessionId
-      if (version >= 2) readTlBool(bb); // registeredForInternalPush
-      if (version >= 5) bb.getInt(); // lastServerTime
+      bb.getInt();
+      bb.getInt();
+      bb.getLong();
+      if (version >= 2) readTlBool(bb);
+      if (version >= 5) bb.getInt();
 
       int sessCount = bb.getInt();
       for (int i = 0; i < sessCount; i++) bb.getLong();
@@ -435,16 +437,16 @@ public class DrgTdata {
         int dcVer = bb.getInt();
         if (dcVer < 2 || dcVer > 30) break;
         int dcId = bb.getInt();
-        if (dcVer >= 3) bb.getInt(); // lastInitVersion
-        if (dcVer >= 10) bb.getInt(); // lastInitMediaVersion
+        if (dcVer >= 3) bb.getInt();
+        if (dcVer >= 10) bb.getInt();
         int listCnt = (dcVer >= 5) ? 4 : 1;
         for (int b = 0; b < listCnt; b++) {
           int len = bb.getInt();
           for (int a = 0; a < len; a++) {
             readTlString(bb);
-            bb.getInt(); // port
-            if (dcVer >= 7) bb.getInt(); // flags
-            if (dcVer >= 9) readTlString(bb); // secret
+            bb.getInt();
+            if (dcVer >= 7) bb.getInt();
+            if (dcVer >= 9) readTlString(bb);
           }
         }
         boolean isCdn = (dcVer >= 6) && readTlBool(bb);
@@ -455,7 +457,7 @@ public class DrgTdata {
           bb.get(permKey);
         }
         if (dcVer >= 4) {
-          bb.getLong(); // authKeyPermId
+          bb.getLong();
         } else {
           int idLen = bb.getInt();
           if (idLen != 0) bb.getLong();
@@ -470,7 +472,7 @@ public class DrgTdata {
           if (mtLen > 0) bb.position(bb.position() + mtLen);
           bb.getLong();
         }
-        bb.getInt(); // authorized
+        bb.getInt();
         int sLen = bb.getInt();
         for (int a = 0; a < sLen; a++) { bb.getInt(); bb.getInt(); bb.getLong(); }
         if (dcVer >= 13) {
@@ -492,31 +494,30 @@ public class DrgTdata {
 
   private static void writeTgnetDat(int slot, SessionData sd) throws Exception {
     ByteArrayOutputStream payload = new ByteArrayOutputStream(4096);
-    writeInt32LE(payload, 5); // ConnectionsManager configVersion = 5
-    writeTlBool(payload, false); // testBackend
-    writeTlBool(payload, false); // clientBlocked
-    writeTlString(payload, ""); // lastInitSystemLangcode
-    writeTlBool(payload, true); // currentDatacenter != nullptr
+    writeInt32LE(payload, 5);
+    writeTlBool(payload, false);
+    writeTlBool(payload, false);
+    writeTlString(payload, "");
+    writeTlBool(payload, true);
 
     writeInt32LE(payload, sd.mainDcId);
-    writeInt32LE(payload, 0); // timeDifference
-    writeInt32LE(payload, 0); // lastDcUpdateTime
+    writeInt32LE(payload, 0);
+    writeInt32LE(payload, 0);
     long pushSess = SRND.nextLong();
     if (pushSess == 0) pushSess = 0x123456789ABCDEF0L;
     writeInt64LE(payload, pushSess);
-    writeTlBool(payload, false); // registeredForInternalPush
-    writeInt32LE(payload, (int) (System.currentTimeMillis() / 1000L)); // currentTime
+    writeTlBool(payload, false);
+    writeInt32LE(payload, (int) (System.currentTimeMillis() / 1000L));
 
-    writeInt32LE(payload, 0); // sessionsCount
-    writeInt32LE(payload, 5); // 5 datacenters (DC 1..5)
+    writeInt32LE(payload, 0);
+    writeInt32LE(payload, 5);
 
     for (int dcId = 1; dcId <= 5; dcId++) {
-      writeInt32LE(payload, 13); // Datacenter configVersion = 13
+      writeInt32LE(payload, 13);
       writeInt32LE(payload, dcId);
-      writeInt32LE(payload, 0); // lastInitVersion
-      writeInt32LE(payload, 0); // lastInitMediaVersion
+      writeInt32LE(payload, 0);
+      writeInt32LE(payload, 0);
 
-      // 0: addressesIpv4
       String[] v4 = DEFAULT_DC_V4[dcId];
       writeInt32LE(payload, v4.length);
       for (String ip : v4) {
@@ -525,18 +526,15 @@ public class DrgTdata {
         writeInt32LE(payload, 0);
         writeTlString(payload, "");
       }
-      // 1: addressesIpv6
       writeInt32LE(payload, 1);
       writeTlString(payload, DEFAULT_DC_V6[dcId]);
       writeInt32LE(payload, 443);
       writeInt32LE(payload, 1);
       writeTlString(payload, "");
-      // 2: addressesIpv4Download
       writeInt32LE(payload, 0);
-      // 3: addressesIpv6Download
       writeInt32LE(payload, 0);
 
-      writeTlBool(payload, false); // isCdnDatacenter
+      writeTlBool(payload, false);
 
       byte[] key = sd.keys.get(dcId);
       if (key != null && key.length == 256) {
@@ -547,16 +545,14 @@ public class DrgTdata {
         writeInt32LE(payload, 0);
         writeInt64LE(payload, 0L);
       }
-      // authKeyTemp
       writeInt32LE(payload, 0);
       writeInt64LE(payload, 0L);
-      // authKeyMediaTemp
       writeInt32LE(payload, 0);
       writeInt64LE(payload, 0L);
 
-      writeInt32LE(payload, (key != null && key.length == 256) ? 1 : 0); // authorized
-      writeInt32LE(payload, 0); // serverSalts
-      writeInt32LE(payload, 0); // mediaServerSalts
+      writeInt32LE(payload, (key != null && key.length == 256) ? 1 : 0);
+      writeInt32LE(payload, 0);
+      writeInt32LE(payload, 0);
     }
 
     byte[] body = payload.toByteArray();
@@ -567,7 +563,7 @@ public class DrgTdata {
     if (bak.exists()) bak.delete();
 
     try (FileOutputStream fos = new FileOutputStream(target)) {
-      writeInt32LE(fos, body.length); // Config.cpp 4-byte length prefix
+      writeInt32LE(fos, body.length);
       fos.write(body);
       fos.flush();
       fos.getFD().sync();
@@ -629,7 +625,7 @@ public class DrgTdata {
       localKey = decryptLocal(keyEncrypted, passKeyLegacy);
     }
     if (localKey == null || localKey.length < 256) {
-      return null; // wrong passcode or encrypted
+      return null;
     }
 
     int firstAccIdx = 0;
@@ -652,7 +648,6 @@ public class DrgTdata {
       if (cand != null) { accRaw = cand; break; }
     }
     if (accRaw == null) {
-      // Fallback: look for D877F783D5D3EF8Cs or any 16-hex key file in same dir
       for (Map.Entry<String, byte[]> en : files.entrySet()) {
         if (!en.getKey().startsWith(dirPrefix)) continue;
         String rel = en.getKey().substring(dirPrefix.length());
@@ -675,12 +670,11 @@ public class DrgTdata {
     ByteBuffer mb = ByteBuffer.wrap(mtpDec).order(ByteOrder.BIG_ENDIAN);
     while (mb.remaining() >= 4) {
       int blockId = mb.getInt();
-      if (blockId == 0x4b) { // dbiMtpAuthorization (75)
+      if (blockId == 0x4b || blockId == 0x07) {
         byte[] authBytes = readQByteArray(mb);
         if (authBytes == null) throw new Exception("empty auth block");
         return parseMtpAuthBlock(authBytes);
       } else {
-        // skip unknown block QByteArray if present
         if (mb.remaining() >= 4) readQByteArray(mb);
         else break;
       }
@@ -728,9 +722,9 @@ public class DrgTdata {
     byte[] keyEncrypted = encryptLocal(localKey, passKey);
 
     ByteArrayOutputStream infoBos = new ByteArrayOutputStream();
-    writeInt32BE(infoBos, 1); // 1 account
-    writeInt32BE(infoBos, 0); // account index 0
-    writeInt32BE(infoBos, 0); // main account index 0
+    writeInt32BE(infoBos, 1);
+    writeInt32BE(infoBos, 0);
+    writeInt32BE(infoBos, 0);
     byte[] infoEncrypted = encryptLocal(infoBos.toByteArray(), localKey);
 
     ByteArrayOutputStream kdBos = new ByteArrayOutputStream();
@@ -740,7 +734,7 @@ public class DrgTdata {
     byte[] keyDatasTdf = wrapTdf(kdBos.toByteArray());
 
     ByteArrayOutputStream authBos = new ByteArrayOutputStream();
-    writeInt32BE(authBos, -1); // 64-bit userId marker
+    writeInt32BE(authBos, -1);
     writeInt32BE(authBos, -1);
     writeInt64BE(authBos, sd.userId);
     writeInt32BE(authBos, sd.mainDcId);
@@ -749,10 +743,10 @@ public class DrgTdata {
       writeInt32BE(authBos, en.getKey());
       authBos.write(en.getValue());
     }
-    writeInt32BE(authBos, 0); // keysToDestroy = 0
+    writeInt32BE(authBos, 0);
 
     ByteArrayOutputStream mtpPlain = new ByteArrayOutputStream();
-    writeInt32BE(mtpPlain, 0x4b); // dbiMtpAuthorization
+    writeInt32BE(mtpPlain, 0x4b);
     writeQByteArray(mtpPlain, authBos.toByteArray());
 
     byte[] mtpEncrypted = encryptLocal(mtpPlain.toByteArray(), localKey);
@@ -760,14 +754,14 @@ public class DrgTdata {
     writeQByteArray(accBos, mtpEncrypted);
     byte[] accTdf = wrapTdf(accBos.toByteArray());
 
-    String fk = tdataFileKey("data"); // D877F783D5D3EF8C
+    String fk = tdataFileKey("data");
     Map<String, byte[]> out = new LinkedHashMap<>();
     out.put("key_datas", keyDatasTdf);
     out.put(fk + "s", accTdf);
     return out;
   }
 
-  // ===== CRYPTO PRIMITIVES (AES-256-IGE, PBKDF2-SHA512/SHA1, TDF$, oldmtp KDF) =====
+  // ===== CRYPTO PRIMITIVES (Standard Telegram Desktop AES-256-IGE + PBKDF2-SHA512/SHA1) =====
 
   private static String tdataFileKey(String name) throws Exception {
     byte[] md5 = MessageDigest.getInstance("MD5").digest(name.getBytes(StandardCharsets.UTF_8));
@@ -837,12 +831,8 @@ public class DrgTdata {
 
   private static byte[] pbkdf2(String alg, byte[] password, byte[] salt, int iterations, int dkLen) throws Exception {
     Mac mac = Mac.getInstance(alg);
-    mac.init(new SecretKeySpec(password.length > 0 ? password : new byte[]{0}, alg));
-    if (password.length == 0) {
-      // Standard HMAC with empty key: use zero-length key bytes via manual key block
-      mac = Mac.getInstance(alg);
-      mac.init(new SecretKeySpec(new byte[64], alg));
-    }
+    byte[] keyBytes = (password != null && password.length > 0) ? password : new byte[64];
+    mac.init(new SecretKeySpec(keyBytes, alg));
     int hLen = mac.getMacLength();
     int blocks = (dkLen + hLen - 1) / hLen;
     byte[] out = new byte[blocks * hLen];
@@ -865,7 +855,7 @@ public class DrgTdata {
   }
 
   private static byte[][] prepareAesOldMtp(byte[] authKey, byte[] msgKey) throws Exception {
-    int x = 8; // local encrypt/decrypt uses send=false -> x=8
+    int x = 8;
     MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
 
     sha1.reset();
@@ -914,8 +904,9 @@ public class DrgTdata {
       SRND.nextBytes(pad);
       System.arraycopy(pad, 0, buf, dataLen, pad.length);
     }
+    // Official Telegram Desktop hashes the FULL padded buffer
     MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-    sha1.update(buf, 0, dataLen);
+    sha1.update(buf, 0, paddedLen);
     byte[] msgKey = Arrays.copyOf(sha1.digest(), 16);
 
     byte[][] kv = prepareAesOldMtp(key256, msgKey);
@@ -936,13 +927,19 @@ public class DrgTdata {
       byte[] dec = aesIge(body, kv[0], kv[1], false);
 
       int dataLen = ByteBuffer.wrap(dec, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
-      if (dataLen < 4 || dataLen > dec.length || (dec.length - dataLen) >= 16) return null;
+      if (dataLen < 4 || dataLen > dec.length || (dec.length - dataLen) > 16) return null;
 
       MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-      sha1.update(dec, 0, dataLen);
-      byte[] checkKey = Arrays.copyOf(sha1.digest(), 16);
-      if (!Arrays.equals(msgKey, checkKey)) return null;
-
+      // 1. Official Telegram Desktop / LZT / opentele: SHA1 of full padded buffer
+      sha1.update(dec, 0, dec.length);
+      byte[] checkFull = Arrays.copyOf(sha1.digest(), 16);
+      if (!Arrays.equals(msgKey, checkFull)) {
+        // 2. Fallback for archives exported by earlier DrgGram build
+        sha1.reset();
+        sha1.update(dec, 0, dataLen);
+        byte[] checkUnpadded = Arrays.copyOf(sha1.digest(), 16);
+        if (!Arrays.equals(msgKey, checkUnpadded)) return null;
+      }
       return Arrays.copyOfRange(dec, 4, dataLen);
     } catch (Throwable ignored) {
       return null;
