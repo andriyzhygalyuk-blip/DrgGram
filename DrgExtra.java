@@ -21,7 +21,8 @@ public class DrgExtra {
     @Override protected boolean removeEldestEntry(Map.Entry<String, TLRPC.Message> e) { return size() > 1500; }
   });
   private static final Set<String> restrictedMsgKeys = Collections.synchronizedSet(new HashSet<>());
-  private static final Set<String> ttlMsgKeys = Collections.synchronizedSet(new HashSet<>());
+  @SuppressWarnings("unchecked")
+  private static final Set<String>[] ttlCache = new Set[100];
   private static final Random RND = new Random();
 
   private static SharedPreferences sp(int a) {
@@ -168,6 +169,40 @@ public class DrgExtra {
     return a + "_" + (did < 0 ? did : 0L) + "_" + mid;
   }
 
+  private static Set<String> getTtlSet(int a) {
+    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return Collections.emptySet();
+    Set<String> s = ttlCache[a];
+    if (s == null) {
+      try { s = Collections.synchronizedSet(new HashSet<>(sp(a).getStringSet("ttl_ids", Collections.emptySet()))); }
+      catch (Throwable t) { s = Collections.synchronizedSet(new HashSet<>()); }
+      ttlCache[a] = s;
+    }
+    return s;
+  }
+
+  private static boolean markTtlMsg(int a, long did, int mid) {
+    if (a < 0 || a >= 100 || mid <= 0) return false;
+    String k = ttlKey(a, did, mid);
+    Set<String> cur = getTtlSet(a);
+    if (cur.contains(k)) return false;
+    Set<String> next = new HashSet<>(cur);
+    next.add(k);
+    ttlCache[a] = Collections.synchronizedSet(next);
+    try {
+      if (ApplicationLoader.applicationContext != null) {
+        sp(a).edit().putStringSet("ttl_ids", next).apply();
+      }
+    } catch (Throwable ignored) {}
+    return true;
+  }
+
+  private static boolean isTtlMsg(int a, long did, int mid) {
+    if (a < 0 || a >= 100 || mid <= 0) return false;
+    Set<String> s = getTtlSet(a);
+    if (s.isEmpty()) return false;
+    return s.contains(ttlKey(a, did, mid)) || s.contains(ttlKey(a, 0L, mid));
+  }
+
   public static long resolveMsgDid(int a, TLRPC.Message m) {
     if (m == null) return 0L;
     if (m.peer_id != null) {
@@ -192,7 +227,7 @@ public class DrgExtra {
       if (!m.out && m.media != null && DrgPluginManager.isAntiDelWatched(a, did)) {
         int ttl = getIntField(m.media, "ttl_seconds");
         if (ttl != 0) {
-          boolean first = ttlMsgKeys.add(ttlKey(a, did, m.id));
+          boolean first = markTtlMsg(a, did, m.id);
           setIntField(m.media, "ttl_seconds", 0);
           if (m.media instanceof TLRPC.TL_messageMediaPhoto || m.media instanceof TLRPC.TL_messageMediaDocument) {
             int fl = getIntField(m.media, "flags");
@@ -218,7 +253,7 @@ public class DrgExtra {
     if (req == null || a < 0 || a >= 100) return false;
     String cn = req.getClass().getSimpleName().toLowerCase(Locale.US);
     if (!cn.contains("readmessagecontents")) return false;
-    if (DrgPluginManager.antiDelWatched(a).isEmpty() && ttlMsgKeys.isEmpty()) return false;
+    if (getTtlSet(a).isEmpty()) return false;
     try {
       Field idF = findField(req.getClass(), "id");
       if (idF != null) {
@@ -230,8 +265,7 @@ public class DrgExtra {
             Integer mid = it.next();
             if (mid == null || mid <= 0) continue;
             long did = DrgPluginManager.getKnownMsgDid(a, mid);
-            if (ttlMsgKeys.contains(ttlKey(a, did, mid)) || ttlMsgKeys.contains(ttlKey(a, 0L, mid))
-                || (did != 0 && DrgPluginManager.isAntiDelWatched(a, did))) {
+            if (isTtlMsg(a, did, mid)) {
               it.remove();
             }
           }
@@ -245,7 +279,7 @@ public class DrgExtra {
   @SuppressWarnings("unchecked")
   public static boolean shouldDropDestructUpdate(int a, TLRPC.Update u) {
     if (u == null || a < 0 || a >= 100) return false;
-    if (DrgPluginManager.antiDelWatched(a).isEmpty() && ttlMsgKeys.isEmpty()) return false;
+    if (getTtlSet(a).isEmpty()) return false;
     String cn = u.getClass().getSimpleName();
     try {
       if (cn.contains("updateReadMessagesContents")) {
@@ -259,8 +293,7 @@ public class DrgExtra {
               Integer mid = it.next();
               if (mid == null || mid <= 0) continue;
               long did = DrgPluginManager.getKnownMsgDid(a, mid);
-              if (ttlMsgKeys.contains(ttlKey(a, did, mid)) || ttlMsgKeys.contains(ttlKey(a, 0L, mid))
-                  || (did != 0 && DrgPluginManager.isAntiDelWatched(a, did))) {
+              if (isTtlMsg(a, did, mid)) {
                 it.remove();
               }
             }
@@ -275,13 +308,11 @@ public class DrgExtra {
             TLRPC.Message m = (TLRPC.Message) mo;
             long did = resolveMsgDid(a, m);
             boolean emptyMedia = (m.media == null || m.media instanceof TLRPC.TL_messageMediaEmpty);
-            if (emptyMedia && did != 0 && DrgPluginManager.isAntiDelWatched(a, did)) {
-              if (ttlMsgKeys.contains(ttlKey(a, did, m.id)) || ttlMsgKeys.contains(ttlKey(a, 0L, m.id))) {
-                ArrayList<Integer> single = new ArrayList<>();
-                single.add(m.id);
-                DrgPluginManager.markDeleted(a, did, single);
-                return true;
-              }
+            if (emptyMedia && did != 0 && DrgPluginManager.isAntiDelWatched(a, did) && isTtlMsg(a, did, m.id)) {
+              ArrayList<Integer> single = new ArrayList<>();
+              single.add(m.id);
+              DrgPluginManager.markDeleted(a, did, single);
+              return true;
             }
           }
         }
