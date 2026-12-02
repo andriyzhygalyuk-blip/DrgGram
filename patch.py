@@ -576,7 +576,6 @@ patch("messenger/MessagesController.java", r"(private\s+void\s+updateInterfaceWi
 patch("messenger/MessagesController.java", r"(public\s+void\s+deleteMessagesByPush\s*\([^)]*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgPluginManager.isAntiDelete(currentAccount)) return;")
 patch("messenger/NotificationsService.java", r"(public\s+void\s+onCreate\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("notif_svc_onCreate"); org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
 patch("messenger/NotificationsService.java", r"(public\s+int\s+onStartCommand\s*\([^)]*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
-
 # === DrgBypass: зняття noforwards + FLAG_SECURE ===
 def patch_noforwards_reads(rel):
   p = J + rel
@@ -634,3 +633,42 @@ for rel_sec in ["ui/ChatActivity.java", "ui/PhotoViewer.java", "ui/SecretMediaVi
   patch(rel_sec, r"\.addFlags\s*\(\s*(?:android\.view\.)?WindowManager\.LayoutParams\.FLAG_SECURE\s*\)", ".addFlags(org.telegram.messenger.DrgExtra.flagSecure())", 0)
   patch(rel_sec, r"\.setFlags\s*\(\s*(?:android\.view\.)?WindowManager\.LayoutParams\.FLAG_SECURE\s*,\s*(?:android\.view\.)?WindowManager\.LayoutParams\.FLAG_SECURE\s*\)", ".setFlags(org.telegram.messenger.DrgExtra.flagSecure(), android.view.WindowManager.LayoutParams.FLAG_SECURE)", 0)
 print("[DrgBypass] noforwards patched:", nf_log)
+# === DrgCore: 100-Account C++ Core (tgnet) ===
+if os.environ.get("FAST_BUILD") != "1":
+  for r, _, fs in os.walk("TMessagesProj/jni"):
+    for fn in fs:
+      if fn.endswith((".h", ".hpp", ".cpp", ".c")):
+        fp = os.path.join(r, fn)
+        try:
+          with open(fp, "r", encoding="utf-8", errors="ignore") as f: s = f.read()
+          s2 = re.sub(r"(#define\s+MAX_ACCOUNT_COUNT\s+)\d+", r"\g<1>100", s)
+          if s2 != s:
+            with open(fp, "w", encoding="utf-8") as f: f.write(s2)
+            print("[DrgCore] MAX_ACCOUNT_COUNT=100 in", fp)
+        except Exception: pass
+  cm_cpp = "TMessagesProj/jni/tgnet/ConnectionsManager.cpp"
+  if os.path.exists(cm_cpp):
+    with open(cm_cpp, "r", encoding="utf-8") as f: s = f.read()
+    if "static ConnectionsManager *instances[MAX_ACCOUNT_COUNT]" not in s:
+      new_gi = """ConnectionsManager& ConnectionsManager::getInstance(int32_t instanceNum) {
+    static pthread_mutex_t instMutex = PTHREAD_MUTEX_INITIALIZER;
+    static ConnectionsManager *instances[MAX_ACCOUNT_COUNT] = {nullptr};
+    if (instanceNum < 0 || instanceNum >= MAX_ACCOUNT_COUNT) {
+        instanceNum = 0;
+    }
+    ConnectionsManager *inst = instances[instanceNum];
+    if (inst == nullptr) {
+        pthread_mutex_lock(&instMutex);
+        inst = instances[instanceNum];
+        if (inst == nullptr) {
+            inst = new ConnectionsManager(instanceNum);
+            instances[instanceNum] = inst;
+        }
+        pthread_mutex_unlock(&instMutex);
+    }
+    return *inst;
+}"""
+      s2, n_rep = re.subn(r"ConnectionsManager&\s+ConnectionsManager::getInstance\s*\(\s*int32_t\s+instanceNum\s*\)\s*\{.*?\n\}", new_gi, s, count=1, flags=re.S)
+      if n_rep > 0:
+        with open(cm_cpp, "w", encoding="utf-8") as f: f.write(s2)
+        print("[DrgCore] ConnectionsManager::getInstance patched for 100 accounts")
