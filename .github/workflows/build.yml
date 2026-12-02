@@ -19,7 +19,7 @@ jobs:
         run: |
           git submodule init
           git submodule update --init --recursive --depth=1
-      - name: Check Prebuilt 100-Account C++ Core (v2)
+      - name: Check Prebuilt 100-Account C++ Core (v3)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -29,18 +29,18 @@ jobs:
             gh release download "$REL_TAG" --pattern "DrgGram.apk" -D /tmp/prev --clobber || true
           fi
           if [ -f /tmp/prev/DrgGram.apk ]; then
-            unzip -q /tmp/prev/DrgGram.apk "lib/*/*tmessages*.so" -d /tmp/prev_libs
+            unzip -q /tmp/prev/DrgGram.apk "lib/*/*tmessages*.so" "lib/*/*twidget*.so" -d /tmp/prev_libs || unzip -q /tmp/prev/DrgGram.apk "lib/*/*tmessages*.so" -d /tmp/prev_libs
             mkdir -p TMessagesProj/src/main/jniLibs
             cp -r /tmp/prev_libs/lib/* TMessagesProj/src/main/jniLibs/
             echo "FAST_BUILD=1" >> $GITHUB_ENV
           else
             echo "FAST_BUILD=0" >> $GITHUB_ENV
           fi
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '17'
       - name: Setup Android SDK & NDK
         run: |
           API_VER=$(grep '^ENV ANDROID_VERSION=' Dockerfile | cut -d= -f2 | tr -d ' \r' || echo "36")
@@ -50,6 +50,7 @@ jobs:
           if [ "$FAST_BUILD" = "1" ]; then
             $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-${API_VER}" "build-tools;${BT_VER}"
           else
+            sudo apt-get update && sudo apt-get install -y nasm
             $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-${API_VER}" "build-tools;${BT_VER}" "ndk;${NDK_VER}" "cmake;3.22.1"
             echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VER}" >> $GITHUB_ENV
           fi
@@ -71,7 +72,7 @@ jobs:
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.44.${{ github.run_number }}
-          name: "DrgGram v2.44 (Build #${{ github.run_number }})"
-          body: "Модульна збірка DrgGram + мультимовний менеджер Проксі!"
+          tag_name: v3.0.${{ github.run_number }}
+          name: "DrgGram v3.0 (Build #${{ github.run_number }})"
+          body: "DrgGram v3.0: оновлене 100-акаунтне C++ ядро + tinyasr/tinylid + TData + Анти-видалення!"
           files: ./DrgGram.apk
