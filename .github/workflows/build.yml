@@ -25,7 +25,7 @@ jobs:
         run: |
           mkdir -p /tmp/prev /tmp/prev_libs
           REL_TAG=$(gh release view --json tagName -q .tagName || echo "")
-          if [[ "$REL_TAG" == v2.* ]]; then
+          if [[ "$REL_TAG" == v3.* ]]; then
             gh release download "$REL_TAG" --pattern "DrgGram.apk" -D /tmp/prev --clobber || true
           fi
           if [ -f /tmp/prev/DrgGram.apk ]; then
