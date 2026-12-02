@@ -576,6 +576,7 @@ patch("messenger/MessagesController.java", r"(private\s+void\s+updateInterfaceWi
 patch("messenger/MessagesController.java", r"(public\s+void\s+deleteMessagesByPush\s*\([^)]*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgPluginManager.isAntiDelete(currentAccount)) return;")
 patch("messenger/NotificationsService.java", r"(public\s+void\s+onCreate\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("notif_svc_onCreate"); org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
 patch("messenger/NotificationsService.java", r"(public\s+int\s+onStartCommand\s*\([^)]*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
+
 # === DrgBypass: зняття noforwards + FLAG_SECURE ===
 def patch_noforwards_reads(rel):
   p = J + rel
@@ -633,6 +634,7 @@ for rel_sec in ["ui/ChatActivity.java", "ui/PhotoViewer.java", "ui/SecretMediaVi
   patch(rel_sec, r"\.addFlags\s*\(\s*(?:android\.view\.)?WindowManager\.LayoutParams\.FLAG_SECURE\s*\)", ".addFlags(org.telegram.messenger.DrgExtra.flagSecure())", 0)
   patch(rel_sec, r"\.setFlags\s*\(\s*(?:android\.view\.)?WindowManager\.LayoutParams\.FLAG_SECURE\s*,\s*(?:android\.view\.)?WindowManager\.LayoutParams\.FLAG_SECURE\s*\)", ".setFlags(org.telegram.messenger.DrgExtra.flagSecure(), android.view.WindowManager.LayoutParams.FLAG_SECURE)", 0)
 print("[DrgBypass] noforwards patched:", nf_log)
+
 # === DrgCore: 100-Account C++ Core (tgnet) ===
 if os.environ.get("FAST_BUILD") != "1":
   for r, _, fs in os.walk("TMessagesProj/jni"):
