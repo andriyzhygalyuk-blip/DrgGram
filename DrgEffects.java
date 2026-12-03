@@ -1,5 +1,6 @@
 package org.telegram.messenger;
 
+import android.app.Activity;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
@@ -9,19 +10,24 @@ import android.view.*;
 import android.widget.*;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.LaunchActivity;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.*;
 
 public class DrgEffects {
-  private static final int[] NEON_COLORS = {0xFF2563EB, 0xFF00E5FF, 0xFF8B5CF6, 0xFF38BDF8, 0xFF2563EB};
+  private static final int[] DEEP_BLUE_COLORS = {
+      0xFF0A1E54, 0xFF1D4ED8, 0xFF1E3A8A, 0xFF2563EB, 0xFF0A1E54
+  };
   private static volatile float micLevel = 0f;
   private static volatile long lastMicMs = 0L;
-  private static volatile boolean voicePillActive = false;
   private static volatile long lastEdgeTriggerMs = 0L;
+  private static volatile WeakReference<View> activeVoiceOverlay = new WeakReference<>(null);
 
-  // ===== 1. REAL-TIME MIC AMPLITUDE FEED (for Live Voice Wave Pill) =====
+  // ===== 1. REAL-TIME MIC AMPLITUDE FEED (drives original RecordCircle rings) =====
 
   public static void feedPcmShorts(short[] pcm, int off, int count) {
     if (pcm == null || count <= 0) return;
@@ -36,7 +42,7 @@ public class DrgEffects {
     }
     if (samples > 0) {
       float rms = (float) Math.sqrt(sum / samples);
-      onMicLevel(Math.min(1f, rms * 5.5f));
+      onMicLevel(Math.min(1f, rms * 5.8f));
     }
   }
 
@@ -56,7 +62,7 @@ public class DrgEffects {
     }
     if (samples > 0) {
       float rms = (float) Math.sqrt(sum / samples);
-      onMicLevel(Math.min(1f, rms * 5.5f));
+      onMicLevel(Math.min(1f, rms * 5.8f));
     }
   }
 
@@ -76,158 +82,21 @@ public class DrgEffects {
       }
       if (samples > 0) {
         float rms = (float) Math.sqrt(sum / samples);
-        onMicLevel(Math.min(1f, rms * 5.5f));
+        onMicLevel(Math.min(1f, rms * 5.8f));
       }
     } catch (Throwable ignored) {}
   }
 
   private static void onMicLevel(float level) {
-    micLevel = micLevel * 0.45f + level * 0.55f;
+    micLevel = micLevel * 0.42f + level * 0.58f;
     lastMicMs = SystemClock.uptimeMillis();
-    if (!voicePillActive && DrgPluginManager.inChatScreen) {
-      voicePillActive = true;
-      DrgPluginManager.H.post(DrgEffects::showVoiceWavePill);
+    View v = activeVoiceOverlay.get();
+    if (v != null && v.isAttachedToWindow()) {
+      v.postInvalidate();
     }
   }
 
-  private static void showVoiceWavePill() {
-    try {
-      View root = DrgPluginManager.currentRootView;
-      if (!(root instanceof ViewGroup)) { voicePillActive = false; return; }
-      final ViewGroup vg = (ViewGroup) root;
-      View existing = vg.findViewWithTag("drg_voice_pill");
-      if (existing != null) {
-        existing.bringToFront();
-        existing.invalidate();
-        return;
-      }
-      final VoiceWavePillView pill = new VoiceWavePillView(vg.getContext());
-      pill.setTag("drg_voice_pill");
-      pill.setClickable(false);
-      pill.setFocusable(false);
-      FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-          AndroidUtilities.dp(178), AndroidUtilities.dp(46),
-          Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
-      );
-      lp.bottomMargin = AndroidUtilities.dp(132);
-      if (Build.VERSION.SDK_INT >= 21) pill.setElevation(AndroidUtilities.dp(12));
-      vg.addView(pill, lp);
-      pill.bringToFront();
-    } catch (Throwable ignored) {
-      voicePillActive = false;
-    }
-  }
-
-  private static class VoiceWavePillView extends View {
-    private static final int BARS = 17;
-    private final float[] levels = new float[BARS];
-    private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint auraPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF rf = new RectF();
-    private final Matrix mat = new Matrix();
-    private SweepGradient rimGrad;
-    private LinearGradient barGrad;
-    private float fade = 0f;
-    private int lastW = -1;
-
-    VoiceWavePillView(Context ctx) {
-      super(ctx);
-      rimPaint.setStyle(Paint.Style.STROKE);
-      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.6f));
-      barPaint.setStyle(Paint.Style.FILL);
-      barPaint.setStrokeCap(Paint.Cap.ROUND);
-    }
-
-    @Override
-    protected void onDraw(Canvas c) {
-      int w = getWidth(), h = getHeight();
-      if (w <= 0 || h <= 0) return;
-
-      long idle = SystemClock.uptimeMillis() - lastMicMs;
-      boolean alive = idle < 420L && DrgPluginManager.inChatScreen;
-      if (alive) {
-        fade = Math.min(1f, fade + 0.16f);
-      } else {
-        fade = Math.max(0f, fade - 0.14f);
-        if (fade <= 0.01f) {
-          voicePillActive = false;
-          ViewParent vp = getParent();
-          if (vp instanceof ViewGroup) ((ViewGroup) vp).removeView(this);
-          return;
-        }
-      }
-
-      // Shift wave samples symmetrically from center outward
-      float cur = alive ? Math.max(0.08f, micLevel) : 0.04f;
-      int mid = BARS / 2;
-      for (int i = 0; i < mid; i++) {
-        levels[i] = levels[i] * 0.55f + levels[i + 1] * 0.45f;
-        levels[BARS - 1 - i] = levels[BARS - 1 - i] * 0.55f + levels[BARS - 2 - i] * 0.45f;
-      }
-      levels[mid] = levels[mid] * 0.35f + cur * 0.65f;
-
-      if (w != lastW || rimGrad == null) {
-        lastW = w;
-        rimGrad = new SweepGradient(w * 0.5f, h * 0.5f, NEON_COLORS, null);
-        barGrad = new LinearGradient(AndroidUtilities.dp(18), 0, w - AndroidUtilities.dp(18), 0,
-            new int[]{0xFF3B82F6, 0xFF00E5FF, 0xFF8B5CF6, 0xFF38BDF8}, null, Shader.TileMode.CLAMP);
-      }
-
-      float pad = AndroidUtilities.dpf2(1.5f);
-      rf.set(pad, pad, w - pad, h - pad);
-      float rad = rf.height() * 0.5f;
-
-      int alpha255 = (int) (255 * fade);
-      // 1. Dark frosted glass pill
-      bgPaint.setColor(0xE80B101D);
-      bgPaint.setAlpha((int) (235 * fade));
-      c.drawRoundRect(rf, rad, rad, bgPaint);
-
-      // 2. Soft breathing blue-cyan inner aurora
-      float t = (SystemClock.uptimeMillis() % 2800L) / 2800f;
-      float auraX = w * (0.35f + 0.30f * (float) Math.sin(t * Math.PI * 2.0));
-      auraPaint.setShader(new RadialGradient(auraX, h * 0.5f, w * 0.55f,
-          new int[]{Color.argb((int) (78 * fade), 0x25, 0x63, 0xEB),
-                    Color.argb((int) (45 * fade), 0x00, 0xE5, 0xFF),
-                    0x00000000},
-          new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-      c.drawRoundRect(rf, rad, rad, auraPaint);
-
-      // 3. Rotating neon rim
-      mat.setRotate(t * 360f, w * 0.5f, h * 0.5f);
-      rimGrad.setLocalMatrix(mat);
-      rimPaint.setShader(rimGrad);
-      rimPaint.setAlpha((int) (215 * fade));
-      c.drawRoundRect(rf, rad, rad, rimPaint);
-
-      // 4. Live 17-bar waveform
-      barPaint.setShader(barGrad);
-      barPaint.setAlpha(alpha255);
-      float barW = AndroidUtilities.dpf2(3.0f);
-      float gap = AndroidUtilities.dpf2(4.4f);
-      float totalW = BARS * barW + (BARS - 1) * gap;
-      float startX = (w - totalW) * 0.5f;
-      float cy = h * 0.5f;
-      float maxBarH = h * 0.62f;
-      float minBarH = AndroidUtilities.dpf2(4.5f);
-      float wavePhase = (SystemClock.uptimeMillis() % 1100L) / 1100f * (float) (Math.PI * 2.0);
-
-      for (int i = 0; i < BARS; i++) {
-        float env = (float) Math.sin(Math.PI * (i + 1) / (BARS + 1));
-        float ripple = 0.85f + 0.15f * (float) Math.sin(wavePhase + i * 0.7f);
-        float bh = minBarH + (maxBarH - minBarH) * Math.min(1f, levels[i] * env * ripple * 1.25f);
-        float x = startX + i * (barW + gap);
-        RectF br = new RectF(x, cy - bh * 0.5f, x + barW, cy + bh * 0.5f);
-        c.drawRoundRect(br, barW * 0.5f, barW * 0.5f, barPaint);
-      }
-
-      if (isAttachedToWindow()) postInvalidateDelayed(33L);
-    }
-  }
-
-  // ===== 2. ANIMATED NEON BORDER AROUND CHAT MESSAGE INPUT =====
+  // ===== 2. CHAT INPUT DEEP-BLUE BORDER + ORIGINAL RECORD CIRCLE ANIMATION =====
 
   private static void collectViews(View v, List<View> out) {
     if (v == null) return;
@@ -243,8 +112,30 @@ public class DrgEffects {
     DrgPluginManager.H.postDelayed(() -> {
       try {
         if (!chatRoot.isAttachedToWindow()) return;
+        ViewGroup rootVg = (ViewGroup) chatRoot;
+
+        // 2a. Overlay on chatRoot that animates around the original RecordCircle
+        View oldVoice = rootVg.findViewWithTag("drg_voice_circle_aura");
+        if (oldVoice != null) {
+          activeVoiceOverlay = new WeakReference<>(oldVoice);
+          oldVoice.bringToFront();
+        } else {
+          VoiceCircleAuraOverlay vAura = new VoiceCircleAuraOverlay(rootVg.getContext(), rootVg);
+          vAura.setTag("drg_voice_circle_aura");
+          vAura.setClickable(false);
+          vAura.setFocusable(false);
+          if (Build.VERSION.SDK_INT >= 21) vAura.setElevation(AndroidUtilities.dp(10));
+          rootVg.addView(vAura, new ViewGroup.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT,
+              ViewGroup.LayoutParams.MATCH_PARENT
+          ));
+          vAura.bringToFront();
+          activeVoiceOverlay = new WeakReference<>(vAura);
+        }
+
+        // 2b. Deep-blue animated border around the message input pill
         List<View> all = new ArrayList<>();
-        collectViews(chatRoot, all);
+        collectViews(rootVg, all);
         ViewGroup enterView = null;
         for (View v : all) {
           if (v instanceof ViewGroup && v.getClass().getSimpleName().contains("ChatActivityEnterView")) {
@@ -268,9 +159,117 @@ public class DrgEffects {
     }, 260L);
   }
 
+  private static class VoiceCircleAuraOverlay extends View {
+    private final ViewGroup chatRoot;
+    private final Paint ring1Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint ring2Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Matrix mat = new Matrix();
+    private final int[] myLoc = new int[2], targetLoc = new int[2];
+    private float fade = 0f;
+    private float smoothLvl = 0f;
+    private float echoLvl = 0f;
+
+    VoiceCircleAuraOverlay(Context ctx, ViewGroup chatRoot) {
+      super(ctx);
+      this.chatRoot = chatRoot;
+      ring1Paint.setStyle(Paint.Style.STROKE);
+      ring1Paint.setStrokeWidth(AndroidUtilities.dpf2(2.2f));
+      ring2Paint.setStyle(Paint.Style.STROKE);
+      ring2Paint.setStrokeWidth(AndroidUtilities.dpf2(1.5f));
+      rimPaint.setStyle(Paint.Style.STROKE);
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(2.6f));
+    }
+
+    private View findRecordCircleView() {
+      List<View> all = new ArrayList<>();
+      collectViews(chatRoot, all);
+      int rw = chatRoot.getWidth(), rh = chatRoot.getHeight();
+      View fallback = null;
+      int bestArea = 0;
+      for (View v : all) {
+        if (v == null || v == this || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.2f) continue;
+        String cn = v.getClass().getSimpleName();
+        int vw = v.getWidth(), vh = v.getHeight();
+        if (vw < AndroidUtilities.dp(36) || vh < AndroidUtilities.dp(36)) continue;
+        if (cn.contains("RecordCircle")) {
+          return v;
+        }
+        if (Math.abs(vw - vh) <= AndroidUtilities.dp(12) && vw <= AndroidUtilities.dp(140) && rw > 0 && rh > 0) {
+          v.getLocationInWindow(targetLoc);
+          getLocationInWindow(myLoc);
+          int relX = targetLoc[0] - myLoc[0];
+          int relY = targetLoc[1] - myLoc[1];
+          if (relX > rw * 0.65f && relY > rh * 0.65f) {
+            int area = vw * vh;
+            if (area > bestArea) {
+              bestArea = area;
+              fallback = v;
+            }
+          }
+        }
+      }
+      return fallback;
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+      if (!isAttachedToWindow()) return;
+      long idle = SystemClock.uptimeMillis() - lastMicMs;
+      boolean active = idle < 380L && DrgPluginManager.inChatScreen;
+      if (active) {
+        fade = Math.min(1f, fade + 0.18f);
+      } else {
+        fade = Math.max(0f, fade - 0.14f);
+        if (fade <= 0.01f) return;
+      }
+
+      View target = findRecordCircleView();
+      float cx, cy, baseR;
+      if (target != null) {
+        getLocationInWindow(myLoc);
+        target.getLocationInWindow(targetLoc);
+        cx = (targetLoc[0] - myLoc[0]) + target.getWidth() * 0.5f;
+        cy = (targetLoc[1] - myLoc[1]) + target.getHeight() * 0.5f;
+        baseR = Math.min(target.getWidth(), target.getHeight()) * 0.44f;
+      } else {
+        cx = getWidth() - AndroidUtilities.dp(42);
+        cy = getHeight() - AndroidUtilities.dp(42);
+        baseR = AndroidUtilities.dp(36);
+      }
+      baseR = Math.max(AndroidUtilities.dp(26), Math.min(baseR, AndroidUtilities.dp(54)));
+
+      float targetLvl = active ? Math.max(0.08f, micLevel) : 0f;
+      smoothLvl = smoothLvl * 0.62f + targetLvl * 0.38f;
+      echoLvl = echoLvl * 0.80f + smoothLvl * 0.20f;
+
+      // 1. Outer deep-blue echo wave ring
+      float r2 = baseR + AndroidUtilities.dp(6) + echoLvl * AndroidUtilities.dp(24);
+      ring2Paint.setColor(0xFF1E3A8A);
+      ring2Paint.setAlpha((int) (135 * fade * (0.45f + 0.55f * echoLvl)));
+      c.drawCircle(cx, cy, r2, ring2Paint);
+
+      // 2. Mid royal-blue voice-reactive ring
+      float r1 = baseR + AndroidUtilities.dp(3) + smoothLvl * AndroidUtilities.dp(15);
+      ring1Paint.setColor(0xFF1D4ED8);
+      ring1Paint.setAlpha((int) (200 * fade));
+      c.drawCircle(cx, cy, r1, ring1Paint);
+
+      // 3. Crisp rotating dark-blue gradient rim hugging the circle
+      SweepGradient sg = new SweepGradient(cx, cy, DEEP_BLUE_COLORS, null);
+      float deg = ((SystemClock.uptimeMillis() % 2000L) / 2000f) * 360f;
+      mat.setRotate(deg, cx, cy);
+      sg.setLocalMatrix(mat);
+      rimPaint.setShader(sg);
+      rimPaint.setAlpha((int) (235 * fade));
+      c.drawCircle(cx, cy, baseR + AndroidUtilities.dp(1.5f) + smoothLvl * AndroidUtilities.dp(5), rimPaint);
+
+      postInvalidateDelayed(25L);
+    }
+  }
+
   private static class InputGlowOverlay extends View {
     private final ViewGroup enterView;
-    private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rf = new RectF();
     private final Matrix mat = new Matrix();
@@ -283,10 +282,8 @@ public class DrgEffects {
     InputGlowOverlay(Context ctx, ViewGroup enterView) {
       super(ctx);
       this.enterView = enterView;
-      haloPaint.setStyle(Paint.Style.STROKE);
-      haloPaint.setStrokeWidth(AndroidUtilities.dpf2(4.2f));
       rimPaint.setStyle(Paint.Style.STROKE);
-      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.55f));
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.5f));
     }
 
     private void resolveTarget() {
@@ -346,28 +343,42 @@ public class DrgEffects {
 
       if (grad == null || Math.abs(cx - lastCx) > 4f || Math.abs(cy - lastCy) > 4f) {
         lastCx = cx; lastCy = cy;
-        grad = new SweepGradient(cx, cy, NEON_COLORS, null);
+        grad = new SweepGradient(cx, cy, DEEP_BLUE_COLORS, null);
       }
 
       boolean focused = cachedEt.hasFocus() || (cachedEt.getText() != null && cachedEt.getText().length() > 0);
       boolean dark = Theme.isCurrentThemeDark();
-      float deg = ((SystemClock.uptimeMillis() % 4200L) / 4200f) * 360f;
+      float deg = ((SystemClock.uptimeMillis() % 4500L) / 4500f) * 360f;
       mat.setRotate(deg, cx, cy);
       grad.setLocalMatrix(mat);
 
-      haloPaint.setShader(grad);
-      haloPaint.setAlpha(focused ? (dark ? 58 : 34) : (dark ? 22 : 14));
-      c.drawRoundRect(rf, rad, rad, haloPaint);
-
       rimPaint.setShader(grad);
-      rimPaint.setAlpha(focused ? (dark ? 220 : 175) : (dark ? 95 : 68));
+      rimPaint.setAlpha(focused ? (dark ? 220 : 185) : (dark ? 95 : 70));
       c.drawRoundRect(rf, rad, rad, rimPaint);
 
       postInvalidateDelayed(focused ? 33L : 66L);
     }
   }
 
-  // ===== 3. SCREEN EDGE GLOW ON INCOMING / OUTGOING MESSAGE =====
+  // ===== 3. CRISP DARK-BLUE PERIMETER LINE ON INCOMING / OUTGOING MESSAGE =====
+
+  private static ViewGroup getLiveDecorRoot() {
+    try {
+      BaseFragment f = LaunchActivity.getLastFragment();
+      if (f != null && f.getParentActivity() != null && f.getParentActivity().getWindow() != null) {
+        View d = f.getParentActivity().getWindow().getDecorView();
+        if (d instanceof ViewGroup && d.isAttachedToWindow()) {
+          DrgPluginManager.currentRootView = d;
+          return (ViewGroup) d;
+        }
+      }
+    } catch (Throwable ignored) {}
+    View cur = DrgPluginManager.currentRootView;
+    if (cur instanceof ViewGroup && cur.isAttachedToWindow()) {
+      return (ViewGroup) cur;
+    }
+    return null;
+  }
 
   public static void onUpdates(int a, ArrayList<TLRPC.Update> ups) {
     if (ups == null || a != UserConfig.selectedAccount || !DrgPluginManager.startupUiReady) return;
@@ -389,22 +400,18 @@ public class DrgEffects {
 
   public static void triggerEdgeGlow(final int mode) {
     long now = SystemClock.uptimeMillis();
-    long cooldown = (mode == 0) ? 1800L : 700L;
+    long cooldown = (mode == 0) ? 1200L : 600L;
     if (now - lastEdgeTriggerMs < cooldown) return;
     lastEdgeTriggerMs = now;
 
     DrgPluginManager.H.post(() -> {
       try {
-        View root = DrgPluginManager.currentRootView;
-        if (!(root instanceof ViewGroup)) return;
-        ViewGroup vg = (ViewGroup) root;
+        ViewGroup vg = getLiveDecorRoot();
+        if (vg == null) return;
         View old = vg.findViewWithTag("drg_edge_glow");
-        if (old instanceof EdgeGlowView) {
-          ((EdgeGlowView) old).restart(mode);
-          old.bringToFront();
-          return;
-        }
-        EdgeGlowView gv = new EdgeGlowView(vg.getContext(), mode);
+        if (old != null) vg.removeView(old);
+
+        EdgeLineView gv = new EdgeLineView(vg.getContext(), mode);
         gv.setTag("drg_edge_glow");
         gv.setClickable(false);
         gv.setFocusable(false);
@@ -414,23 +421,21 @@ public class DrgEffects {
     });
   }
 
-  private static class EdgeGlowView extends View {
-    private long startMs;
-    private long durationMs;
-    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint rimP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static class EdgeLineView extends View {
+    private final long startMs;
+    private final long durationMs;
+    private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Matrix mat = new Matrix();
+    private final RectF rf = new RectF();
+    private SweepGradient grad;
+    private int lastW = -1, lastH = -1;
 
-    EdgeGlowView(Context ctx, int mode) {
+    EdgeLineView(Context ctx, int mode) {
       super(ctx);
-      rimP.setStyle(Paint.Style.STROKE);
-      rimP.setStrokeWidth(AndroidUtilities.dpf2(2.4f));
-      restart(mode);
-    }
-
-    void restart(int mode) {
-      startMs = SystemClock.uptimeMillis();
-      durationMs = (mode == 0) ? 1400L : 900L;
-      invalidate();
+      this.startMs = SystemClock.uptimeMillis();
+      this.durationMs = (mode == 0) ? 1200L : 750L;
+      linePaint.setStyle(Paint.Style.STROKE);
+      linePaint.setStrokeWidth(AndroidUtilities.dpf2(2.8f));
     }
 
     @Override
@@ -443,43 +448,27 @@ public class DrgEffects {
         if (vp instanceof ViewGroup) ((ViewGroup) vp).removeView(this);
         return;
       }
+      if (grad == null || w != lastW || h != lastH) {
+        lastW = w; lastH = h;
+        grad = new SweepGradient(w * 0.5f, h * 0.5f, DEEP_BLUE_COLORS, null);
+      }
       float env = (float) Math.sin(Math.PI * pr);
-      float intensity = Theme.isCurrentThemeDark() ? 1f : 0.65f;
-      int a1 = (int) (95 * env * intensity);
-      int a2 = (int) (42 * env * intensity);
+      mat.setRotate(pr * 300f, w * 0.5f, h * 0.5f);
+      grad.setLocalMatrix(mat);
 
-      int colA = Color.argb(a1, 0x25, 0x63, 0xEB);
-      int colB = Color.argb(a2, 0x00, 0xE5, 0xFF);
-      float band = AndroidUtilities.dp(24);
+      linePaint.setShader(grad);
+      linePaint.setAlpha((int) (235 * env));
 
-      // Top edge
-      p.setShader(new LinearGradient(0, 0, 0, band, new int[]{colA, colB, 0}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-      c.drawRect(0, 0, w, band, p);
-      // Bottom edge
-      p.setShader(new LinearGradient(0, h, 0, h - band, new int[]{colA, colB, 0}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-      c.drawRect(0, h - band, w, h, p);
-      // Left edge
-      p.setShader(new LinearGradient(0, 0, band, 0, new int[]{colA, colB, 0}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-      c.drawRect(0, 0, band, h, p);
-      // Right edge
-      p.setShader(new LinearGradient(w, 0, w - band, 0, new int[]{colA, colB, 0}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-      c.drawRect(w - band, 0, w, h, p);
-
-      // Delicate rotating neon perimeter hairline
-      SweepGradient sg = new SweepGradient(w * 0.5f, h * 0.5f, NEON_COLORS, null);
-      Matrix m = new Matrix();
-      m.setRotate(pr * 270f, w * 0.5f, h * 0.5f);
-      sg.setLocalMatrix(m);
-      rimP.setShader(sg);
-      rimP.setAlpha((int) (185 * env * intensity));
-      float r = AndroidUtilities.dp(18);
-      c.drawRoundRect(AndroidUtilities.dp(1), AndroidUtilities.dp(1), w - AndroidUtilities.dp(1), h - AndroidUtilities.dp(1), r, r, rimP);
+      float ins = AndroidUtilities.dpf2(1.4f);
+      rf.set(ins, ins, w - ins, h - ins);
+      float cornerR = AndroidUtilities.dp(24);
+      c.drawRoundRect(rf, cornerR, cornerR, linePaint);
 
       if (isAttachedToWindow()) postInvalidateDelayed(25L);
     }
   }
 
-  // ===== 4. SUBTLE NEON GLASS RIM ON POPUP MENUS (DARK THEME) =====
+  // ===== 4. SUBTLE DEEP-BLUE GLASS RIM ON POPUP MENUS (DARK THEME) =====
 
   public static void stylePopupGlass(final ActionBarPopupWindow pw) {
     if (pw == null || Build.VERSION.SDK_INT < 23) return;
@@ -501,7 +490,7 @@ public class DrgEffects {
             if (b.width() <= pad * 2 || b.height() <= pad * 2) return;
             rf.set(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
             p.setShader(new LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
-                new int[]{0x443B82F6, 0x3300E5FF, 0x268B5CF6}, null, Shader.TileMode.CLAMP));
+                new int[]{0x481D4ED8, 0x362563EB, 0x261E3A8A}, null, Shader.TileMode.CLAMP));
             c.drawRoundRect(rf, AndroidUtilities.dp(12), AndroidUtilities.dp(12), p);
           }
           @Override public void setAlpha(int a) { p.setAlpha(a); }
