@@ -9,6 +9,7 @@ import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 import org.telegram.ui.ActionBar.Theme;
+import java.lang.ref.WeakReference;
 import java.util.*;
 
 public class DrgStyle {
@@ -72,7 +73,52 @@ public class DrgStyle {
     }
   }
 
-  // ===== ANIMATED BLUE-CYAN SHIMMERING "DrgGram" LOGO DRAWABLE =====
+  // ===== LEFT-ALIGN "DrgGram" LOGO WITH SEARCH / FOLDER TABS PANEL =====
+
+  private static void alignLogoToPanelLeft(View v) {
+    try {
+      if (v == null || LocaleController.isRTL || !v.isAttachedToWindow() || v.getWidth() <= 0) return;
+      View root = v.getRootView();
+      if (!(root instanceof ViewGroup)) return;
+      int rootW = root.getWidth();
+      if (rootW <= 0) return;
+
+      int[] vLoc = new int[2];
+      int[] cLoc = new int[2];
+      v.getLocationInWindow(vLoc);
+      int vLeft = vLoc[0];
+      int vTop = vLoc[1];
+
+      // Only align when logo is at the normal left margin (not pushed right by story avatars)
+      if (vLeft <= 0 || vLeft > AndroidUtilities.dp(34)) return;
+
+      int targetLeft = -1;
+      List<View> all = new ArrayList<>();
+      collectAll(root, all);
+      for (View ch : all) {
+        if (ch == null || ch == v || ch.getVisibility() != View.VISIBLE) continue;
+        int cw = ch.getWidth(), chH = ch.getHeight();
+        if (cw < rootW * 0.72f || cw > rootW * 0.97f) continue;
+        if (chH < AndroidUtilities.dp(30) || chH > AndroidUtilities.dp(62)) continue;
+        ch.getLocationInWindow(cLoc);
+        int dy = cLoc[1] - vTop;
+        if (dy > AndroidUtilities.dp(8) && dy < AndroidUtilities.dp(150)) {
+          if (cLoc[0] >= AndroidUtilities.dp(6) && cLoc[0] <= AndroidUtilities.dp(20)) {
+            targetLeft = cLoc[0];
+            break;
+          }
+        }
+      }
+      if (targetLeft < 0) targetLeft = AndroidUtilities.dp(12);
+
+      float delta = targetLeft - vLeft;
+      if (Math.abs(delta) >= 1.5f) {
+        v.setTranslationX(v.getTranslationX() + delta);
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  // ===== ANIMATED BLUE-CYAN SHIMMERING "DrgGram" LOGO DRAWABLE (NEVER STOPS) =====
 
   public static Drawable makeShimmerLogoDrawable(final float sizeDp, final boolean centerAlign) {
     return new Drawable() {
@@ -82,7 +128,8 @@ public class DrgStyle {
       private float lastSpan = -1f;
       private boolean lastDark = true;
       private boolean animScheduled = false;
-      private long lastDrawMs = 0L;
+      private long lastAlignMs = 0L;
+      private WeakReference<View> cbViewRef = new WeakReference<>(null);
 
       {
         tp.setColor(0xFFFFFFFF);
@@ -92,10 +139,28 @@ public class DrgStyle {
         tp.setTextAlign(centerAlign ? Paint.Align.CENTER : Paint.Align.LEFT);
       }
 
-      private final Runnable tick = () -> {
-        animScheduled = false;
-        if (SystemClock.uptimeMillis() - lastDrawMs < 250L) {
-          invalidateSelf();
+      private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+          animScheduled = false;
+          Callback cb = getCallback();
+          View v = (cb instanceof View) ? (View) cb : cbViewRef.get();
+          if (v != null) {
+            if (!v.isAttachedToWindow()) return;
+            if (v.isShown()) {
+              invalidateSelf();
+              v.invalidate();
+              animScheduled = true;
+              DrgPluginManager.H.postDelayed(this, 33L);
+            } else {
+              animScheduled = true;
+              DrgPluginManager.H.postDelayed(this, 250L);
+            }
+          } else {
+            invalidateSelf();
+            animScheduled = true;
+            DrgPluginManager.H.postDelayed(this, 33L);
+          }
         }
       };
 
@@ -117,7 +182,17 @@ public class DrgStyle {
       public void draw(Canvas c) {
         Rect b = getBounds();
         if (b.width() <= 0 || b.height() <= 0) return;
-        lastDrawMs = SystemClock.uptimeMillis();
+
+        long now = SystemClock.uptimeMillis();
+        Callback cb = getCallback();
+        if (cb instanceof View) {
+          View v = (View) cb;
+          cbViewRef = new WeakReference<>(v);
+          if (!centerAlign && now - lastAlignMs > 200L) {
+            lastAlignMs = now;
+            alignLogoToPanelLeft(v);
+          }
+        }
 
         float tw = tp.measureText("DrgGram");
         ensureShader(tw);
@@ -294,7 +369,6 @@ public class DrgStyle {
   public static void attachIntroAuraAndTitle(final View root) {
     try {
       if (root == null) return;
-      // Remove any old background aura behind the logo
       View oldAura = root.findViewWithTag("drg_intro_aura");
       if (oldAura != null && oldAura.getParent() instanceof ViewGroup) {
         ((ViewGroup) oldAura.getParent()).removeView(oldAura);
