@@ -48,13 +48,23 @@ jobs:
           API_VER=$(grep '^ENV ANDROID_VERSION=' Dockerfile | cut -d= -f2 | tr -d ' \r' || echo "36")
           BT_VER=$(grep '^ENV ANDROID_BUILD_TOOLS_VERSION=' Dockerfile | cut -d= -f2 | tr -d ' \r' || echo "36.0.0")
           NDK_VER=$(grep '^ENV ANDROID_NDK_VERSION=' Dockerfile | cut -d= -f2 | tr -d ' \r' || echo "27.2.12479018")
+          EXTRA_NDKS=$(grep -rhE "ndkVersion" --include="build.gradle" --include="build.gradle.kts" . 2>/dev/null | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" || true)
+          ALL_NDKS=$(printf "%s\n%s\n28.2.13676358\n" "$NDK_VER" "$EXTRA_NDKS" | sort -u | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true)
+          NDK_PKGS=""
+          for nv in $ALL_NDKS; do
+            NDK_PKGS="$NDK_PKGS ndk;${nv}"
+          done
+          MAIN_NDK=$(grep -hE "ndkVersion" TMessagesProj/build.gradle* 2>/dev/null | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1 || true)
+          [ -z "$MAIN_NDK" ] && MAIN_NDK="$NDK_VER"
+          CMAKE_VER=$(grep -hA2 "cmake" TMessagesProj/build.gradle* 2>/dev/null | grep -oE "3\.[0-9]+\.[0-9]+" | head -n1 || true)
+          [ -z "$CMAKE_VER" ] && CMAKE_VER="3.22.1"
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
           if [ "$FAST_BUILD" = "1" ]; then
-            $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-${API_VER}" "build-tools;${BT_VER}"
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-${API_VER}" "build-tools;${BT_VER}" $NDK_PKGS
           else
             sudo apt-get update && sudo apt-get install -y nasm
-            $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-${API_VER}" "build-tools;${BT_VER}" "ndk;${NDK_VER}" "cmake;3.22.1"
-            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VER}" >> $GITHUB_ENV
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-${API_VER}" "build-tools;${BT_VER}" "cmake;${CMAKE_VER}" $NDK_PKGS
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${MAIN_NDK}" >> $GITHUB_ENV
             if command -v rustup >/dev/null 2>&1; then
               rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android || true
             fi
