@@ -144,7 +144,7 @@ public class DrgPluginManager {
   public static CharSequence prependSvgTrashSpan(CharSequence timeStr){if(timeStr==null||(timeStr instanceof Spanned&&timeStr.toString().startsWith("      ")))return timeStr;SpannableStringBuilder ssb=new SpannableStringBuilder("      ").append(timeStr);ssb.setSpan(new ReplacementSpan(){@Override public int getSize(Paint p,CharSequence t,int s,int e,Paint.FontMetricsInt fm){return (int)Math.ceil(p.measureText(t,s,e));}@Override public void draw(Canvas c,CharSequence t,int s,int e,float x,int top,int y,int bottom,Paint p){try{Drawable d=ApplicationLoader.applicationContext.getResources().getDrawable(R.drawable.msg_delete).mutate();d.setColorFilter(new PorterDuffColorFilter(p.getColor(),PorterDuff.Mode.SRC_IN));int sz=AndroidUtilities.dp(11);float w=p.measureText(t,s,e);int dx=(int)(x+Math.max(0f,(w-sz)/2f)),dy=top+(bottom-top-sz)/2;d.setBounds(dx,dy,dx+sz,dy+sz);d.draw(c);}catch(Throwable ignored){}}},0,5,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);return ssb;}
   public static GradientDrawable makeLiquidGlass(int radDp){GradientDrawable g=new GradientDrawable();g.setColor(0xE618222D);g.setCornerRadius(AndroidUtilities.dp(radDp));g.setStroke(Math.max(1,AndroidUtilities.dp(1)),0x33FFFFFF);return g;}
 
-  // ===== GEMINI EXPRESSIVE PROGRESS CAPSULE (FrameLayout + Drawable BG so fill & rim ALWAYS draw) =====
+  // ===== GEMINI EXPRESSIVE PROGRESS CAPSULE =====
 
   private static final class ProgressPillView extends FrameLayout {
     private final TextView labelTv;
@@ -354,7 +354,7 @@ public class DrgPluginManager {
   private static String calcRegDate(long uid){long[][] pts={{1000000L,1378000000L},{50000000L,1420070400L},{150000000L,1451606400L},{300000000L,1483228800L},{500000000L,1514764800L},{800000000L,1546300800L},{1200000000L,1585699200L},{1700000000L,1614556800L},{2200000000L,1640995200L},{5200000000L,1656633600L},{6000000000L,1677628800L},{6800000000L,1704067200L},{7500000000L,1725148800L},{8200000000L,1743465600L},{9000000000L,1788220800L}};long ts=pts[pts.length-1][1];if(uid<=pts[0][0])ts=pts[0][1];else{for(int i=0;i<pts.length-1;i++){if(uid>=pts[i][0]&&uid<=pts[i+1][0]){double f=(double)(uid-pts[i][0])/(double)(pts[i+1][0]-pts[i][0]);ts=pts[i][1]+(long)(f*(pts[i+1][1]-pts[i][1]));break;}}}return new SimpleDateFormat("dd.MM.yyyy",Locale.getDefault()).format(new Date(ts*1000L));}
   public static String getProfileBadge(int a,long uid){if(uid<=0)uid=UserConfig.getInstance(a).getClientUserId();if(uid<=0)return "";try{TLRPC.User u=MessagesController.getInstance(a).getUser(uid);int dc=(u!=null&&u.photo!=null)?u.photo.dc_id:0;return "ID: "+uid+" • "+(dc>0?("DC"+dc):"DC2")+" • "+calcRegDate(uid);}catch(Throwable t){return "ID: "+uid;}}
 
-  // ===== GEMINI EXPRESSIVE PROFILE BADGE (OWN & OTHERS PROFILE, ABOVE BOTTOM BAR / TABS) =====
+  // ===== GEMINI EXPRESSIVE PROFILE BADGE (UNDER "у мережі" / ABOVE ACTION BUTTONS, OWN & OTHERS) =====
 
   private static final class ProfileBadgeView extends FrameLayout {
     private final TextView labelTv;
@@ -382,17 +382,17 @@ public class DrgPluginManager {
       bgPaint.setStyle(Paint.Style.FILL);
       wavePaint.setStyle(Paint.Style.FILL);
       rimPaint.setStyle(Paint.Style.STROKE);
-      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.05f));
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.0f));
 
       labelTv=new TextView(ctx);
       labelTv.setTextColor(0xFFFFFFFF);
-      labelTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP,11f);
+      labelTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP,9.8f);
       labelTv.setTypeface(DrgStyle.fontMedium());
       labelTv.setSingleLine(true);
       labelTv.setMaxLines(1);
       labelTv.setEllipsize(TextUtils.TruncateAt.END);
       labelTv.setGravity(Gravity.CENTER);
-      labelTv.setPadding(AndroidUtilities.dp(13),AndroidUtilities.dp(5),AndroidUtilities.dp(13),AndroidUtilities.dp(5));
+      labelTv.setPadding(AndroidUtilities.dp(10),AndroidUtilities.dp(2.5f),AndroidUtilities.dp(10),AndroidUtilities.dp(2.5f));
       addView(labelTv,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
 
       setBackground(new Drawable(){
@@ -400,7 +400,7 @@ public class DrgPluginManager {
           Rect b=getBounds();
           int w=b.width(),h=b.height();
           if(w<=0||h<=0)return;
-          float ins=AndroidUtilities.dpf2(0.7f);
+          float ins=AndroidUtilities.dpf2(0.6f);
           rf.set(b.left+ins,b.top+ins,b.right-ins,b.bottom-ins);
           float rad=rf.height()*0.5f;
 
@@ -440,7 +440,7 @@ public class DrgPluginManager {
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
       });
 
-      if(Build.VERSION.SDK_INT>=21)setElevation(AndroidUtilities.dp(8));
+      if(Build.VERSION.SDK_INT>=21)setElevation(AndroidUtilities.dp(6));
     }
 
     void setBadgeText(String s){labelTv.setText(s);}
@@ -452,115 +452,191 @@ public class DrgPluginManager {
     }
   }
 
-  private static void collectBottomBarObstacles(View v,View root,View ignoreBadge,int rootBottom,int rwDecor,int[] outMax){
-    if(v==null||v==ignoreBadge||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.1f)return;
+  private static void scanProfileHeaderAnchors(View v,View ignoreBadge,int[] rootLoc,int rw,int depth,int[] res){
+    // res[0]=avBottom, res[1]=onlineBottom, res[2]=onlineCenterX, res[3]=buttonsTop
+    if(v==null||v==ignoreBadge||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.08f)return;
     String cn=v.getClass().getSimpleName();
-    if(cn.contains("Recycler")||cn.contains("ListView")||cn.contains("ActionBar"))return;
-    int vw=v.getWidth(),vh=v.getHeight();
-    if(v!=root&&vw>rwDecor*0.42f&&vh>=AndroidUtilities.dp(34)&&vh<=AndroidUtilities.dp(105)){
-      int[] vl=new int[2];
-      v.getLocationInWindow(vl);
-      int top=vl[1],bot=top+vh;
-      if(top>=rootBottom-AndroidUtilities.dp(120)&&top<rootBottom&&bot>=rootBottom-AndroidUtilities.dp(40)){
-        int needed=(rootBottom-top)+AndroidUtilities.dp(10);
-        if(needed>outMax[0])outMax[0]=needed;
+    if(cn.contains("ActionBar"))return;
+    if((cn.contains("Recycler")||cn.contains("ListView"))&&depth>3)return;
+
+    int rawW=v.getWidth(),rawH=v.getHeight();
+    if(rawW<=0||rawH<=0)return;
+    int w=Math.round(rawW*Math.abs(v.getScaleX()));
+    int h=Math.round(rawH*Math.abs(v.getScaleY()));
+    int[] vl=new int[2];
+    v.getLocationInWindow(vl);
+    int l=vl[0]-rootLoc[0],t=vl[1]-rootLoc[1],r=l+w,b=t+h;
+
+    if(t>AndroidUtilities.dp(370))return;
+
+    if((v instanceof BackupImageView||cn.contains("Avatar"))&&w>=AndroidUtilities.dp(40)&&h>=AndroidUtilities.dp(40)&&t<AndroidUtilities.dp(250)){
+      if(Math.abs((l+r)*0.5f-rw*0.5f)<rw*0.26f){
+        if(b>res[0])res[0]=b;
       }
       return;
     }
+
+    if(v instanceof ViewGroup&&w>=rw*0.55f&&h>=AndroidUtilities.dp(42)&&h<=AndroidUtilities.dp(88)&&t>=AndroidUtilities.dp(140)){
+      int visCols=0;
+      ViewGroup vg=(ViewGroup)v;
+      for(int i=0;i<vg.getChildCount();i++){
+        View ch=vg.getChildAt(i);
+        if(ch.getVisibility()==View.VISIBLE&&ch.getWidth()>=AndroidUtilities.dp(48)&&ch.getWidth()<=rw*0.42f&&ch.getHeight()>=AndroidUtilities.dp(36)){
+          visCols++;
+        }
+      }
+      if(visCols>=3){
+        if(res[3]<0||t<res[3])res[3]=t;
+        return;
+      }
+    }
+
+    if((v instanceof TextView||cn.contains("SimpleTextView"))&&w>=AndroidUtilities.dp(24)&&h>=AndroidUtilities.dp(12)&&h<=AndroidUtilities.dp(44)&&t>=AndroidUtilities.dp(60)&&b<=AndroidUtilities.dp(340)){
+      int cx=(l+r)/2;
+      if(Math.abs(cx-rw/2)<=AndroidUtilities.dp(44)){
+        if(b>res[1]&&(res[3]<0||b<=res[3]+AndroidUtilities.dp(4))){
+          res[1]=b;
+          res[2]=cx;
+        }
+      }
+      return;
+    }
+
     if(v instanceof ViewGroup){
       ViewGroup vg=(ViewGroup)v;
-      for(int i=0;i<vg.getChildCount();i++)collectBottomBarObstacles(vg.getChildAt(i),root,ignoreBadge,rootBottom,rwDecor,outMax);
+      for(int i=0;i<vg.getChildCount();i++)scanProfileHeaderAnchors(vg.getChildAt(i),ignoreBadge,rootLoc,rw,depth+1,res);
     }
   }
 
-  private static int computeBottomSafeMargin(ViewGroup root,View ignoreBadge){
-    int navH=AndroidUtilities.navigationBarHeight>0?AndroidUtilities.navigationBarHeight:AndroidUtilities.dp(12);
-    int baseMargin=Math.max(AndroidUtilities.dp(16),navH+AndroidUtilities.dp(10));
+  private static void layoutProfileBadgeAnchored(ViewGroup root,ProfileBadgeView tv){
     try{
+      if(root==null||tv==null||!root.isAttachedToWindow()||!tv.isAttachedToWindow())return;
       int rw=root.getWidth(),rh=root.getHeight();
-      if(rw<=0||rh<=0)return baseMargin;
-      int[] rLoc=new int[2];
-      root.getLocationInWindow(rLoc);
-      int rootBottom=rLoc[1]+rh;
-      View topRoot=root.getRootView();
-      int decorW=(topRoot!=null&&topRoot.getWidth()>0)?topRoot.getWidth():rw;
-      int decorH=(topRoot!=null&&topRoot.getHeight()>0)?topRoot.getHeight():rootBottom;
-      if(rootBottom<decorH-AndroidUtilities.dp(45)){
-        baseMargin=AndroidUtilities.dp(14);
+      if(rw<=0||rh<=0)return;
+
+      int bw=tv.getWidth()>0?tv.getWidth():tv.getMeasuredWidth();
+      int bh=tv.getHeight()>0?tv.getHeight():tv.getMeasuredHeight();
+      if(bw<=0||bh<=0){
+        tv.measure(View.MeasureSpec.makeMeasureSpec(rw,View.MeasureSpec.AT_MOST),View.MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(36),View.MeasureSpec.AT_MOST));
+        bw=tv.getMeasuredWidth();bh=tv.getMeasuredHeight();
       }
-      int[] extraTop={0};
-      collectBottomBarObstacles(root,root,ignoreBadge,rootBottom,rw,extraTop);
-      if(topRoot instanceof ViewGroup&&topRoot!=root){
-        collectBottomBarObstacles(topRoot,topRoot,ignoreBadge,rootBottom,decorW,extraTop);
+      if(bw<=0||bh<=0)return;
+
+      int[] rootLoc=new int[2];
+      root.getLocationInWindow(rootLoc);
+      int[] anc={-1,-1,rw/2,-1}; // avBottom, onlineBottom, onlineCenterX, buttonsTop
+      scanProfileHeaderAnchors(root,tv,rootLoc,rw,0,anc);
+
+      int avBot=anc[0],onBot=anc[1],onCx=anc[2],btnTop=anc[3];
+      int sb=AndroidUtilities.statusBarHeight>0?AndroidUtilities.statusBarHeight:AndroidUtilities.dp(28);
+
+      boolean show=false;
+      float targetX=(rw-bw)*0.5f;
+      float targetY=0f;
+
+      if(onBot>0&&onBot>=sb+AndroidUtilities.dp(62)&&(avBot<0||onBot>avBot+AndroidUtilities.dp(10))){
+        if(btnTop>0){
+          int gap=btnTop-onBot;
+          if(gap>=AndroidUtilities.dp(10)){
+            targetY=onBot+(gap-bh)*0.5f;
+            targetX=onCx-bw*0.5f;
+            show=true;
+          }
+        }else{
+          targetY=onBot+AndroidUtilities.dp(5);
+          targetX=onCx-bw*0.5f;
+          show=true;
+        }
       }
-      return Math.max(baseMargin,extraTop[0]);
+
+      if(show){
+        targetX=Math.max(AndroidUtilities.dp(10),Math.min(rw-bw-AndroidUtilities.dp(10),targetX));
+        float dx=targetX-tv.getLeft();
+        float dy=targetY-tv.getTop();
+        if(Math.abs(tv.getTranslationX()-dx)>1f)tv.setTranslationX(dx);
+        if(Math.abs(tv.getTranslationY()-dy)>1f)tv.setTranslationY(dy);
+        if(tv.getAlpha()<0.99f){
+          tv.animate().cancel();
+          tv.animate().alpha(1f).setDuration(140L).start();
+        }
+        tv.setClickable(true);
+        tv.bringToFront();
+      }else{
+        if(tv.getAlpha()>0.01f){
+          tv.animate().cancel();
+          tv.animate().alpha(0f).setDuration(100L).start();
+        }
+        tv.setClickable(false);
+      }
     }catch(Throwable ignored){}
-    return baseMargin;
   }
 
   public static void attachProfileBadge(final View root,final int a,final long rawUid){
     if(!(root instanceof ViewGroup))return;
-    for(int delay:new int[]{120,420}){
-      H.postDelayed(()->{
-        try{
-          long uid=rawUid!=0?rawUid:UserConfig.getInstance(a).getClientUserId();
-          if(uid<=0)return;
-          final ViewGroup vg=(ViewGroup)root;
-          View existing=vg.findViewWithTag("drg_prof_badge");
-          if(existing instanceof ProfileBadgeView){
-            final ProfileBadgeView exTv=(ProfileBadgeView)existing;
-            if(exTv.getLayoutParams() instanceof FrameLayout.LayoutParams){
-              FrameLayout.LayoutParams elp=(FrameLayout.LayoutParams)exTv.getLayoutParams();
-              int bm=computeBottomSafeMargin(vg,exTv);
-              if(elp.bottomMargin!=bm){elp.bottomMargin=bm;exTv.setLayoutParams(elp);}
-            }
-            exTv.bringToFront();
-            return;
-          }
-          if(existing!=null)vg.removeView(existing);
-          final long fUid=uid;
-          final String baseLabel=getProfileBadge(a,uid);
-          final ProfileBadgeView tv=new ProfileBadgeView(vg.getContext());
-          tv.setTag("drg_prof_badge");
-          tv.setBadgeText(baseLabel);
+    H.post(()->{
+      try{
+        long uid=rawUid!=0?rawUid:UserConfig.getInstance(a).getClientUserId();
+        if(uid<=0)return;
+        final ViewGroup vg=(ViewGroup)root;
+        View existing=vg.findViewWithTag("drg_prof_badge");
+        if(existing instanceof ProfileBadgeView){
+          layoutProfileBadgeAnchored(vg,(ProfileBadgeView)existing);
+          return;
+        }
+        if(existing!=null)vg.removeView(existing);
 
-          final FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-          lp.bottomMargin=computeBottomSafeMargin(vg,tv);
+        final long fUid=uid;
+        final String baseLabel=getProfileBadge(a,uid);
+        final ProfileBadgeView tv=new ProfileBadgeView(vg.getContext());
+        tv.setTag("drg_prof_badge");
+        tv.setBadgeText(baseLabel);
+        tv.setAlpha(0f);
 
-          final Runnable[] restoreTxt={null};
-          tv.setOnClickListener(v->{
-            AndroidUtilities.addToClipboard(String.valueOf(fUid));
-            tv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            tv.triggerCopyWave();
-            tv.setBadgeText("✓ "+tr("Скопійовано","Скопировано","Copied")+" ("+fUid+")");
-            if(restoreTxt[0]!=null)H.removeCallbacks(restoreTxt[0]);
-            restoreTxt[0]=()->{
-              try{
-                if(tv.isAttachedToWindow())tv.setBadgeText(baseLabel);
-              }catch(Throwable ignored){}
-            };
-            H.postDelayed(restoreTxt[0],1400L);
-          });
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
+        lp.leftMargin=0;
+        lp.topMargin=0;
 
-          vg.addView(tv,lp);
-          tv.bringToFront();
-
-          final Runnable syncMargin=()->{
+        final Runnable[] restoreTxt={null};
+        tv.setOnClickListener(v->{
+          if(tv.getAlpha()<0.5f)return;
+          AndroidUtilities.addToClipboard(String.valueOf(fUid));
+          tv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+          tv.triggerCopyWave();
+          tv.setBadgeText("✓ "+tr("Скопійовано","Скопировано","Copied")+" ("+fUid+")");
+          layoutProfileBadgeAnchored(vg,tv);
+          if(restoreTxt[0]!=null)H.removeCallbacks(restoreTxt[0]);
+          restoreTxt[0]=()->{
             try{
-              if(!vg.isAttachedToWindow()||!tv.isAttachedToWindow())return;
-              int bm=computeBottomSafeMargin(vg,tv);
-              if(lp.bottomMargin!=bm){
-                lp.bottomMargin=bm;
-                tv.setLayoutParams(lp);
+              if(tv.isAttachedToWindow()){
+                tv.setBadgeText(baseLabel);
+                layoutProfileBadgeAnchored(vg,tv);
               }
-              tv.bringToFront();
             }catch(Throwable ignored){}
           };
-          vg.post(syncMargin);
-          vg.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->vg.post(syncMargin));
-        }catch(Throwable ignored){}
-      },delay);
-    }
+          H.postDelayed(restoreTxt[0],1400L);
+        });
+
+        vg.addView(tv,lp);
+        vg.post(()->layoutProfileBadgeAnchored(vg,tv));
+        H.postDelayed(()->layoutProfileBadgeAnchored(vg,tv),160L);
+        vg.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->vg.post(()->layoutProfileBadgeAnchored(vg,tv)));
+
+        final ViewTreeObserver vto=vg.getViewTreeObserver();
+        if(vto!=null&&vto.isAlive()){
+          vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+            @Override public boolean onPreDraw(){
+              if(!tv.isAttachedToWindow()){
+                ViewTreeObserver cur=vg.getViewTreeObserver();
+                if(cur!=null&&cur.isAlive())cur.removeOnPreDrawListener(this);
+                return true;
+              }
+              layoutProfileBadgeAnchored(vg,tv);
+              return true;
+            }
+          });
+        }
+      }catch(Throwable ignored){}
+    });
   }
 
   public static Set<String> watched(int a){if(a<0||a>=100)return Collections.emptySet();Set<String> s=watchedCache[a];if(s==null){try{s=Collections.synchronizedSet(new HashSet<>(sp(a).getStringSet("watched",Collections.emptySet())));}catch(Throwable t){s=Collections.synchronizedSet(new HashSet<>());}watchedCache[a]=s;}return s;}
