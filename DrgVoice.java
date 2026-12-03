@@ -94,11 +94,33 @@ public class DrgVoice {
 
   private static float interp(double pos){int i=(int)pos;float f=(float)(pos-i);return inBuf[i&IN_MASK]*(1f-f)+inBuf[(i+1)&IN_MASK]*f;}
 
-  public static int readAudio(AudioRecord rec,ByteBuffer buf,int size,int mode){int len=rec.read(buf,size);if(len>0&&mode>0)processByteBufferPcm(buf,len,rec.getSampleRate(),mode);return len;}
-  public static int readAudio(AudioRecord rec,short[] s,int off,int size,int mode){int len=rec.read(s,off,size);if(len>0&&mode>0)processShortsPcm(s,off,len,rec.getSampleRate(),mode);return len;}
+  public static int readAudio(AudioRecord rec,ByteBuffer buf,int size,int mode){
+    int len=rec.read(buf,size);
+    if(len>0){
+      DrgEffects.feedPcmByteBuffer(buf,len);
+      if(mode>0)processByteBufferPcm(buf,len,rec.getSampleRate(),mode);
+    }
+    return len;
+  }
+  public static int readAudio(AudioRecord rec,short[] s,int off,int size,int mode){
+    int len=rec.read(s,off,size);
+    if(len>0){
+      DrgEffects.feedPcmShorts(s,off,len);
+      if(mode>0)processShortsPcm(s,off,len,rec.getSampleRate(),mode);
+    }
+    return len;
+  }
   public static int readAudio(AudioRecord rec,byte[] b,int off,int size,int mode){
     int len=rec.read(b,off,size);
-    if(len>1&&mode>0){int cnt=len/2;short[] s=new short[cnt];for(int i=0;i<cnt;i++)s[i]=(short)((b[off+i*2]&0xFF)|(b[off+i*2+1]<<8));processShortsPcm(s,0,cnt,rec.getSampleRate(),mode);for(int i=0;i<cnt;i++){b[off+i*2]=(byte)(s[i]&0xFF);b[off+i*2+1]=(byte)((s[i]>>8)&0xFF);}}
+    if(len>1){
+      DrgEffects.feedPcmBytes(b,off,len);
+      if(mode>0){
+        int cnt=len/2;short[] s=new short[cnt];
+        for(int i=0;i<cnt;i++)s[i]=(short)((b[off+i*2]&0xFF)|(b[off+i*2+1]<<8));
+        processShortsPcm(s,0,cnt,rec.getSampleRate(),mode);
+        for(int i=0;i<cnt;i++){b[off+i*2]=(byte)(s[i]&0xFF);b[off+i*2+1]=(byte)((s[i]>>8)&0xFF);}
+      }
+    }
     return len;
   }
 
@@ -159,4 +181,3 @@ public class DrgVoice {
     }
   }
 }
-// === КІНЕЦЬ ФАЙЛУ ===
