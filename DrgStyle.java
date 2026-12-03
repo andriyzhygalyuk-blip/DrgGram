@@ -89,7 +89,6 @@ public class DrgStyle {
       int vLeft = vLoc[0];
       int vTop = vLoc[1];
 
-      // Only align when logo is at the normal left margin (not pushed right by story avatars)
       if (vLeft <= 0 || vLeft > AndroidUtilities.dp(34)) return;
 
       int targetLeft = -1;
@@ -325,7 +324,6 @@ public class DrgStyle {
       float ox = x + (lw - s) * 0.5f;
       float oy = y + (lh - s) * 0.5f;
 
-      // Exact geometry of drg_intro_clean.png (432x432 with rounded rect [16,16,416,416], r=96)
       float baseInset = s * (16f / 432f);
       float baseRadius = s * (96f / 432f);
 
@@ -426,13 +424,13 @@ public class DrgStyle {
     } catch (Throwable ignored) {}
   }
 
-  // ===== SMOOTH SEAMLESS TOP AURORA GLOW ABOVE CHATS (DARK THEME, ZERO HARD LINE) =====
+  // ===== SEAMLESS TOP AURORA GLOW BEHIND HEADER (INDEX 0, DITHERED, ZERO LINE IN SEARCH BAR) =====
 
   public static void attachDialogsHeaderGlow(final View root) {
     try {
       if (!(root instanceof FrameLayout) || root instanceof ScrollView) return;
       final FrameLayout fl = (FrameLayout) root;
-      int targetH = AndroidUtilities.dp(220);
+      int targetH = AndroidUtilities.dp(280);
       View ex = fl.findViewWithTag("drg_dialogs_glow");
       boolean dark = Theme.isCurrentThemeDark();
       if (ex != null) {
@@ -440,12 +438,16 @@ public class DrgStyle {
           ex.getLayoutParams().height = targetH;
           ex.requestLayout();
         }
+        if (fl.indexOfChild(ex) > 0) {
+          fl.removeView(ex);
+          fl.addView(ex, 0, new FrameLayout.LayoutParams(-1, targetH, Gravity.TOP));
+        }
         ex.setVisibility(dark ? View.VISIBLE : View.GONE);
         return;
       }
       View glow = new View(fl.getContext()) {
-        private final Paint pLin = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint pRad = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pLin = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint pRad = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final Matrix mat = new Matrix();
         private LinearGradient lin;
         private RadialGradient rad;
@@ -461,13 +463,13 @@ public class DrgStyle {
             lastW = w;
             lastH = h;
             lin = new LinearGradient(0f, 0f, 0f, h,
-                new int[]{0x221D4ED8, 0x120E7490, 0x050E7490, 0x00000000},
-                new float[]{0f, 0.36f, 0.72f, 1f}, Shader.TileMode.CLAMP);
+                new int[]{0x1C1D4ED8, 0x131942B8, 0x0A0E7490, 0x040A4C66, 0x01052436, 0x00000000},
+                new float[]{0f, 0.22f, 0.48f, 0.72f, 0.88f, 1f}, Shader.TileMode.CLAMP);
             rad = new RadialGradient(0f, 0f, 1f,
-                new int[]{0x1E2563EB, 0x1000D2FF, 0x0400D2FF, 0x00000000},
-                new float[]{0f, 0.42f, 0.76f, 1f}, Shader.TileMode.CLAMP);
-            mat.setScale(w * 0.72f, h * 0.88f);
-            mat.postTranslate(w * 0.30f, 0f);
+                new int[]{0x1A2563EB, 0x100891B2, 0x0600D2FF, 0x02006B8F, 0x00000000},
+                new float[]{0f, 0.30f, 0.58f, 0.80f, 1f}, Shader.TileMode.CLAMP);
+            mat.setScale(w * 0.75f, h * 0.86f);
+            mat.postTranslate(w * 0.28f, 0f);
             rad.setLocalMatrix(mat);
             pLin.setShader(lin);
             pRad.setShader(rad);
@@ -481,7 +483,7 @@ public class DrgStyle {
       glow.setClickable(false);
       glow.setFocusable(false);
       glow.setVisibility(dark ? View.VISIBLE : View.GONE);
-      fl.addView(glow, new FrameLayout.LayoutParams(-1, targetH, Gravity.TOP));
+      fl.addView(glow, 0, new FrameLayout.LayoutParams(-1, targetH, Gravity.TOP));
     } catch (Throwable ignored) {}
   }
 }
