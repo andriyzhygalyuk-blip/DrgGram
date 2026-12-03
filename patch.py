@@ -291,6 +291,12 @@ patch("messenger/AndroidUtilities.java", r"(public\s+static\s+Typeface\s+getType
 patch("ui/ActionBar/SimpleTextView.java", r"(textPaint\s*=\s*new\s+TextPaint\s*\(\s*Paint\.ANTI_ALIAS_FLAG\s*\)\s*;)", r"\1 textPaint.setTypeface(org.telegram.messenger.DrgStyle.fontRegular());", 1)
 patch("ui/ActionBar/Theme.java", r"(chat_msgTextPaint\s*=\s*new\s+TextPaint\s*\(\s*Paint\.ANTI_ALIAS_FLAG\s*\)\s*;)", r"\1 chat_msgTextPaint.setTypeface(org.telegram.messenger.DrgStyle.fontRegular());", 1)
 
+# Keep animated emojis in chat list & messages looping continuously
+for rel_anim in ["ui/Components/AnimatedEmojiDrawable.java", "ui/Cells/DialogCell.java"]:
+  patch(rel_anim, r"(\.setAutoRepeatTimeout\s*\()[^;{}]*?(\)\s*;)", r"\g<1>0L\2", 0)
+  patch(rel_anim, r"(\.setAutoRepeatCount\s*\()[^;{}]*?(\)\s*;)", r"\g<1>-1\2", 0)
+  patch(rel_anim, r"\.setAutoRepeat\s*\(\s*[23]\s*\)", ".setAutoRepeat(1)", 0)
+
 def find_brace_end(s, start_after_open):
   i, n, depth = start_after_open, len(s), 1
   in_str = in_chr = in_lc = in_bc = esc = False
