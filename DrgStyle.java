@@ -148,7 +148,7 @@ public class DrgStyle {
     };
   }
 
-  // ===== INTRO SCREEN: BREATHING BLUE-CYAN AURA + BOLD GOOGLE SANS SHIMMERING "DrgGram" =====
+  // ===== INTRO SCREEN: ANIMATED LOGO CONTOUR LINES + SHIMMERING "DrgGram" =====
 
   private static void collectAll(View v, List<View> out) {
     if (v == null) return;
@@ -176,37 +176,132 @@ public class DrgStyle {
     return null;
   }
 
+  private static void attachLogoContour(final View root) {
+    try {
+      if (root == null) return;
+      final FrameLayout host = findNonScrollFrame(root);
+      if (host == null) return;
+      final View logoView = root.findViewWithTag("drg_intro_logo");
+      if (logoView == null) return;
+
+      View existing = host.findViewWithTag("drg_intro_logo_contour");
+      if (existing instanceof LogoContourView) {
+        ((LogoContourView) existing).setLogoView(logoView);
+        existing.bringToFront();
+        return;
+      }
+      if (existing != null) host.removeView(existing);
+
+      LogoContourView contour = new LogoContourView(host.getContext(), logoView);
+      contour.setTag("drg_intro_logo_contour");
+      contour.setClickable(false);
+      contour.setFocusable(false);
+      host.addView(contour, new FrameLayout.LayoutParams(-1, -1));
+      contour.bringToFront();
+    } catch (Throwable ignored) {}
+  }
+
+  private static class LogoContourView extends View {
+    private View logoView;
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint line1Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint line2Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rf1 = new RectF();
+    private final RectF rf2 = new RectF();
+    private final Matrix mat1 = new Matrix();
+    private final Matrix mat2 = new Matrix();
+    private final int[] myLoc = new int[2], logoLoc = new int[2];
+    private SweepGradient grad1, grad2;
+    private float lastCx = -1f, lastCy = -1f;
+
+    LogoContourView(Context ctx, View logoView) {
+      super(ctx);
+      this.logoView = logoView;
+      glowPaint.setStyle(Paint.Style.STROKE);
+      glowPaint.setStrokeWidth(AndroidUtilities.dpf2(5.5f));
+      line1Paint.setStyle(Paint.Style.STROKE);
+      line1Paint.setStrokeWidth(AndroidUtilities.dpf2(2.4f));
+      line2Paint.setStyle(Paint.Style.STROKE);
+      line2Paint.setStrokeWidth(AndroidUtilities.dpf2(1.4f));
+    }
+
+    void setLogoView(View lv) {
+      if (lv != null) this.logoView = lv;
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+      if (!isAttachedToWindow() || logoView == null || !logoView.isAttachedToWindow() || !logoView.isShown()) {
+        if (isAttachedToWindow()) postInvalidateDelayed(120L);
+        return;
+      }
+      int lw = logoView.getWidth(), lh = logoView.getHeight();
+      if (lw <= 0 || lh <= 0) {
+        postInvalidateDelayed(50L);
+        return;
+      }
+
+      getLocationInWindow(myLoc);
+      logoView.getLocationInWindow(logoLoc);
+      float x = logoLoc[0] - myLoc[0];
+      float y = logoLoc[1] - myLoc[1];
+
+      float s = Math.min(lw, lh);
+      float ox = x + (lw - s) * 0.5f;
+      float oy = y + (lh - s) * 0.5f;
+
+      // Exact geometry of drg_intro_clean.png (432x432 with rounded rect [16,16,416,416], r=96)
+      float baseInset = s * (16f / 432f);
+      float baseRadius = s * (96f / 432f);
+
+      rf1.set(ox + baseInset, oy + baseInset, ox + s - baseInset, oy + s - baseInset);
+      float expand = AndroidUtilities.dpf2(4.5f);
+      rf2.set(rf1.left - expand, rf1.top - expand, rf1.right + expand, rf1.bottom + expand);
+      float r2 = baseRadius + expand;
+
+      float cx = rf1.centerX(), cy = rf1.centerY();
+      if (grad1 == null || grad2 == null || Math.abs(cx - lastCx) > 2f || Math.abs(cy - lastCy) > 2f) {
+        lastCx = cx;
+        lastCy = cy;
+        grad1 = new SweepGradient(cx, cy, DrgEffects.DEEP_BLUE_COLORS, null);
+        grad2 = new SweepGradient(cx, cy, DrgEffects.DEEP_BLUE_COLORS, null);
+      }
+
+      long now = SystemClock.uptimeMillis();
+      float deg1 = ((now % 3200L) / 3200f) * 360f;
+      float deg2 = 360f - ((now % 4600L) / 4600f) * 360f;
+      mat1.setRotate(deg1, cx, cy);
+      mat2.setRotate(deg2, cx, cy);
+      grad1.setLocalMatrix(mat1);
+      grad2.setLocalMatrix(mat2);
+
+      glowPaint.setShader(grad1);
+      glowPaint.setAlpha(75);
+      c.drawRoundRect(rf1, baseRadius, baseRadius, glowPaint);
+
+      line1Paint.setShader(grad1);
+      line1Paint.setAlpha(235);
+      c.drawRoundRect(rf1, baseRadius, baseRadius, line1Paint);
+
+      line2Paint.setShader(grad2);
+      line2Paint.setAlpha(155);
+      c.drawRoundRect(rf2, r2, r2, line2Paint);
+
+      postInvalidateDelayed(25L);
+    }
+  }
+
   public static void attachIntroAuraAndTitle(final View root) {
     try {
       if (root == null) return;
-      FrameLayout host = findNonScrollFrame(root);
-      if (host != null && host.findViewWithTag("drg_intro_aura") == null) {
-        final View aura = new View(host.getContext()) {
-          private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-          @Override
-          protected void onDraw(Canvas c) {
-            int w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            boolean dark = Theme.isCurrentThemeDark();
-            float t = (float) ((SystemClock.uptimeMillis() % 4800L) / 4800.0 * Math.PI * 2.0);
-            float pulse = 0.88f + 0.12f * (float) Math.sin(t);
-            float dx = AndroidUtilities.dp(18) * (float) Math.cos(t);
-            float dy = AndroidUtilities.dp(10) * (float) Math.sin(t * 0.7f);
-            float cx = w * 0.5f + dx;
-            float cy = h * 0.30f + dy;
-            float rad = Math.min(w, h) * 0.52f * pulse;
-            int c1 = dark ? 0x3A2563EB : 0x222563EB;
-            int c2 = dark ? 0x2400D2FF : 0x1600B4D8;
-            p.setShader(new RadialGradient(cx, cy, Math.max(1f, rad), new int[]{c1, c2, 0x00000000}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
-            c.drawCircle(cx, cy, rad, p);
-            if (isAttachedToWindow()) postInvalidateDelayed(33L);
-          }
-        };
-        aura.setTag("drg_intro_aura");
-        aura.setClickable(false);
-        aura.setFocusable(false);
-        host.addView(aura, 0, new FrameLayout.LayoutParams(-1, -1));
+      // Remove any old background aura behind the logo
+      View oldAura = root.findViewWithTag("drg_intro_aura");
+      if (oldAura != null && oldAura.getParent() instanceof ViewGroup) {
+        ((ViewGroup) oldAura.getParent()).removeView(oldAura);
       }
+
+      attachLogoContour(root);
+      root.post(() -> attachLogoContour(root));
 
       List<View> all = new ArrayList<>();
       collectAll(root, all);
