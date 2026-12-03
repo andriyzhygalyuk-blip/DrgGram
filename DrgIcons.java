@@ -4,8 +4,11 @@ import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.view.View;
+import org.telegram.ui.ActionBar.Theme;
 
 public class DrgIcons {
+  public static final int ADAPTIVE = 0x01000001;
+
   public static final int GHOST = 1;
   public static final int FORWARD_CHAT = 2;
   public static final int RADAR = 3;
@@ -34,6 +37,19 @@ public class DrgIcons {
 
   public static final int TDATA_IMPORT = 23;
   public static final int TDATA_EXPORT = 24;
+  public static final int SHIELD = 25;
+
+  public static int adaptiveColor() {
+    try {
+      return Theme.isCurrentThemeDark() ? 0xFFFFFFFF : 0xFF1E232B;
+    } catch (Throwable ignored) {
+      return 0xFFFFFFFF;
+    }
+  }
+
+  public static Drawable makeAdaptiveSvg(final int type) {
+    return makeSvg(type, ADAPTIVE);
+  }
 
   public static View makeSwitchView(Context ctx, boolean initialOn) {
     final View v = new View(ctx);
@@ -94,23 +110,53 @@ public class DrgIcons {
     };
   }
 
+  private static void drawRoundedFolder(Canvas c, Path path, Paint p, float cx, float cy, float r) {
+    float x0 = cx - r * 0.86f;
+    float x1 = cx + r * 0.86f;
+    float yt = cy - r * 0.68f;
+    float y0 = cy - r * 0.40f;
+    float y1 = cy + r * 0.72f;
+    float cr = r * 0.26f;
+
+    path.reset();
+    path.moveTo(x0, yt + cr);
+    path.quadTo(x0, yt, x0 + cr, yt);
+    path.lineTo(cx - r * 0.24f, yt);
+    path.cubicTo(cx - r * 0.04f, yt, cx - r * 0.02f, y0, cx + r * 0.16f, y0);
+    path.lineTo(x1 - cr, y0);
+    path.quadTo(x1, y0, x1, y0 + cr);
+    path.lineTo(x1, y1 - cr);
+    path.quadTo(x1, y1, x1 - cr, y1);
+    path.lineTo(x0 + cr, y1);
+    path.quadTo(x0, y1, x0, y1 - cr);
+    path.close();
+    c.drawPath(path, p);
+  }
+
   public static Drawable makeSvg(final int type, final int color) {
+    final boolean isAdaptive = (color == ADAPTIVE);
     return new Drawable() {
       private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
       private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
       {
-        p.setColor(color);
+        int initCol = isAdaptive ? adaptiveColor() : color;
+        p.setColor(initCol);
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(AndroidUtilities.dpf2(1.75f));
+        p.setStrokeWidth(AndroidUtilities.dpf2(1.8f));
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
 
-        fillP.setColor(color);
+        fillP.setColor(initCol);
         fillP.setStyle(Paint.Style.FILL);
       }
 
       @Override
       public void draw(Canvas c) {
+        if (isAdaptive) {
+          int ac = adaptiveColor();
+          p.setColor(ac);
+          fillP.setColor(ac);
+        }
         Rect b = getBounds();
         float cx = b.exactCenterX();
         float cy = b.exactCenterY();
@@ -334,41 +380,34 @@ public class DrgIcons {
             break;
           }
           case TDATA_IMPORT: {
-            // Folder with inward/down arrow
-            path.moveTo(cx - r * 0.84f, cy - r * 0.46f);
-            path.lineTo(cx - r * 0.84f, cy - r * 0.62f);
-            path.lineTo(cx - r * 0.18f, cy - r * 0.62f);
-            path.lineTo(cx + r * 0.02f, cy - r * 0.40f);
-            path.lineTo(cx + r * 0.84f, cy - r * 0.40f);
-            path.lineTo(cx + r * 0.84f, cy + r * 0.72f);
-            path.lineTo(cx - r * 0.84f, cy + r * 0.72f);
-            path.close();
-            c.drawPath(path, p);
-            c.drawLine(cx, cy - r * 0.12f, cx, cy + r * 0.46f, p);
+            drawRoundedFolder(c, path, p, cx, cy, r);
+            c.drawLine(cx, cy - r * 0.08f, cx, cy + r * 0.44f, p);
             Path ar = new Path();
-            ar.moveTo(cx - r * 0.26f, cy + r * 0.20f);
-            ar.lineTo(cx, cy + r * 0.46f);
-            ar.lineTo(cx + r * 0.26f, cy + r * 0.20f);
+            ar.moveTo(cx - r * 0.24f, cy + r * 0.20f);
+            ar.lineTo(cx, cy + r * 0.44f);
+            ar.lineTo(cx + r * 0.24f, cy + r * 0.20f);
             c.drawPath(ar, p);
             break;
           }
           case TDATA_EXPORT: {
-            // Folder with outward/up arrow
-            path.moveTo(cx - r * 0.84f, cy - r * 0.46f);
-            path.lineTo(cx - r * 0.84f, cy - r * 0.62f);
-            path.lineTo(cx - r * 0.18f, cy - r * 0.62f);
-            path.lineTo(cx + r * 0.02f, cy - r * 0.40f);
-            path.lineTo(cx + r * 0.84f, cy - r * 0.40f);
-            path.lineTo(cx + r * 0.84f, cy + r * 0.72f);
-            path.lineTo(cx - r * 0.84f, cy + r * 0.72f);
+            drawRoundedFolder(c, path, p, cx, cy, r);
+            c.drawLine(cx, cy + r * 0.44f, cx, cy - r * 0.08f, p);
+            Path ar = new Path();
+            ar.moveTo(cx - r * 0.24f, cy + r * 0.16f);
+            ar.lineTo(cx, cy - r * 0.08f);
+            ar.lineTo(cx + r * 0.24f, cy + r * 0.16f);
+            c.drawPath(ar, p);
+            break;
+          }
+          case SHIELD: {
+            path.moveTo(cx, cy - r * 0.92f);
+            path.lineTo(cx + r * 0.78f, cy - r * 0.56f);
+            path.lineTo(cx + r * 0.78f, cy + r * 0.06f);
+            path.cubicTo(cx + r * 0.78f, cy + r * 0.56f, cx + r * 0.36f, cy + r * 0.82f, cx, cy + r * 0.94f);
+            path.cubicTo(cx - r * 0.36f, cy + r * 0.82f, cx - r * 0.78f, cy + r * 0.56f, cx - r * 0.78f, cy + r * 0.06f);
+            path.lineTo(cx - r * 0.78f, cy - r * 0.56f);
             path.close();
             c.drawPath(path, p);
-            c.drawLine(cx, cy + r * 0.46f, cx, cy - r * 0.12f, p);
-            Path ar = new Path();
-            ar.moveTo(cx - r * 0.26f, cy + r * 0.14f);
-            ar.lineTo(cx, cy - r * 0.12f);
-            ar.lineTo(cx + r * 0.26f, cy + r * 0.14f);
-            c.drawPath(ar, p);
             break;
           }
           case CHECK:
@@ -383,7 +422,9 @@ public class DrgIcons {
       }
 
       @Override public void setAlpha(int a) { p.setAlpha(a); fillP.setAlpha(a); }
-      @Override public void setColorFilter(ColorFilter cf) { p.setColorFilter(cf); fillP.setColorFilter(cf); }
+      @Override public void setColorFilter(ColorFilter cf) {
+        if (!isAdaptive) { p.setColorFilter(cf); fillP.setColorFilter(cf); }
+      }
       @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
       @Override public int getIntrinsicWidth() { return AndroidUtilities.dp(24); }
       @Override public int getIntrinsicHeight() { return AndroidUtilities.dp(24); }
