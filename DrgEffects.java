@@ -14,7 +14,6 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.LaunchActivity;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.*;
@@ -25,10 +24,13 @@ public class DrgEffects {
   };
   private static volatile float micLevel = 0f;
   private static volatile long lastMicMs = 0L;
-  private static volatile long lastEdgeTriggerMs = 0L;
-  private static volatile WeakReference<View> activeVoiceOverlay = new WeakReference<>(null);
+  private static volatile long lastMsgGlowMs = 0L;
+  private static volatile long lastOutTriggerMs = 0L;
+  private static volatile long lastVoiceWakeMs = 0L;
+  private static volatile WeakReference<EdgeLineView> activeEdgeView = new WeakReference<>(null);
+  private static final Set<String> seenMsgKeys = Collections.synchronizedSet(new LinkedHashSet<>());
 
-  // ===== 1. REAL-TIME MIC AMPLITUDE FEED (drives RecordCircle rings) =====
+  // ===== 1. REAL-TIME MIC AMPLITUDE FEED -> PULSING PERIMETER CONTOURS =====
 
   public static void feedPcmShorts(short[] pcm, int off, int count) {
     if (pcm == null || count <= 0) return;
@@ -89,15 +91,26 @@ public class DrgEffects {
   }
 
   private static void onMicLevel(float level) {
-    micLevel = micLevel * 0.42f + level * 0.58f;
-    lastMicMs = SystemClock.uptimeMillis();
-    View v = activeVoiceOverlay.get();
-    if (v != null && v.isAttachedToWindow()) {
-      v.postInvalidate();
+    micLevel = micLevel * 0.40f + level * 0.60f;
+    long now = SystemClock.uptimeMillis();
+    lastMicMs = now;
+    if (!DrgPluginManager.inChatScreen) return;
+
+    EdgeLineView ev = activeEdgeView.get();
+    if (ev != null && ev.isAttachedToWindow() && ev.getVisibility() == View.VISIBLE) {
+      ev.postInvalidate();
+    } else if (now - lastVoiceWakeMs > 120L) {
+      lastVoiceWakeMs = now;
+      DrgPluginManager.H.post(() -> {
+        try {
+          EdgeLineView gv = obtainEdgeView();
+          if (gv != null) gv.wakeVoice();
+        } catch (Throwable ignored) {}
+      });
     }
   }
 
-  // ===== 2. CHAT INPUT DEEP-BLUE BORDER + RECORD BUTTON CIRCLE ANIMATION =====
+  // ===== 2. CHAT INPUT DEEP-BLUE BORDER =====
 
   private static void collectViews(View v, List<View> out) {
     if (v == null) return;
@@ -108,18 +121,6 @@ public class DrgEffects {
     }
   }
 
-  private static Field findField(Class<?> cls, String name) {
-    while (cls != null && cls != Object.class) {
-      try {
-        Field f = cls.getDeclaredField(name);
-        f.setAccessible(true);
-        return f;
-      } catch (Throwable ignored) {}
-      cls = cls.getSuperclass();
-    }
-    return null;
-  }
-
   public static void attachChatInputGlow(final View chatRoot) {
     if (!(chatRoot instanceof ViewGroup)) return;
     DrgPluginManager.H.postDelayed(() -> {
@@ -127,26 +128,9 @@ public class DrgEffects {
         if (!chatRoot.isAttachedToWindow()) return;
         ViewGroup rootVg = (ViewGroup) chatRoot;
 
-        // 2a. Overlay on chatRoot that animates around the record mic button
         View oldVoice = rootVg.findViewWithTag("drg_voice_circle_aura");
-        if (oldVoice != null) {
-          activeVoiceOverlay = new WeakReference<>(oldVoice);
-          oldVoice.bringToFront();
-        } else {
-          VoiceCircleAuraOverlay vAura = new VoiceCircleAuraOverlay(rootVg.getContext(), rootVg);
-          vAura.setTag("drg_voice_circle_aura");
-          vAura.setClickable(false);
-          vAura.setFocusable(false);
-          if (Build.VERSION.SDK_INT >= 21) vAura.setElevation(AndroidUtilities.dp(10));
-          rootVg.addView(vAura, new ViewGroup.LayoutParams(
-              ViewGroup.LayoutParams.MATCH_PARENT,
-              ViewGroup.LayoutParams.MATCH_PARENT
-          ));
-          vAura.bringToFront();
-          activeVoiceOverlay = new WeakReference<>(vAura);
-        }
+        if (oldVoice != null) rootVg.removeView(oldVoice);
 
-        // 2b. Deep-blue animated border around the message input pill
         List<View> all = new ArrayList<>();
         collectViews(rootVg, all);
         ViewGroup enterView = null;
@@ -170,171 +154,6 @@ public class DrgEffects {
         ));
       } catch (Throwable ignored) {}
     }, 260L);
-  }
-
-  private static class VoiceCircleAuraOverlay extends View {
-    private final ViewGroup chatRoot;
-    private final Paint ring1Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint ring2Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Matrix mat = new Matrix();
-    private final int[] myLoc = new int[2], targetLoc = new int[2], enterLoc = new int[2];
-    private float fade = 0f;
-    private float smoothLvl = 0f;
-    private float echoLvl = 0f;
-
-    VoiceCircleAuraOverlay(Context ctx, ViewGroup chatRoot) {
-      super(ctx);
-      this.chatRoot = chatRoot;
-      ring1Paint.setStyle(Paint.Style.STROKE);
-      ring1Paint.setStrokeWidth(AndroidUtilities.dpf2(2.2f));
-      ring2Paint.setStyle(Paint.Style.STROKE);
-      ring2Paint.setStrokeWidth(AndroidUtilities.dpf2(1.5f));
-      rimPaint.setStyle(Paint.Style.STROKE);
-      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(2.6f));
-    }
-
-    private ViewGroup findEnterView(List<View> all) {
-      for (View v : all) {
-        if (v instanceof ViewGroup && v.getClass().getSimpleName().contains("ChatActivityEnterView") && v.isAttachedToWindow() && v.getWidth() > 0 && v.getHeight() > 0) {
-          return (ViewGroup) v;
-        }
-      }
-      return null;
-    }
-
-    private boolean resolveRecordButtonCenter(float[] out) {
-      List<View> all = new ArrayList<>();
-      collectViews(chatRoot, all);
-      getLocationInWindow(myLoc);
-
-      // 1. Only use RecordCircle directly if it is a small compact view (never MATCH_PARENT)
-      int maxCompact = AndroidUtilities.dp(150);
-      for (View v : all) {
-        if (v == null || v == this || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.2f) continue;
-        String cn = v.getClass().getSimpleName();
-        int vw = v.getWidth(), vh = v.getHeight();
-        if (cn.contains("RecordCircle") && vw >= AndroidUtilities.dp(36) && vh >= AndroidUtilities.dp(36) && vw <= maxCompact && vh <= maxCompact) {
-          v.getLocationInWindow(targetLoc);
-          out[0] = (targetLoc[0] - myLoc[0]) + vw * 0.5f;
-          out[1] = (targetLoc[1] - myLoc[1]) + vh * 0.5f;
-          out[2] = Math.max(AndroidUtilities.dp(26), Math.min(Math.min(vw, vh) * 0.44f, AndroidUtilities.dp(44)));
-          return true;
-        }
-      }
-
-      // 2. Locate exact mic/send button inside ChatActivityEnterView
-      ViewGroup enterView = findEnterView(all);
-      if (enterView != null) {
-        for (String fname : new String[]{"audioVideoButtonContainer", "recordAudioVideoButton", "sendButton"}) {
-          try {
-            Field f = findField(enterView.getClass(), fname);
-            if (f != null) {
-              Object val = f.get(enterView);
-              if (val instanceof View) {
-                View btn = (View) val;
-                int bw = btn.getWidth(), bh = btn.getHeight();
-                if (btn.isAttachedToWindow() && btn.getVisibility() != View.GONE && bw >= AndroidUtilities.dp(24) && bh >= AndroidUtilities.dp(24) && bw <= AndroidUtilities.dp(100) && bh <= AndroidUtilities.dp(100)) {
-                  btn.getLocationInWindow(targetLoc);
-                  out[0] = (targetLoc[0] - myLoc[0]) + bw * 0.5f;
-                  out[1] = (targetLoc[1] - myLoc[1]) + bh * 0.5f;
-                  out[2] = Math.max(AndroidUtilities.dp(26), Math.min(Math.min(bw, bh) * 0.55f, AndroidUtilities.dp(38)));
-                  return true;
-                }
-              }
-            }
-          } catch (Throwable ignored) {}
-        }
-
-        // 3. Scan for bottom-right compact button inside enterView
-        enterView.getLocationInWindow(enterLoc);
-        int ew = enterView.getWidth(), eh = enterView.getHeight();
-        List<View> eAll = new ArrayList<>();
-        collectViews(enterView, eAll);
-        View bestBtn = null;
-        int bestRight = -1;
-        for (View v : eAll) {
-          if (v == null || v == enterView || v.getVisibility() == View.GONE) continue;
-          int vw = v.getWidth(), vh = v.getHeight();
-          if (vw < AndroidUtilities.dp(32) || vh < AndroidUtilities.dp(32) || vw > AndroidUtilities.dp(90) || vh > AndroidUtilities.dp(90)) continue;
-          v.getLocationInWindow(targetLoc);
-          int relX = targetLoc[0] - enterLoc[0];
-          int relY = targetLoc[1] - enterLoc[1];
-          if (relX >= ew * 0.72f && relY >= eh - AndroidUtilities.dp(80)) {
-            if (relX + vw > bestRight) {
-              bestRight = relX + vw;
-              bestBtn = v;
-            }
-          }
-        }
-        if (bestBtn != null) {
-          bestBtn.getLocationInWindow(targetLoc);
-          out[0] = (targetLoc[0] - myLoc[0]) + bestBtn.getWidth() * 0.5f;
-          out[1] = (targetLoc[1] - myLoc[1]) + bestBtn.getHeight() * 0.5f;
-          out[2] = Math.max(AndroidUtilities.dp(26), Math.min(Math.min(bestBtn.getWidth(), bestBtn.getHeight()) * 0.55f, AndroidUtilities.dp(38)));
-          return true;
-        }
-
-        // 4. Direct bottom-right anchor of ChatActivityEnterView
-        out[0] = (enterLoc[0] - myLoc[0]) + ew - AndroidUtilities.dp(28);
-        out[1] = (enterLoc[1] - myLoc[1]) + eh - AndroidUtilities.dp(25);
-        out[2] = AndroidUtilities.dp(30);
-        return true;
-      }
-      return false;
-    }
-
-    @Override
-    protected void onDraw(Canvas c) {
-      if (!isAttachedToWindow()) return;
-      long idle = SystemClock.uptimeMillis() - lastMicMs;
-      boolean active = idle < 380L && DrgPluginManager.inChatScreen;
-      if (active) {
-        fade = Math.min(1f, fade + 0.18f);
-      } else {
-        fade = Math.max(0f, fade - 0.14f);
-        if (fade <= 0.01f) return;
-      }
-
-      float[] pos = new float[3];
-      float cx, cy, baseR;
-      if (resolveRecordButtonCenter(pos)) {
-        cx = pos[0];
-        cy = pos[1];
-        baseR = pos[2];
-      } else {
-        cx = getWidth() - AndroidUtilities.dp(28);
-        cy = getHeight() - AndroidUtilities.dp(26);
-        baseR = AndroidUtilities.dp(30);
-      }
-
-      float targetLvl = active ? Math.max(0.08f, micLevel) : 0f;
-      smoothLvl = smoothLvl * 0.62f + targetLvl * 0.38f;
-      echoLvl = echoLvl * 0.80f + smoothLvl * 0.20f;
-
-      // 1. Outer deep-blue echo wave ring
-      float r2 = baseR + AndroidUtilities.dp(7) + echoLvl * AndroidUtilities.dp(24);
-      ring2Paint.setColor(0xFF1E3A8A);
-      ring2Paint.setAlpha((int) (145 * fade * (0.45f + 0.55f * echoLvl)));
-      c.drawCircle(cx, cy, r2, ring2Paint);
-
-      // 2. Mid royal-blue voice-reactive ring
-      float r1 = baseR + AndroidUtilities.dp(3.5f) + smoothLvl * AndroidUtilities.dp(15);
-      ring1Paint.setColor(0xFF1D4ED8);
-      ring1Paint.setAlpha((int) (210 * fade));
-      c.drawCircle(cx, cy, r1, ring1Paint);
-
-      // 3. Crisp rotating dark-blue gradient rim hugging the button
-      SweepGradient sg = new SweepGradient(cx, cy, DEEP_BLUE_COLORS, null);
-      float deg = ((SystemClock.uptimeMillis() % 2000L) / 2000f) * 360f;
-      mat.setRotate(deg, cx, cy);
-      sg.setLocalMatrix(mat);
-      rimPaint.setShader(sg);
-      rimPaint.setAlpha((int) (240 * fade));
-      c.drawCircle(cx, cy, baseR + AndroidUtilities.dp(1.5f) + smoothLvl * AndroidUtilities.dp(5), rimPaint);
-
-      postInvalidateDelayed(25L);
-    }
   }
 
   private static class InputGlowOverlay extends View {
@@ -429,7 +248,7 @@ public class DrgEffects {
     }
   }
 
-  // ===== 3. CRISP DARK-BLUE PERIMETER LINE ON INCOMING / OUTGOING MESSAGE =====
+  // ===== 3. CRISP DARK-BLUE PERIMETER LINE (1 FLASH PER MSG + VOICE VOLUME PULSE) =====
 
   private static ViewGroup getLiveDecorRoot() {
     try {
@@ -449,22 +268,70 @@ public class DrgEffects {
     return null;
   }
 
+  private static EdgeLineView obtainEdgeView() {
+    ViewGroup vg = getLiveDecorRoot();
+    if (vg == null) return null;
+    View existing = vg.findViewWithTag("drg_edge_glow");
+    EdgeLineView gv;
+    if (existing instanceof EdgeLineView) {
+      gv = (EdgeLineView) existing;
+    } else {
+      if (existing != null) vg.removeView(existing);
+      gv = new EdgeLineView(vg.getContext());
+      gv.setTag("drg_edge_glow");
+      gv.setClickable(false);
+      gv.setFocusable(false);
+      if (Build.VERSION.SDK_INT >= 21) {
+        gv.setElevation(AndroidUtilities.dp(50));
+        gv.setTranslationZ(AndroidUtilities.dp(50));
+      }
+      vg.addView(gv, new FrameLayout.LayoutParams(-1, -1));
+    }
+    gv.bringToFront();
+    activeEdgeView = new WeakReference<>(gv);
+    return gv;
+  }
+
+  private static boolean markMsgSeen(int a, int mid) {
+    long now = SystemClock.uptimeMillis();
+    if (mid <= 0) {
+      if (now - lastMsgGlowMs < 1500L) return false;
+      lastMsgGlowMs = now;
+      return true;
+    }
+    String key = a + "_" + mid;
+    synchronized (seenMsgKeys) {
+      if (seenMsgKeys.contains(key)) return false;
+      if (seenMsgKeys.size() > 64) {
+        Iterator<String> it = seenMsgKeys.iterator();
+        if (it.hasNext()) { it.next(); it.remove(); }
+      }
+      seenMsgKeys.add(key);
+    }
+    lastMsgGlowMs = now;
+    return true;
+  }
+
   public static void onUpdates(int a, ArrayList<TLRPC.Update> ups) {
     if (ups == null || !DrgPluginManager.startupUiReady) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
     try {
+      boolean shouldFlash = false;
       for (int i = 0; i < ups.size(); i++) {
         TLRPC.Update u = ups.get(i);
         if (u == null) continue;
         String cn = u.getClass().getSimpleName();
         if (cn.contains("updateNewMessage") || cn.contains("updateNewChannelMessage") || cn.contains("updateNewScheduledMessage")) {
           Object mo = u.getClass().getField("message").get(u);
-          if (mo instanceof TLRPC.Message && !((TLRPC.Message) mo).out) {
-            triggerEdgeGlow(0);
-            return;
+          if (mo instanceof TLRPC.Message) {
+            TLRPC.Message m = (TLRPC.Message) mo;
+            if (!m.out && markMsgSeen(a, m.id)) {
+              shouldFlash = true;
+            }
           }
         }
       }
+      if (shouldFlash) triggerEdgeGlow(0);
     } catch (Throwable ignored) {}
   }
 
@@ -475,50 +342,39 @@ public class DrgEffects {
       int nowSec = 0;
       try { nowSec = ConnectionsManager.getInstance(a).getCurrentTime(); } catch (Throwable ignored) {}
       if (nowSec <= 0) nowSec = (int) (System.currentTimeMillis() / 1000L);
+      boolean shouldFlash = false;
       for (int i = 0; i < msgs.size(); i++) {
         MessageObject mo = msgs.get(i);
         if (mo == null || mo.isOut() || mo.isSending() || mo.messageOwner == null) continue;
         if (Math.abs(nowSec - mo.messageOwner.date) <= 90) {
-          triggerEdgeGlow(0);
-          return;
+          if (markMsgSeen(a, mo.getId())) {
+            shouldFlash = true;
+          }
         }
       }
+      if (shouldFlash) triggerEdgeGlow(0);
     } catch (Throwable ignored) {}
   }
 
   public static void onNotification(int a) {
     if (!DrgPluginManager.startupUiReady) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
+    long now = SystemClock.uptimeMillis();
+    if (now - lastMsgGlowMs < 1500L) return;
+    lastMsgGlowMs = now;
     triggerEdgeGlow(0);
   }
 
   public static void triggerEdgeGlow(final int mode) {
-    long now = SystemClock.uptimeMillis();
-    if (now - lastEdgeTriggerMs < 65L) return;
-    lastEdgeTriggerMs = now;
-
+    if (mode != 0) {
+      long now = SystemClock.uptimeMillis();
+      if (now - lastOutTriggerMs < 150L) return;
+      lastOutTriggerMs = now;
+    }
     DrgPluginManager.H.post(() -> {
       try {
-        ViewGroup vg = getLiveDecorRoot();
-        if (vg == null) return;
-        View existing = vg.findViewWithTag("drg_edge_glow");
-        EdgeLineView gv;
-        if (existing instanceof EdgeLineView) {
-          gv = (EdgeLineView) existing;
-        } else {
-          if (existing != null) vg.removeView(existing);
-          gv = new EdgeLineView(vg.getContext());
-          gv.setTag("drg_edge_glow");
-          gv.setClickable(false);
-          gv.setFocusable(false);
-          if (Build.VERSION.SDK_INT >= 21) {
-            gv.setElevation(AndroidUtilities.dp(50));
-            gv.setTranslationZ(AndroidUtilities.dp(50));
-          }
-          vg.addView(gv, new FrameLayout.LayoutParams(-1, -1));
-        }
-        gv.bringToFront();
-        gv.pulse(mode);
+        EdgeLineView gv = obtainEdgeView();
+        if (gv != null) gv.pulse(mode);
       } catch (Throwable ignored) {}
     });
   }
@@ -526,7 +382,9 @@ public class DrgEffects {
   private static class EdgeLineView extends View {
     private long pulseStartMs = 0L;
     private long durationMs = 1150L;
-    private boolean active = false;
+    private boolean notifActive = false;
+    private float voiceFade = 0f;
+    private float smoothVol = 0f;
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Matrix mat = new Matrix();
@@ -537,55 +395,80 @@ public class DrgEffects {
     EdgeLineView(Context ctx) {
       super(ctx);
       glowPaint.setStyle(Paint.Style.STROKE);
-      glowPaint.setStrokeWidth(AndroidUtilities.dpf2(6.5f));
       linePaint.setStyle(Paint.Style.STROKE);
-      linePaint.setStrokeWidth(AndroidUtilities.dpf2(2.8f));
     }
 
     void pulse(int mode) {
       pulseStartMs = SystemClock.uptimeMillis();
       durationMs = (mode == 0) ? 1150L : 800L;
-      active = true;
+      notifActive = true;
+      if (getVisibility() != View.VISIBLE) setVisibility(View.VISIBLE);
+      invalidate();
+    }
+
+    void wakeVoice() {
       if (getVisibility() != View.VISIBLE) setVisibility(View.VISIBLE);
       invalidate();
     }
 
     @Override
     protected void onDraw(Canvas c) {
-      if (!active) return;
       int w = getWidth(), h = getHeight();
       if (w <= 0 || h <= 0) return;
 
-      long elapsed = SystemClock.uptimeMillis() - pulseStartMs;
-      if (elapsed >= durationMs) {
-        active = false;
+      long now = SystemClock.uptimeMillis();
+
+      float notifEnv = 0f;
+      if (notifActive) {
+        long elapsed = now - pulseStartMs;
+        if (elapsed >= durationMs) {
+          notifActive = false;
+        } else if (elapsed < 90L) {
+          notifEnv = 0.40f + 0.60f * (elapsed / 90f);
+        } else {
+          float t = (elapsed - 90f) / (float) Math.max(1L, durationMs - 90L);
+          notifEnv = (float) Math.pow(Math.max(0f, 1f - t), 1.35);
+        }
+      }
+
+      boolean voiceRec = DrgPluginManager.inChatScreen && (now - lastMicMs) < 380L;
+      if (voiceRec) {
+        voiceFade = Math.min(1f, voiceFade + 0.22f);
+      } else {
+        voiceFade = Math.max(0f, voiceFade - 0.12f);
+      }
+
+      if (!notifActive && voiceFade <= 0.01f) {
+        voiceFade = 0f;
         setVisibility(View.GONE);
         return;
       }
+
+      float targetVol = voiceRec ? Math.max(0.05f, micLevel) : 0f;
+      smoothVol = smoothVol * 0.52f + targetVol * 0.48f;
+      float voiceEnv = voiceFade * (0.36f + 0.64f * smoothVol);
+      float env = Math.max(notifEnv, voiceEnv);
 
       if (grad == null || w != lastW || h != lastH) {
         lastW = w; lastH = h;
         grad = new SweepGradient(w * 0.5f, h * 0.5f, DEEP_BLUE_COLORS, null);
       }
 
-      float env;
-      if (elapsed < 90L) {
-        env = 0.40f + 0.60f * (elapsed / 90f);
-      } else {
-        float t = (elapsed - 90f) / (float) Math.max(1L, durationMs - 90L);
-        env = (float) Math.pow(Math.max(0f, 1f - t), 1.35);
-      }
-
-      float rot = ((SystemClock.uptimeMillis() % 2400L) / 2400f) * 360f;
+      float rot = ((now % 2400L) / 2400f) * 360f;
       mat.setRotate(rot, w * 0.5f, h * 0.5f);
       grad.setLocalMatrix(mat);
 
-      float ins = AndroidUtilities.dpf2(2.0f);
+      float glowW = AndroidUtilities.dpf2(6.2f) + voiceFade * smoothVol * AndroidUtilities.dpf2(8.5f);
+      float lineW = AndroidUtilities.dpf2(2.6f) + voiceFade * smoothVol * AndroidUtilities.dpf2(2.0f);
+      glowPaint.setStrokeWidth(glowW);
+      linePaint.setStrokeWidth(lineW);
+
+      float ins = Math.max(AndroidUtilities.dpf2(2.0f), lineW * 0.65f);
       rf.set(ins, ins, w - ins, h - ins);
       float cornerR = AndroidUtilities.dp(24);
 
       glowPaint.setShader(grad);
-      glowPaint.setAlpha((int) (95 * env));
+      glowPaint.setAlpha((int) (Math.min(165f, (95f + voiceFade * smoothVol * 65f) * env)));
       c.drawRoundRect(rf, cornerR, cornerR, glowPaint);
 
       linePaint.setShader(grad);
@@ -596,7 +479,20 @@ public class DrgEffects {
     }
   }
 
-  // ===== 4. SUBTLE DEEP-BLUE GLASS RIM ON POPUP MENUS (DARK THEME) =====
+  // ===== 4. SUBTLE DEEP-BLUE GLASS RIM ON COMPACT POPUP MENUS (NOT MESSAGE SCRIM) =====
+
+  private static boolean hasScrimOrReactions(View v) {
+    if (v == null) return false;
+    String cn = v.getClass().getSimpleName();
+    if (cn.contains("Scrim") || cn.contains("Reaction")) return true;
+    if (v instanceof ViewGroup) {
+      ViewGroup vg = (ViewGroup) v;
+      for (int i = 0; i < vg.getChildCount(); i++) {
+        if (hasScrimOrReactions(vg.getChildAt(i))) return true;
+      }
+    }
+    return false;
+  }
 
   public static void stylePopupGlass(final ActionBarPopupWindow pw) {
     if (pw == null || Build.VERSION.SDK_INT < 23) return;
@@ -605,6 +501,9 @@ public class DrgEffects {
         if (!Theme.isCurrentThemeDark()) return;
         View cv = pw.getContentView();
         if (cv == null || cv.getForeground() != null) return;
+        if (hasScrimOrReactions(cv)) return;
+        if (!cv.getClass().getSimpleName().contains("ActionBarPopupWindowLayout")) return;
+        if (cv.getWidth() <= 0 || cv.getWidth() > AndroidUtilities.dp(300)) return;
         final int pad = AndroidUtilities.dp(7);
         cv.setForeground(new Drawable() {
           private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
