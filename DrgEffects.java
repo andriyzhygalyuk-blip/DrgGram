@@ -3,7 +3,6 @@ package org.telegram.messenger;
 import android.annotation.TargetApi;
 import android.content.Context;
 import android.graphics.*;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.SystemClock;
@@ -204,7 +203,7 @@ public class DrgEffects {
         if (val instanceof View) {
           View btn = (View) val;
           if (hasOrbParent(btn, enterView)) continue;
-          applyGeminiOrbToButton(btn, "audioVideoButtonContainer".equals(fname) || "recordAudioVideoButton".equals(fname));
+          applyGeminiOrbToButton(btn);
         }
       } catch (Throwable ignored) {}
     }
@@ -214,7 +213,8 @@ public class DrgEffects {
     ViewParent p = v.getParent();
     while (p instanceof View && p != stopAt) {
       View pv = (View) p;
-      if (pv.getBackground() instanceof GeminiOrbDrawable || pv.findViewWithTag("drg_orb_child") != null) {
+      if ((Build.VERSION.SDK_INT >= 23 && pv.getForeground() instanceof GeminiOrbDrawable)
+          || pv.getBackground() instanceof GeminiOrbDrawable) {
         return true;
       }
       p = p.getParent();
@@ -222,112 +222,59 @@ public class DrgEffects {
     return false;
   }
 
-  private static void muteNativeButtonCircle(View v) {
-    if (v == null) return;
-    try {
-      Class<?> cls = v.getClass();
-      while (cls != null && cls != View.class && cls != Object.class) {
-        for (Field f : cls.getDeclaredFields()) {
-          Class<?> ft = f.getType();
-          if (Drawable.class.isAssignableFrom(ft)) {
-            f.setAccessible(true);
-            Object obj = f.get(v);
-            if (obj instanceof Drawable && !(obj instanceof GeminiOrbDrawable)) {
-              String dcn = obj.getClass().getSimpleName();
-              if (dcn.contains("Blur") || dcn.contains("Shape") || dcn.contains("Gradient") || dcn.contains("Selector") || dcn.contains("Ripple") || dcn.contains("Color") || dcn.contains("Circle")) {
-                ((Drawable) obj).setAlpha(0);
-              }
-            }
-          } else if (Paint.class.isAssignableFrom(ft)) {
-            f.setAccessible(true);
-            Object obj = f.get(v);
-            if (obj instanceof Paint) {
-              Paint p = (Paint) obj;
-              int rgb = p.getColor() & 0x00FFFFFF;
-              if (rgb != 0x00FFFFFF && p.getAlpha() > 0) {
-                p.setAlpha(0);
-              }
-            }
-          }
-        }
-        cls = cls.getSuperclass();
-      }
-    } catch (Throwable ignored) {}
-  }
-
-  private static void forceLayoutOrbChild(ViewGroup vg, View orb) {
-    int w = vg.getWidth(), h = vg.getHeight();
-    if (w > 0 && h > 0 && (orb.getWidth() != w || orb.getHeight() != h)) {
-      orb.measure(
-          View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-          View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
-      );
-      orb.layout(0, 0, w, h);
-    }
-  }
-
-  private static void applyGeminiOrbToButton(final View btn, final boolean tintAudioLottie) {
+  private static void applyGeminiOrbToButton(final View btn) {
     if (btn == null) return;
-    muteNativeButtonCircle(btn);
     if (btn instanceof ViewGroup) {
-      final ViewGroup vg = (ViewGroup) btn;
-      if (!(vg.getBackground() instanceof GeminiOrbDrawable)) {
-        vg.setBackground(new GeminiOrbDrawable(vg));
-      }
-      View existing = vg.findViewWithTag("drg_orb_child");
-      if (existing == null) {
-        final View orb = new View(vg.getContext());
-        orb.setTag("drg_orb_child");
-        orb.setClickable(false);
-        orb.setFocusable(false);
-        orb.setBackground(new GeminiOrbDrawable(btn));
-        vg.addView(orb, 0, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        ));
-        forceLayoutOrbChild(vg, orb);
-        vg.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> forceLayoutOrbChild(vg, orb));
-      } else {
-        if (vg.indexOfChild(existing) != 0) {
-          vg.removeView(existing);
-          vg.addView(existing, 0);
-        }
-        forceLayoutOrbChild(vg, existing);
-      }
-      for (int i = 0; i < vg.getChildCount(); i++) {
-        View ch = vg.getChildAt(i);
-        if (!"drg_orb_child".equals(ch.getTag())) {
-          if (ch.getBackground() != null && !(ch.getBackground() instanceof GeminiOrbDrawable)) {
-            ch.setBackground(null);
-          }
-          muteNativeButtonCircle(ch);
-        }
-      }
-      if (tintAudioLottie) {
-        tintPureLottieChildren(vg);
+      View old = ((ViewGroup) btn).findViewWithTag("drg_orb_child");
+      if (old != null) ((ViewGroup) btn).removeView(old);
+    }
+    if (Build.VERSION.SDK_INT >= 23) {
+      if (!(btn.getForeground() instanceof GeminiOrbDrawable)) {
+        btn.setForeground(new GeminiOrbDrawable(btn));
       }
     } else if (!(btn.getBackground() instanceof GeminiOrbDrawable)) {
       btn.setBackground(new GeminiOrbDrawable(btn));
     }
   }
 
-  private static void tintPureLottieChildren(ViewGroup vg) {
-    for (int i = 0; i < vg.getChildCount(); i++) {
-      View ch = vg.getChildAt(i);
-      if ("drg_orb_child".equals(ch.getTag())) continue;
-      if (ch instanceof ImageView) {
-        ImageView iv = (ImageView) ch;
-        Drawable d = iv.getDrawable();
-        if (d != null) {
-          String dcn = d.getClass().getSimpleName();
-          if (dcn.contains("RLottie") || d instanceof BitmapDrawable) {
-            if (iv.getColorFilter() != WHITE_ICON_FILTER) {
-              iv.setColorFilter(WHITE_ICON_FILTER);
-            }
-          }
-        }
-      } else if (ch instanceof ViewGroup) {
-        tintPureLottieChildren((ViewGroup) ch);
+  private static void drawButtonIconsOnTop(Canvas c, View v, float dx, float dy) {
+    if (v == null || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.04f) return;
+    if (v.getScaleX() < 0.04f || v.getScaleY() < 0.04f) return;
+    if (v instanceof ImageView) {
+      ImageView iv = (ImageView) v;
+      Drawable d = iv.getDrawable();
+      if (d == null) return;
+      Drawable icon = d;
+      if (d.getClass().getSimpleName().contains("CombinedDrawable")) {
+        try {
+          java.lang.reflect.Method gm = d.getClass().getMethod("getIcon");
+          Object ic = gm.invoke(d);
+          if (ic instanceof Drawable) icon = (Drawable) ic;
+        } catch (Throwable ignored) {}
+      }
+      ColorFilter prevCf = (Build.VERSION.SDK_INT >= 21) ? icon.getColorFilter() : null;
+      int prevAlpha = icon.getAlpha();
+      c.save();
+      c.translate(dx, dy);
+      if (v.getScaleX() != 1f || v.getScaleY() != 1f) {
+        c.scale(v.getScaleX(), v.getScaleY(), v.getWidth() * 0.5f, v.getHeight() * 0.5f);
+      }
+      c.translate(iv.getPaddingLeft(), iv.getPaddingTop());
+      Matrix im = iv.getImageMatrix();
+      if (im != null && icon == d) {
+        c.concat(im);
+      }
+      icon.setColorFilter(WHITE_ICON_FILTER);
+      icon.setAlpha(Math.round(255f * v.getAlpha()));
+      icon.draw(c);
+      icon.setAlpha(prevAlpha);
+      icon.setColorFilter(prevCf);
+      c.restore();
+    } else if (v instanceof ViewGroup) {
+      ViewGroup vg = (ViewGroup) v;
+      for (int i = 0; i < vg.getChildCount(); i++) {
+        View ch = vg.getChildAt(i);
+        drawButtonIconsOnTop(c, ch, dx + ch.getLeft() + ch.getTranslationX(), dy + ch.getTop() + ch.getTranslationY());
       }
     }
   }
@@ -373,10 +320,6 @@ public class DrgEffects {
     @Override
     public void draw(Canvas c) {
       View h = hostRef.get();
-      if (h instanceof ViewGroup) {
-        tintPureLottieChildren((ViewGroup) h);
-      }
-
       Rect b = getBounds();
       float w = b.width(), hh = b.height();
       if (w <= 0 || hh <= 0) return;
@@ -388,7 +331,7 @@ public class DrgEffects {
         pressAnim = Math.max(0f, pressAnim - 0.16f);
       }
 
-      float ins = AndroidUtilities.dpf2(1.8f);
+      float ins = AndroidUtilities.dpf2(2.0f);
       float size = Math.min(w, hh) - ins * 2f;
       if (size <= 0) return;
       float cx = b.exactCenterX();
@@ -432,6 +375,10 @@ public class DrgEffects {
           new int[]{0x88BFDBFE, 0x353B82F6, 0x4A1E3A8A}, null, Shader.TileMode.CLAMP
       ));
       c.drawRoundRect(rf, rad, rad, rimPaint);
+
+      if (h != null) {
+        drawButtonIconsOnTop(c, h, 0f, 0f);
+      }
 
       if (h != null && !tickScheduled) {
         tickScheduled = true;
@@ -519,7 +466,6 @@ public class DrgEffects {
         return;
       }
 
-      // Draw directly along cachedBox's outer edge so no white sliver peeks out
       float ins = 0f;
       rf.set(x + ins, y + ins, x + bw - ins, y + bh - ins);
       float rad = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f) : Math.min(AndroidUtilities.dpf2(24f), rf.height() * 0.5f);
