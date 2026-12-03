@@ -42,17 +42,14 @@ public class DrgProxy {
   }
 
   public static Drawable makeSvg(final int type,final int color){
+    if(type==0)return DrgIcons.makeSvg(DrgIcons.SHIELD,color);
     return new Drawable(){
       private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
       {p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(AndroidUtilities.dp(1.8f));p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);}
       @Override public void draw(Canvas c){
         Rect b=getBounds();float cx=b.exactCenterX(),cy=b.exactCenterY(),r=Math.min(b.width(),b.height())*0.38f;
         Path path=new Path();
-        if(type==0){// Shield SVG
-          path.moveTo(cx,cy-r);path.lineTo(cx+r*0.85f,cy-r*0.55f);path.lineTo(cx+r*0.85f,cy+r*0.1f);
-          path.quadTo(cx+r*0.85f,cy+r*0.8f,cx,cy+r);path.quadTo(cx-r*0.85f,cy+r*0.8f,cx-r*0.85f,cy+r*0.1f);
-          path.lineTo(cx-r*0.85f,cy-r*0.55f);path.close();c.drawPath(path,p);
-        }else if(type==1){// Refresh SVG
+        if(type==1){// Refresh SVG
           RectF rf=new RectF(cx-r*0.85f,cy-r*0.85f,cx+r*0.85f,cy+r*0.85f);
           c.drawArc(rf,30,290,false,p);
           path.moveTo(cx+r*0.35f,cy-r*0.95f);path.lineTo(cx+r*0.85f,cy-r*0.45f);path.lineTo(cx+r*0.25f,cy-r*0.35f);c.drawPath(path,p);
@@ -68,6 +65,18 @@ public class DrgProxy {
       @Override public int getIntrinsicWidth(){return AndroidUtilities.dp(22);}
       @Override public int getIntrinsicHeight(){return AndroidUtilities.dp(22);}
     };
+  }
+
+  private static void clearSubItemIconFilter(ActionBarMenuSubItem item){
+    if(item==null)return;
+    try{
+      for(int i=0;i<item.getChildCount();i++){
+        View ch=item.getChildAt(i);
+        if(ch instanceof ImageView){
+          ((ImageView)ch).clearColorFilter();
+        }
+      }
+    }catch(Throwable ignored){}
   }
 
   private static int blendColor(int c1,int c2,float ratio){
@@ -86,8 +95,7 @@ public class DrgProxy {
   }
 
   private static int adaptiveShieldColor(){
-    int bg=Theme.getColor(Theme.key_windowBackgroundWhite);
-    return isDarkSurface(bg)?Color.WHITE:0xFF222222;
+    return DrgIcons.adaptiveColor();
   }
 
   private static int getRealStatusBarHeight(View v){
@@ -184,7 +192,7 @@ public class DrgProxy {
     }catch(Throwable ignored){}
   }
 
-  // ===== TDATA BLUE PILL BUTTON (IntroActivity + LoginActivity phone step only) =====
+  // ===== TDATA BLUE PILL BUTTON (Screen-size-independent positioning on Intro & Login) =====
 
   private static boolean isLoginOnPhoneStep(BaseFragment bf){
     if(bf==null)return true;
@@ -221,7 +229,7 @@ public class DrgProxy {
 
     ImageView iv=new ImageView(ctx);
     iv.setImageDrawable(DrgIcons.makeSvg(DrgIcons.TDATA_IMPORT,Color.WHITE));
-    LinearLayout.LayoutParams ilp=new LinearLayout.LayoutParams(AndroidUtilities.dp(20),AndroidUtilities.dp(20));
+    LinearLayout.LayoutParams ilp=new LinearLayout.LayoutParams(AndroidUtilities.dp(21),AndroidUtilities.dp(21));
     ilp.setMarginEnd(AndroidUtilities.dp(8));
     btn.addView(iv,ilp);
 
@@ -231,7 +239,8 @@ public class DrgProxy {
     tv.setTextColor(Color.WHITE);
     tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP,14.5f);
     tv.setSingleLine(true);
-    try{tv.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));}catch(Throwable ignored){}
+    tv.setEllipsize(TextUtils.TruncateAt.END);
+    tv.setTypeface(DrgStyle.fontMedium());
     btn.addView(tv,new LinearLayout.LayoutParams(-2,-2));
 
     btn.setOnClickListener(v->DrgTdata.openImportDialog(v.getContext()));
@@ -281,6 +290,13 @@ public class DrgProxy {
       int btnH=btn.getHeight()>0?btn.getHeight():AndroidUtilities.dp(48);
       int newTop=Math.max(AndroidUtilities.dp(48),fabRelY+(fab.getHeight()-btnH)/2);
       int newRight=Math.max(AndroidUtilities.dp(74),(host.getWidth()-fabRelX)+AndroidUtilities.dp(12));
+
+      View lbl=btn.findViewWithTag("drg_td_lbl");
+      if(lbl instanceof TextView){
+        int maxTxtW=Math.max(AndroidUtilities.dp(110),fabRelX-AndroidUtilities.dp(76));
+        ((TextView)lbl).setMaxWidth(maxTxtW);
+      }
+
       FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)btn.getLayoutParams();
       if(Math.abs(lp.topMargin-newTop)>2||Math.abs(lp.rightMargin-newRight)>2){
         lp.topMargin=newTop;
@@ -309,6 +325,45 @@ public class DrgProxy {
     }catch(Throwable ignored){}
   }
 
+  private static void alignIntroTdataButton(FrameLayout host,View btn){
+    try{
+      if(host==null||btn==null||host.getHeight()<=0)return;
+      if(!(btn.getLayoutParams() instanceof FrameLayout.LayoutParams))return;
+      int hh=host.getHeight();
+      int btnH=btn.getHeight()>0?btn.getHeight():AndroidUtilities.dp(48);
+      List<View> all=new ArrayList<>();
+      collect(host,all);
+      int[] hLoc=new int[2],vLoc=new int[2];
+      host.getLocationInWindow(hLoc);
+      int minAnchorY=Integer.MAX_VALUE;
+      for(View v:all){
+        if(v==null||v==host||v==btn||v.getVisibility()!=View.VISIBLE)continue;
+        if(!(v instanceof TextView))continue;
+        if("drg_td_lbl".equals(v.getTag()))continue;
+        if(v.getHeight()<AndroidUtilities.dp(16))continue;
+        v.getLocationInWindow(vLoc);
+        int relY=vLoc[1]-hLoc[1];
+        if(relY>hh*0.62f&&relY<hh*0.95f&&relY<minAnchorY){
+          minAnchorY=relY;
+        }
+      }
+      int targetTop;
+      if(minAnchorY<Integer.MAX_VALUE){
+        targetTop=Math.max((int)(hh*0.58f),minAnchorY-btnH-AndroidUtilities.dp(20));
+      }else{
+        targetTop=(int)(hh*0.66f);
+      }
+      FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)btn.getLayoutParams();
+      if(lp.gravity!=(Gravity.TOP|Gravity.CENTER_HORIZONTAL)||Math.abs(lp.topMargin-targetTop)>2){
+        lp.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
+        lp.bottomMargin=0;
+        lp.topMargin=targetTop;
+        btn.setLayoutParams(lp);
+      }
+      btn.bringToFront();
+    }catch(Throwable ignored){}
+  }
+
   private static void attachIntroTdataButton(final FrameLayout host){
     try{
       if(host==null)return;
@@ -319,16 +374,19 @@ public class DrgProxy {
           String txt=DrgLang.get("td_login");
           if(!txt.equals(((TextView)lbl).getText().toString()))((TextView)lbl).setText(txt);
         }
+        alignIntroTdataButton(host,existing);
         existing.setVisibility(View.VISIBLE);
         existing.bringToFront();
         return;
       }
-      LinearLayout btn=makeTdataBluePillButton(host.getContext());
+      final LinearLayout btn=makeTdataBluePillButton(host.getContext());
       btn.setTag("drg_intro_tdata_btn");
-      FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-      lp.bottomMargin=AndroidUtilities.dp(240);
+      FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+      lp.topMargin=host.getHeight()>0?(int)(host.getHeight()*0.66f):AndroidUtilities.dp(460);
       host.addView(btn,lp);
       btn.bringToFront();
+      host.post(()->alignIntroTdataButton(host,btn));
+      host.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->host.post(()->alignIntroTdataButton(host,btn)));
     }catch(Throwable ignored){}
   }
 
@@ -390,7 +448,7 @@ public class DrgProxy {
       if(existing instanceof ImageView){
         Object prevCol=existing.getTag(0x7F000011);
         if(!(prevCol instanceof Integer)||((Integer)prevCol)!=icCol){
-          ((ImageView)existing).setImageDrawable(makeSvg(0,icCol));
+          ((ImageView)existing).setImageDrawable(DrgIcons.makeSvg(DrgIcons.SHIELD,icCol));
           existing.setTag(0x7F000011,icCol);
         }
         ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
@@ -406,7 +464,7 @@ public class DrgProxy {
       btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
       int pad=AndroidUtilities.dp(10);
       btn.setPadding(pad,pad,pad,pad);
-      btn.setImageDrawable(makeSvg(0,icCol));
+      btn.setImageDrawable(DrgIcons.makeSvg(DrgIcons.SHIELD,icCol));
       btn.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
       try{btn.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector),1));}catch(Throwable ignored){}
       if(Build.VERSION.SDK_INT>=21)btn.setElevation(AndroidUtilities.dp(8));
@@ -440,7 +498,7 @@ public class DrgProxy {
         if(ex instanceof ImageView){
           Object prevCol=ex.getTag(0x7F000011);
           if(!(prevCol instanceof Integer)||((Integer)prevCol)!=icCol){
-            ((ImageView)ex).setImageDrawable(makeSvg(0,icCol));
+            ((ImageView)ex).setImageDrawable(DrgIcons.makeSvg(DrgIcons.SHIELD,icCol));
             ex.setTag(0x7F000011,icCol);
           }
           View backRef=findTopCornerRef(sr,host,ex,false);
@@ -455,7 +513,7 @@ public class DrgProxy {
         btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         int pad=AndroidUtilities.dp(10);
         btn.setPadding(pad,pad,pad,pad);
-        btn.setImageDrawable(makeSvg(0,icCol));
+        btn.setImageDrawable(DrgIcons.makeSvg(DrgIcons.SHIELD,icCol));
         btn.setContentDescription(tgStr("ProxySettings","Проксі","Прокси","Proxy"));
         try{btn.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector),1));}catch(Throwable ignored){}
         if(Build.VERSION.SDK_INT>=21)btn.setElevation(AndroidUtilities.dp(8));
@@ -486,7 +544,7 @@ public class DrgProxy {
               ex.setVisibility(View.VISIBLE);
               return;
             }
-            ActionBarMenuItem item=menu.addItem(991099,makeSvg(0,Color.WHITE));
+            ActionBarMenuItem item=menu.addItem(991099,DrgIcons.makeSvg(DrgIcons.SHIELD,Color.WHITE));
             if(item!=null){
               item.setTag("drg_login_proxy_btn");
               tintMenuItem(item,icCol);
@@ -889,18 +947,19 @@ public class DrgProxy {
         }
         if(target==null||!isDialogsMenu)return;
         Context ctx=target.getContext();
-        int icCol=Theme.getColor(Theme.key_actionBarDefaultSubmenuItemIcon);
         if(!hasNativeProxy&&!hasProxySub){
           ActionBarMenuSubItem item=new ActionBarMenuSubItem(ctx,false,false);
           item.setTag("drg_proxy_sub");
-          item.setTextAndIcon(tgStr("ProxySettings","Проксі","Прокси","Proxy"),0,makeSvg(0,icCol));
+          item.setTextAndIcon(tgStr("ProxySettings","Проксі","Прокси","Proxy"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.SHIELD));
+          clearSubItemIconFilter(item);
           item.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}openProxyManagerDialog(ctx);});
           target.addView(item);
         }
         if(!hasTdataSub){
           ActionBarMenuSubItem tdItem=new ActionBarMenuSubItem(ctx,false,true);
           tdItem.setTag("drg_tdata_exp_sub");
-          tdItem.setTextAndIcon(DrgLang.get("td_export"),0,DrgIcons.makeSvg(DrgIcons.TDATA_EXPORT,icCol));
+          tdItem.setTextAndIcon(DrgLang.get("td_export"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.TDATA_EXPORT));
+          clearSubItemIconFilter(tdItem);
           tdItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgTdata.openExportDialog(ctx);});
           target.addView(tdItem);
         }
@@ -1229,8 +1288,7 @@ public class DrgProxy {
             int blueCol=Theme.getColor(Theme.key_windowBackgroundWhiteBlueText2);
             if(blueCol==0)blueCol=0xFF3390EC;
             int redCol=0xFFE56555;
-            Typeface tf=null;
-            try{tf=AndroidUtilities.getTypeface("fonts/rmedium.ttf");}catch(Throwable ignored){}
+            Typeface tf=DrgStyle.fontMedium();
 
             TextView tvRef=new TextView(ctx);
             tvRef.setText(DrgLang.tg("Refresh","refresh"));
