@@ -3,12 +3,15 @@ package org.telegram.messenger;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextPaint;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.BackupImageView;
 import java.lang.ref.WeakReference;
 import java.util.*;
 
@@ -485,5 +488,251 @@ public class DrgStyle {
       glow.setVisibility(dark ? View.VISIBLE : View.GONE);
       fl.addView(glow, 0, new FrameLayout.LayoutParams(-1, targetH, Gravity.TOP));
     } catch (Throwable ignored) {}
+  }
+
+  // ===== GEMINI EXPRESSIVE PROFILE BADGE (FIXED AT TOP ABOVE PHOTO, PHONE & FOLD SAFE) =====
+
+  private static final class ProfileBadgeView extends FrameLayout {
+    private final TextView labelTv;
+    private long copyWaveStart = 0L;
+    private boolean copyWaveActive = false;
+    private boolean waveTickScheduled = false;
+    private boolean wantShow = false;
+    private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rf = new RectF();
+    private final Path clipPath = new Path();
+
+    private final Runnable waveTick = new Runnable() {
+      @Override public void run() {
+        waveTickScheduled = false;
+        if (!copyWaveActive || !isAttachedToWindow()) return;
+        invalidate();
+        waveTickScheduled = true;
+        postDelayed(this, 20L);
+      }
+    };
+
+    ProfileBadgeView(Context ctx) {
+      super(ctx);
+      bgPaint.setStyle(Paint.Style.FILL);
+      wavePaint.setStyle(Paint.Style.FILL);
+      rimPaint.setStyle(Paint.Style.STROKE);
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.0f));
+
+      labelTv = new TextView(ctx);
+      labelTv.setTextColor(0xFFFFFFFF);
+      labelTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.0f);
+      labelTv.setTypeface(fontMedium());
+      labelTv.setSingleLine(true);
+      labelTv.setMaxLines(1);
+      labelTv.setEllipsize(TextUtils.TruncateAt.END);
+      labelTv.setGravity(Gravity.CENTER);
+      labelTv.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(3), AndroidUtilities.dp(11), AndroidUtilities.dp(3));
+      addView(labelTv, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
+      setBackground(new Drawable() {
+        @Override public void draw(Canvas c) {
+          Rect b = getBounds();
+          int w = b.width(), h = b.height();
+          if (w <= 0 || h <= 0) return;
+          float ins = AndroidUtilities.dpf2(0.6f);
+          rf.set(b.left + ins, b.top + ins, b.right - ins, b.bottom - ins);
+          float rad = rf.height() * 0.5f;
+
+          bgPaint.setShader(new LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
+              new int[]{0xF20A1736, 0xF513295D, 0xF20B1D47}, null, Shader.TileMode.CLAMP));
+          c.drawRoundRect(rf, rad, rad, bgPaint);
+
+          if (copyWaveActive) {
+            long el = SystemClock.uptimeMillis() - copyWaveStart;
+            if (el >= 580L) {
+              copyWaveActive = false;
+            } else {
+              float pr = el / 580f;
+              clipPath.reset();
+              clipPath.addRoundRect(rf, rad, rad, Path.Direction.CW);
+              c.save();
+              c.clipPath(clipPath);
+              float ww = rf.width() * 0.55f;
+              float wx = rf.left - ww + (rf.width() + ww * 2f) * pr;
+              wavePaint.setShader(new LinearGradient(wx, 0f, wx + ww, 0f,
+                  new int[]{0x0038BDF8, 0x8838BDF8, 0xAA93C5FD, 0x0038BDF8}, null, Shader.TileMode.CLAMP));
+              c.drawRect(wx, rf.top, wx + ww, rf.bottom, wavePaint);
+              c.restore();
+              if (!waveTickScheduled && isAttachedToWindow()) {
+                waveTickScheduled = true;
+                postDelayed(waveTick, 20L);
+              }
+            }
+          }
+
+          rimPaint.setShader(new LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
+              new int[]{0x9060A5FA, 0x443B82F6, 0x7738BDF8}, null, Shader.TileMode.CLAMP));
+          c.drawRoundRect(rf, rad, rad, rimPaint);
+        }
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+      });
+
+      if (Build.VERSION.SDK_INT >= 21) setElevation(AndroidUtilities.dp(8));
+    }
+
+    void setBadgeText(String s) { labelTv.setText(s); }
+
+    void setShownSmooth(boolean show) {
+      setClickable(show);
+      if (show == wantShow) return;
+      wantShow = show;
+      animate().cancel();
+      animate().alpha(show ? 1f : 0f).setDuration(show ? 130L : 80L).start();
+    }
+
+    void triggerCopyWave() {
+      copyWaveStart = SystemClock.uptimeMillis();
+      copyWaveActive = true;
+      invalidate();
+    }
+  }
+
+  private static int findProfileAvatarTop(View v, View ignoreBadge, int[] rootLoc, int rw) {
+    if (v == null || v == ignoreBadge || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.08f) return -1;
+    String cn = v.getClass().getSimpleName();
+    if (cn.contains("ActionBar")) return -1;
+    int rawW = v.getWidth(), rawH = v.getHeight();
+    if (rawW <= 0 || rawH <= 0) return -1;
+    int w = Math.round(rawW * Math.abs(v.getScaleX()));
+    int h = Math.round(rawH * Math.abs(v.getScaleY()));
+    int[] vl = new int[2];
+    v.getLocationInWindow(vl);
+    int l = vl[0] - rootLoc[0], t = vl[1] - rootLoc[1], r = l + w;
+    if (t > AndroidUtilities.dp(240)) return -1;
+    if ((v instanceof BackupImageView || cn.contains("Avatar"))
+        && w >= AndroidUtilities.dp(40) && w <= AndroidUtilities.dp(180)
+        && h >= AndroidUtilities.dp(40) && h <= AndroidUtilities.dp(180)) {
+      if (Math.abs((l + r) * 0.5f - rw * 0.5f) < rw * 0.28f) return t;
+      return -1;
+    }
+    int best = -1;
+    if (v instanceof ViewGroup) {
+      ViewGroup vg = (ViewGroup) v;
+      for (int i = 0; i < vg.getChildCount(); i++) {
+        int c = findProfileAvatarTop(vg.getChildAt(i), ignoreBadge, rootLoc, rw);
+        if (c >= 0 && (best < 0 || c < best)) best = c;
+      }
+    }
+    return best;
+  }
+
+  private static void layoutProfileBadgeAbovePhoto(ViewGroup root, ProfileBadgeView tv) {
+    try {
+      if (root == null || tv == null || !root.isAttachedToWindow() || !tv.isAttachedToWindow()) return;
+      int rw = root.getWidth(), rh = root.getHeight();
+      if (rw <= 0 || rh <= 0) return;
+
+      int bw = tv.getWidth() > 0 ? tv.getWidth() : tv.getMeasuredWidth();
+      int bh = tv.getHeight() > 0 ? tv.getHeight() : tv.getMeasuredHeight();
+      if (bw <= 0 || bh <= 0) {
+        tv.measure(View.MeasureSpec.makeMeasureSpec(rw, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(36), View.MeasureSpec.AT_MOST));
+        bw = tv.getMeasuredWidth();
+        bh = tv.getMeasuredHeight();
+      }
+      if (bw <= 0 || bh <= 0) return;
+
+      int[] rootLoc = new int[2];
+      root.getLocationInWindow(rootLoc);
+      int avTop = findProfileAvatarTop(root, tv, rootLoc, rw);
+
+      // Modal sheets on Z Fold start below status bar (rootLoc[1] > 12dp), so local statusBar offset is 0 there
+      int sb = AndroidUtilities.statusBarHeight > 0 ? AndroidUtilities.statusBarHeight : AndroidUtilities.dp(28);
+      int localSb = (rootLoc[1] > AndroidUtilities.dp(12)) ? 0 : sb;
+      int minTop = localSb + AndroidUtilities.dp(2);
+
+      if (avTop >= minTop + bh + AndroidUtilities.dp(2)) {
+        float maxAbovePhoto = avTop - bh - AndroidUtilities.dp(3.5f);
+        float preferredY = localSb + AndroidUtilities.dp(10);
+        float targetY = Math.max(minTop, Math.min(preferredY, maxAbovePhoto));
+        float targetX = Math.max(AndroidUtilities.dp(56), Math.min(rw - bw - AndroidUtilities.dp(56), (rw - bw) * 0.5f));
+        float dx = targetX - tv.getLeft();
+        float dy = targetY - tv.getTop();
+        if (Math.abs(tv.getTranslationX() - dx) > 1f) tv.setTranslationX(dx);
+        if (Math.abs(tv.getTranslationY() - dy) > 1f) tv.setTranslationY(dy);
+        tv.setShownSmooth(true);
+        tv.bringToFront();
+      } else {
+        tv.setShownSmooth(false);
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  public static void attachProfileBadge(final View root, final int a, final long rawUid) {
+    if (!(root instanceof ViewGroup)) return;
+    DrgPluginManager.H.post(() -> {
+      try {
+        long uid = rawUid != 0 ? rawUid : UserConfig.getInstance(a).getClientUserId();
+        if (uid <= 0) return;
+        final ViewGroup vg = (ViewGroup) root;
+        View existing = vg.findViewWithTag("drg_prof_badge");
+        if (existing instanceof ProfileBadgeView) {
+          layoutProfileBadgeAbovePhoto(vg, (ProfileBadgeView) existing);
+          return;
+        }
+        if (existing != null) vg.removeView(existing);
+
+        final long fUid = uid;
+        final String baseLabel = DrgPluginManager.getProfileBadge(a, uid);
+        final ProfileBadgeView tv = new ProfileBadgeView(vg.getContext());
+        tv.setTag("drg_prof_badge");
+        tv.setBadgeText(baseLabel);
+        tv.setAlpha(0f);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT);
+        lp.leftMargin = 0;
+        lp.topMargin = 0;
+
+        final Runnable[] restoreTxt = {null};
+        tv.setOnClickListener(v -> {
+          if (tv.getAlpha() < 0.5f) return;
+          AndroidUtilities.addToClipboard(String.valueOf(fUid));
+          tv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+          tv.triggerCopyWave();
+          tv.setBadgeText("✓ " + DrgPluginManager.tr("Скопійовано", "Скопировано", "Copied") + " (" + fUid + ")");
+          layoutProfileBadgeAbovePhoto(vg, tv);
+          if (restoreTxt[0] != null) DrgPluginManager.H.removeCallbacks(restoreTxt[0]);
+          restoreTxt[0] = () -> {
+            try {
+              if (tv.isAttachedToWindow()) {
+                tv.setBadgeText(baseLabel);
+                layoutProfileBadgeAbovePhoto(vg, tv);
+              }
+            } catch (Throwable ignored) {}
+          };
+          DrgPluginManager.H.postDelayed(restoreTxt[0], 1400L);
+        });
+
+        vg.addView(tv, lp);
+        vg.post(() -> layoutProfileBadgeAbovePhoto(vg, tv));
+        DrgPluginManager.H.postDelayed(() -> layoutProfileBadgeAbovePhoto(vg, tv), 160L);
+        vg.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> vg.post(() -> layoutProfileBadgeAbovePhoto(vg, tv)));
+
+        final ViewTreeObserver vto = vg.getViewTreeObserver();
+        if (vto != null && vto.isAlive()) {
+          vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+              if (!tv.isAttachedToWindow()) {
+                ViewTreeObserver cur = vg.getViewTreeObserver();
+                if (cur != null && cur.isAlive()) cur.removeOnPreDrawListener(this);
+                return true;
+              }
+              layoutProfileBadgeAbovePhoto(vg, tv);
+              return true;
+            }
+          });
+        }
+      } catch (Throwable ignored) {}
+    });
   }
 }
