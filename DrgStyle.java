@@ -426,36 +426,62 @@ public class DrgStyle {
     } catch (Throwable ignored) {}
   }
 
-  // ===== SUBTLE TOP AURORA GLOW ABOVE CHATS (DARK THEME) =====
+  // ===== SMOOTH SEAMLESS TOP AURORA GLOW ABOVE CHATS (DARK THEME, ZERO HARD LINE) =====
 
   public static void attachDialogsHeaderGlow(final View root) {
     try {
       if (!(root instanceof FrameLayout) || root instanceof ScrollView) return;
       final FrameLayout fl = (FrameLayout) root;
+      int targetH = AndroidUtilities.dp(220);
       View ex = fl.findViewWithTag("drg_dialogs_glow");
       boolean dark = Theme.isCurrentThemeDark();
       if (ex != null) {
+        if (ex.getLayoutParams() != null && ex.getLayoutParams().height != targetH) {
+          ex.getLayoutParams().height = targetH;
+          ex.requestLayout();
+        }
         ex.setVisibility(dark ? View.VISIBLE : View.GONE);
         return;
       }
       View glow = new View(fl.getContext()) {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pLin = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pRad = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Matrix mat = new Matrix();
+        private LinearGradient lin;
+        private RadialGradient rad;
+        private int lastW = -1, lastH = -1;
+
         @Override
         protected void onDraw(Canvas c) {
           if (!Theme.isCurrentThemeDark()) return;
           int w = getWidth(), h = getHeight();
           if (w <= 0 || h <= 0) return;
-          p.setShader(new RadialGradient(w * 0.35f, -h * 0.25f, Math.max(w * 0.75f, h * 1.3f),
-              new int[]{0x262563EB, 0x1400D2FF, 0x00000000},
-              new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-          c.drawRect(0, 0, w, h, p);
+
+          if (lin == null || rad == null || w != lastW || h != lastH) {
+            lastW = w;
+            lastH = h;
+            lin = new LinearGradient(0f, 0f, 0f, h,
+                new int[]{0x221D4ED8, 0x120E7490, 0x050E7490, 0x00000000},
+                new float[]{0f, 0.36f, 0.72f, 1f}, Shader.TileMode.CLAMP);
+            rad = new RadialGradient(0f, 0f, 1f,
+                new int[]{0x1E2563EB, 0x1000D2FF, 0x0400D2FF, 0x00000000},
+                new float[]{0f, 0.42f, 0.76f, 1f}, Shader.TileMode.CLAMP);
+            mat.setScale(w * 0.72f, h * 0.88f);
+            mat.postTranslate(w * 0.30f, 0f);
+            rad.setLocalMatrix(mat);
+            pLin.setShader(lin);
+            pRad.setShader(rad);
+          }
+
+          c.drawRect(0, 0, w, h, pLin);
+          c.drawRect(0, 0, w, h, pRad);
         }
       };
       glow.setTag("drg_dialogs_glow");
       glow.setClickable(false);
       glow.setFocusable(false);
       glow.setVisibility(dark ? View.VISIBLE : View.GONE);
-      fl.addView(glow, new FrameLayout.LayoutParams(-1, AndroidUtilities.dp(120), Gravity.TOP));
+      fl.addView(glow, new FrameLayout.LayoutParams(-1, targetH, Gravity.TOP));
     } catch (Throwable ignored) {}
   }
 }
