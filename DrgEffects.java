@@ -222,13 +222,61 @@ public class DrgEffects {
     return false;
   }
 
+  private static void muteNativeButtonCircle(View v) {
+    if (v == null) return;
+    try {
+      Class<?> cls = v.getClass();
+      while (cls != null && cls != View.class && cls != Object.class) {
+        for (Field f : cls.getDeclaredFields()) {
+          Class<?> ft = f.getType();
+          if (Drawable.class.isAssignableFrom(ft)) {
+            f.setAccessible(true);
+            Object obj = f.get(v);
+            if (obj instanceof Drawable && !(obj instanceof GeminiOrbDrawable)) {
+              String dcn = obj.getClass().getSimpleName();
+              if (dcn.contains("Blur") || dcn.contains("Shape") || dcn.contains("Gradient") || dcn.contains("Selector") || dcn.contains("Ripple") || dcn.contains("Color") || dcn.contains("Circle")) {
+                ((Drawable) obj).setAlpha(0);
+              }
+            }
+          } else if (Paint.class.isAssignableFrom(ft)) {
+            f.setAccessible(true);
+            Object obj = f.get(v);
+            if (obj instanceof Paint) {
+              Paint p = (Paint) obj;
+              int rgb = p.getColor() & 0x00FFFFFF;
+              if (rgb != 0x00FFFFFF && p.getAlpha() > 0) {
+                p.setAlpha(0);
+              }
+            }
+          }
+        }
+        cls = cls.getSuperclass();
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  private static void forceLayoutOrbChild(ViewGroup vg, View orb) {
+    int w = vg.getWidth(), h = vg.getHeight();
+    if (w > 0 && h > 0 && (orb.getWidth() != w || orb.getHeight() != h)) {
+      orb.measure(
+          View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
+      );
+      orb.layout(0, 0, w, h);
+    }
+  }
+
   private static void applyGeminiOrbToButton(final View btn, final boolean tintAudioLottie) {
     if (btn == null) return;
+    muteNativeButtonCircle(btn);
     if (btn instanceof ViewGroup) {
-      ViewGroup vg = (ViewGroup) btn;
+      final ViewGroup vg = (ViewGroup) btn;
+      if (!(vg.getBackground() instanceof GeminiOrbDrawable)) {
+        vg.setBackground(new GeminiOrbDrawable(vg));
+      }
       View existing = vg.findViewWithTag("drg_orb_child");
       if (existing == null) {
-        View orb = new View(vg.getContext());
+        final View orb = new View(vg.getContext());
         orb.setTag("drg_orb_child");
         orb.setClickable(false);
         orb.setFocusable(false);
@@ -237,9 +285,23 @@ public class DrgEffects {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         ));
-      } else if (vg.indexOfChild(existing) != 0) {
-        vg.removeView(existing);
-        vg.addView(existing, 0);
+        forceLayoutOrbChild(vg, orb);
+        vg.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> forceLayoutOrbChild(vg, orb));
+      } else {
+        if (vg.indexOfChild(existing) != 0) {
+          vg.removeView(existing);
+          vg.addView(existing, 0);
+        }
+        forceLayoutOrbChild(vg, existing);
+      }
+      for (int i = 0; i < vg.getChildCount(); i++) {
+        View ch = vg.getChildAt(i);
+        if (!"drg_orb_child".equals(ch.getTag())) {
+          if (ch.getBackground() != null && !(ch.getBackground() instanceof GeminiOrbDrawable)) {
+            ch.setBackground(null);
+          }
+          muteNativeButtonCircle(ch);
+        }
       }
       if (tintAudioLottie) {
         tintPureLottieChildren(vg);
@@ -326,8 +388,7 @@ public class DrgEffects {
         pressAnim = Math.max(0f, pressAnim - 0.16f);
       }
 
-      // Draw a concentric circle/pill cleanly centered inside the button bounds
-      float ins = AndroidUtilities.dpf2(2.0f);
+      float ins = AndroidUtilities.dpf2(1.8f);
       float size = Math.min(w, hh) - ins * 2f;
       if (size <= 0) return;
       float cx = b.exactCenterX();
@@ -399,7 +460,7 @@ public class DrgEffects {
       super(ctx);
       this.enterView = enterView;
       rimPaint.setStyle(Paint.Style.STROKE);
-      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.4f));
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.8f));
     }
 
     private void resolveTarget() {
@@ -458,9 +519,10 @@ public class DrgEffects {
         return;
       }
 
-      float ins = AndroidUtilities.dpf2(0.8f);
+      // Draw directly along cachedBox's outer edge so no white sliver peeks out
+      float ins = 0f;
       rf.set(x + ins, y + ins, x + bw - ins, y + bh - ins);
-      float rad = (bh <= AndroidUtilities.dp(54)) ? (rf.height() * 0.5f) : Math.min(AndroidUtilities.dpf2(24f), rf.height() * 0.5f);
+      float rad = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f) : Math.min(AndroidUtilities.dpf2(24f), rf.height() * 0.5f);
       float cx = rf.centerX(), cy = rf.centerY();
 
       if (grad == null || Math.abs(cx - lastCx) > 4f || Math.abs(cy - lastCy) > 4f) {
@@ -475,7 +537,7 @@ public class DrgEffects {
       grad.setLocalMatrix(mat);
 
       rimPaint.setShader(grad);
-      rimPaint.setAlpha(focused ? (dark ? 220 : 185) : (dark ? 110 : 75));
+      rimPaint.setAlpha(focused ? (dark ? 225 : 200) : (dark ? 120 : 90));
       c.drawRoundRect(rf, rad, rad, rimPaint);
 
       postInvalidateDelayed(focused ? 33L : 66L);
