@@ -15,6 +15,8 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.LaunchActivity;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.*;
@@ -23,6 +25,12 @@ public class DrgEffects {
   public static final int[] DEEP_BLUE_COLORS = {
       0xFF0A1E54, 0xFF1D4ED8, 0xFF1E3A8A, 0xFF2563EB, 0xFF0A1E54
   };
+  private static final int[] GEMINI_ORB_COLORS = {
+      0xFF0A1D56, 0xFF1D4ED8, 0xFF38BDF8, 0xFF2563EB, 0xFF0B1F5C
+  };
+  private static final PorterDuffColorFilter WHITE_ICON_FILTER =
+      new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN);
+
   private static volatile float micLevel = 0f;
   private static volatile long lastMicMs = 0L;
   private static volatile long lastMsgGlowMs = 0L;
@@ -111,7 +119,7 @@ public class DrgEffects {
     }
   }
 
-  // ===== 2. CHAT INPUT DEEP-BLUE BORDER =====
+  // ===== 2. CHAT INPUT DEEP-BLUE BORDER + ALWAYS-ON GEMINI EXPRESSIVE ACTION ORB =====
 
   private static void collectViews(View v, List<View> out) {
     if (v == null) return;
@@ -120,6 +128,18 @@ public class DrgEffects {
       ViewGroup vg = (ViewGroup) v;
       for (int i = 0; i < vg.getChildCount(); i++) collectViews(vg.getChildAt(i), out);
     }
+  }
+
+  private static Field findField(Class<?> cls, String name) {
+    while (cls != null && cls != Object.class) {
+      try {
+        Field f = cls.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+      } catch (Throwable ignored) {}
+      cls = cls.getSuperclass();
+    }
+    return null;
   }
 
   public static void attachChatInputGlow(final View chatRoot) {
@@ -142,19 +162,200 @@ public class DrgEffects {
           }
         }
         if (enterView == null) return;
-        if (enterView.findViewWithTag("drg_input_glow") != null) return;
 
         final ViewGroup fEnter = enterView;
-        InputGlowOverlay overlay = new InputGlowOverlay(fEnter.getContext(), fEnter);
-        overlay.setTag("drg_input_glow");
-        overlay.setClickable(false);
-        overlay.setFocusable(false);
-        fEnter.addView(overlay, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        ));
+        if (fEnter.findViewWithTag("drg_input_glow") == null) {
+          InputGlowOverlay overlay = new InputGlowOverlay(fEnter.getContext(), fEnter);
+          overlay.setTag("drg_input_glow");
+          overlay.setClickable(false);
+          overlay.setFocusable(false);
+          fEnter.addView(overlay, new ViewGroup.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT,
+              ViewGroup.LayoutParams.MATCH_PARENT
+          ));
+        }
+
+        styleEnterActionButtons(fEnter);
+        if (!Boolean.TRUE.equals(fEnter.getTag(0x7F000031))) {
+          fEnter.setTag(0x7F000031, Boolean.TRUE);
+          fEnter.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> styleEnterActionButtons(fEnter));
+        }
       } catch (Throwable ignored) {}
-    }, 260L);
+    }, 220L);
+  }
+
+  private static void styleEnterActionButtons(ViewGroup enterView) {
+    if (enterView == null) return;
+    for (String fname : new String[]{"audioVideoButtonContainer", "recordAudioVideoButton", "sendButton", "doneButton"}) {
+      try {
+        Field f = findField(enterView.getClass(), fname);
+        if (f == null) continue;
+        Object val = f.get(enterView);
+        if (val instanceof View) {
+          applyGeminiOrbToButton((View) val);
+        }
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  private static void applyGeminiOrbToButton(View btn) {
+    if (btn == null) return;
+    if (!(btn.getBackground() instanceof GeminiOrbDrawable)) {
+      btn.setBackground(new GeminiOrbDrawable(btn));
+      if (Build.VERSION.SDK_INT >= 21) {
+        btn.setElevation(AndroidUtilities.dp(3));
+      }
+    }
+    enforceWhiteIcons(btn);
+  }
+
+  private static void enforceWhiteIcons(View v) {
+    if (v == null) return;
+    if (v instanceof ImageView) {
+      ImageView iv = (ImageView) v;
+      Drawable d = iv.getDrawable();
+      if (d != null) {
+        if (d.getClass().getSimpleName().contains("CombinedDrawable")) {
+          try {
+            Method getBg = d.getClass().getMethod("getBackground");
+            Object bg = getBg.invoke(d);
+            if (bg instanceof Drawable) ((Drawable) bg).setAlpha(0);
+            Method getIcon = d.getClass().getMethod("getIcon");
+            Object ic = getIcon.invoke(d);
+            if (ic instanceof Drawable) ((Drawable) ic).setColorFilter(WHITE_ICON_FILTER);
+          } catch (Throwable ignored) {}
+        } else {
+          if (iv.getColorFilter() != WHITE_ICON_FILTER) {
+            iv.setColorFilter(WHITE_ICON_FILTER);
+          }
+          if (d.getColorFilter() != WHITE_ICON_FILTER) {
+            d.setColorFilter(WHITE_ICON_FILTER);
+          }
+        }
+      }
+    } else if (v instanceof ViewGroup) {
+      ViewGroup vg = (ViewGroup) v;
+      for (int i = 0; i < vg.getChildCount(); i++) {
+        enforceWhiteIcons(vg.getChildAt(i));
+      }
+    }
+  }
+
+  private static class GeminiOrbDrawable extends Drawable {
+    private final WeakReference<View> hostRef;
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rf = new RectF();
+    private final Matrix mat = new Matrix();
+    private float pressAnim = 0f;
+    private boolean tickScheduled = false;
+
+    GeminiOrbDrawable(View host) {
+      this.hostRef = new WeakReference<>(host);
+      glowPaint.setStyle(Paint.Style.FILL);
+      fillPaint.setStyle(Paint.Style.FILL);
+      sheenPaint.setStyle(Paint.Style.FILL);
+      rimPaint.setStyle(Paint.Style.STROKE);
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.1f));
+      pressPaint.setStyle(Paint.Style.FILL);
+    }
+
+    private final Runnable tick = new Runnable() {
+      @Override
+      public void run() {
+        tickScheduled = false;
+        View h = hostRef.get();
+        if (h == null || !h.isAttachedToWindow()) return;
+        if (h.isShown()) {
+          h.invalidate();
+          tickScheduled = true;
+          h.postDelayed(this, 40L);
+        } else {
+          tickScheduled = true;
+          h.postDelayed(this, 280L);
+        }
+      }
+    };
+
+    @Override
+    public void draw(Canvas c) {
+      View h = hostRef.get();
+      if (h != null) {
+        enforceWhiteIcons(h);
+      }
+
+      Rect b = getBounds();
+      float w = b.width(), hh = b.height();
+      if (w <= 0 || hh <= 0) return;
+
+      boolean pressed = h != null && h.isPressed();
+      if (pressed) {
+        pressAnim = Math.min(1f, pressAnim + 0.35f);
+      } else {
+        pressAnim = Math.max(0f, pressAnim - 0.16f);
+      }
+
+      float ins = AndroidUtilities.dpf2(2.4f);
+      rf.set(b.left + ins, b.top + ins, b.right - ins, b.bottom - ins);
+      float rad = Math.min(rf.width(), rf.height()) * 0.5f;
+      float cx = rf.centerX(), cy = rf.centerY();
+
+      // 1. Subtle outer luminous aura
+      glowPaint.setShader(new RadialGradient(
+          cx, cy, Math.max(1f, rad * 1.35f),
+          new int[]{pressed ? 0x7038BDF8 : 0x3D2563EB, 0x00000000},
+          new float[]{0.45f, 1f}, Shader.TileMode.CLAMP
+      ));
+      c.drawCircle(cx, cy, rad * 1.15f, glowPaint);
+
+      // 2. Gemini Expressive diagonal royal-cyan mesh gradient
+      long now = SystemClock.uptimeMillis();
+      float phase = ((now % 4200L) / 4200f);
+      float drift = (float) Math.sin(phase * Math.PI * 2.0) * rf.width() * 0.22f;
+      LinearGradient baseGrad = new LinearGradient(
+          rf.left - drift, rf.top, rf.right - drift, rf.bottom,
+          GEMINI_ORB_COLORS, null, Shader.TileMode.CLAMP
+      );
+      mat.setRotate((float) Math.sin(phase * Math.PI * 2.0) * 14f, cx, cy);
+      baseGrad.setLocalMatrix(mat);
+      fillPaint.setShader(baseGrad);
+      c.drawRoundRect(rf, rad, rad, fillPaint);
+
+      // 3. Top-left glossy glass lens highlight (matches Gemini screenshot orb)
+      sheenPaint.setShader(new RadialGradient(
+          rf.left + rf.width() * 0.34f, rf.top + rf.height() * 0.28f,
+          Math.max(1f, rad * 1.15f),
+          new int[]{0x5C93C5FD, 0x1E60A5FA, 0x00000000},
+          new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP
+      ));
+      c.drawRoundRect(rf, rad, rad, sheenPaint);
+
+      // 4. Interactive tap flare
+      if (pressAnim > 0.01f) {
+        pressPaint.setColor(0xFFFFFFFF);
+        pressPaint.setAlpha((int) (55 * pressAnim));
+        c.drawRoundRect(rf, rad, rad, pressPaint);
+      }
+
+      // 5. Crisp glass rim
+      rimPaint.setShader(new LinearGradient(
+          rf.left, rf.top, rf.right, rf.bottom,
+          new int[]{0x88BFDBFE, 0x303B82F6, 0x441E3A8A}, null, Shader.TileMode.CLAMP
+      ));
+      c.drawRoundRect(rf, rad, rad, rimPaint);
+
+      if (h != null && !tickScheduled) {
+        tickScheduled = true;
+        h.postDelayed(tick, 40L);
+      }
+    }
+
+    @Override public void setAlpha(int a) { fillPaint.setAlpha(a); }
+    @Override public void setColorFilter(ColorFilter cf) {}
+    @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
   }
 
   private static class InputGlowOverlay extends View {
