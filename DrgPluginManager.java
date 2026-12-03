@@ -354,7 +354,7 @@ public class DrgPluginManager {
   private static String calcRegDate(long uid){long[][] pts={{1000000L,1378000000L},{50000000L,1420070400L},{150000000L,1451606400L},{300000000L,1483228800L},{500000000L,1514764800L},{800000000L,1546300800L},{1200000000L,1585699200L},{1700000000L,1614556800L},{2200000000L,1640995200L},{5200000000L,1656633600L},{6000000000L,1677628800L},{6800000000L,1704067200L},{7500000000L,1725148800L},{8200000000L,1743465600L},{9000000000L,1788220800L}};long ts=pts[pts.length-1][1];if(uid<=pts[0][0])ts=pts[0][1];else{for(int i=0;i<pts.length-1;i++){if(uid>=pts[i][0]&&uid<=pts[i+1][0]){double f=(double)(uid-pts[i][0])/(double)(pts[i+1][0]-pts[i][0]);ts=pts[i][1]+(long)(f*(pts[i+1][1]-pts[i][1]));break;}}}return new SimpleDateFormat("dd.MM.yyyy",Locale.getDefault()).format(new Date(ts*1000L));}
   public static String getProfileBadge(int a,long uid){if(uid<=0)uid=UserConfig.getInstance(a).getClientUserId();if(uid<=0)return "";try{TLRPC.User u=MessagesController.getInstance(a).getUser(uid);int dc=(u!=null&&u.photo!=null)?u.photo.dc_id:0;return "ID: "+uid+" • "+(dc>0?("DC"+dc):"DC2")+" • "+calcRegDate(uid);}catch(Throwable t){return "ID: "+uid;}}
 
-  // ===== GEMINI EXPRESSIVE PROFILE BADGE (BOTTOM-CENTER FIXED, NEVER TOUCHES AVATAR) =====
+  // ===== GEMINI EXPRESSIVE PROFILE BADGE (OWN & OTHERS PROFILE, ABOVE BOTTOM BAR / TABS) =====
 
   private static final class ProfileBadgeView extends FrameLayout {
     private final TextView labelTv;
@@ -452,87 +452,115 @@ public class DrgPluginManager {
     }
   }
 
+  private static void collectBottomBarObstacles(View v,View root,View ignoreBadge,int rootBottom,int rwDecor,int[] outMax){
+    if(v==null||v==ignoreBadge||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.1f)return;
+    String cn=v.getClass().getSimpleName();
+    if(cn.contains("Recycler")||cn.contains("ListView")||cn.contains("ActionBar"))return;
+    int vw=v.getWidth(),vh=v.getHeight();
+    if(v!=root&&vw>rwDecor*0.42f&&vh>=AndroidUtilities.dp(34)&&vh<=AndroidUtilities.dp(105)){
+      int[] vl=new int[2];
+      v.getLocationInWindow(vl);
+      int top=vl[1],bot=top+vh;
+      if(top>=rootBottom-AndroidUtilities.dp(120)&&top<rootBottom&&bot>=rootBottom-AndroidUtilities.dp(40)){
+        int needed=(rootBottom-top)+AndroidUtilities.dp(10);
+        if(needed>outMax[0])outMax[0]=needed;
+      }
+      return;
+    }
+    if(v instanceof ViewGroup){
+      ViewGroup vg=(ViewGroup)v;
+      for(int i=0;i<vg.getChildCount();i++)collectBottomBarObstacles(vg.getChildAt(i),root,ignoreBadge,rootBottom,rwDecor,outMax);
+    }
+  }
+
   private static int computeBottomSafeMargin(ViewGroup root,View ignoreBadge){
     int navH=AndroidUtilities.navigationBarHeight>0?AndroidUtilities.navigationBarHeight:AndroidUtilities.dp(12);
     int baseMargin=Math.max(AndroidUtilities.dp(16),navH+AndroidUtilities.dp(10));
     try{
       int rw=root.getWidth(),rh=root.getHeight();
       if(rw<=0||rh<=0)return baseMargin;
-      int[] rLoc=new int[2],cLoc=new int[2];
+      int[] rLoc=new int[2];
       root.getLocationInWindow(rLoc);
-      int extraTop=0;
-      for(int i=0;i<root.getChildCount();i++){
-        View ch=root.getChildAt(i);
-        if(ch==null||ch==ignoreBadge||ch.getVisibility()!=View.VISIBLE||ch.getAlpha()<0.1f)continue;
-        String cn=ch.getClass().getSimpleName();
-        if(cn.contains("Recycler")||cn.contains("ListView")||cn.contains("ActionBar"))continue;
-        int cw=ch.getWidth(),chH=ch.getHeight();
-        if(cw>rw*0.45f&&chH>=AndroidUtilities.dp(34)&&chH<=AndroidUtilities.dp(92)){
-          ch.getLocationInWindow(cLoc);
-          int relTop=cLoc[1]-rLoc[1];
-          int relBot=relTop+chH;
-          if(relTop>=rh-AndroidUtilities.dp(115)&&relBot<=rh+AndroidUtilities.dp(8)){
-            int needed=(rh-relTop)+AndroidUtilities.dp(10);
-            if(needed>extraTop)extraTop=needed;
-          }
-        }
+      int rootBottom=rLoc[1]+rh;
+      View topRoot=root.getRootView();
+      int decorW=(topRoot!=null&&topRoot.getWidth()>0)?topRoot.getWidth():rw;
+      int decorH=(topRoot!=null&&topRoot.getHeight()>0)?topRoot.getHeight():rootBottom;
+      if(rootBottom<decorH-AndroidUtilities.dp(45)){
+        baseMargin=AndroidUtilities.dp(14);
       }
-      return Math.max(baseMargin,extraTop);
+      int[] extraTop={0};
+      collectBottomBarObstacles(root,root,ignoreBadge,rootBottom,rw,extraTop);
+      if(topRoot instanceof ViewGroup&&topRoot!=root){
+        collectBottomBarObstacles(topRoot,topRoot,ignoreBadge,rootBottom,decorW,extraTop);
+      }
+      return Math.max(baseMargin,extraTop[0]);
     }catch(Throwable ignored){}
     return baseMargin;
   }
 
   public static void attachProfileBadge(final View root,final int a,final long rawUid){
     if(!(root instanceof ViewGroup))return;
-    H.postDelayed(()->{
-      try{
-        long uid=rawUid!=0?rawUid:UserConfig.getInstance(a).getClientUserId();
-        if(uid<=0)return;
-        final ViewGroup vg=(ViewGroup)root;
-        View old=vg.findViewWithTag("drg_prof_badge");
-        if(old!=null)vg.removeView(old);
-        final long fUid=uid;
-        final String baseLabel=getProfileBadge(a,uid);
-        final ProfileBadgeView tv=new ProfileBadgeView(vg.getContext());
-        tv.setTag("drg_prof_badge");
-        tv.setBadgeText(baseLabel);
+    for(int delay:new int[]{120,420}){
+      H.postDelayed(()->{
+        try{
+          long uid=rawUid!=0?rawUid:UserConfig.getInstance(a).getClientUserId();
+          if(uid<=0)return;
+          final ViewGroup vg=(ViewGroup)root;
+          View existing=vg.findViewWithTag("drg_prof_badge");
+          if(existing instanceof ProfileBadgeView){
+            final ProfileBadgeView exTv=(ProfileBadgeView)existing;
+            if(exTv.getLayoutParams() instanceof FrameLayout.LayoutParams){
+              FrameLayout.LayoutParams elp=(FrameLayout.LayoutParams)exTv.getLayoutParams();
+              int bm=computeBottomSafeMargin(vg,exTv);
+              if(elp.bottomMargin!=bm){elp.bottomMargin=bm;exTv.setLayoutParams(elp);}
+            }
+            exTv.bringToFront();
+            return;
+          }
+          if(existing!=null)vg.removeView(existing);
+          final long fUid=uid;
+          final String baseLabel=getProfileBadge(a,uid);
+          final ProfileBadgeView tv=new ProfileBadgeView(vg.getContext());
+          tv.setTag("drg_prof_badge");
+          tv.setBadgeText(baseLabel);
 
-        final FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-        lp.bottomMargin=computeBottomSafeMargin(vg,tv);
+          final FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+          lp.bottomMargin=computeBottomSafeMargin(vg,tv);
 
-        final Runnable[] restoreTxt={null};
-        tv.setOnClickListener(v->{
-          AndroidUtilities.addToClipboard(String.valueOf(fUid));
-          tv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-          tv.triggerCopyWave();
-          tv.setBadgeText("✓ "+tr("Скопійовано","Скопировано","Copied")+" ("+fUid+")");
-          if(restoreTxt[0]!=null)H.removeCallbacks(restoreTxt[0]);
-          restoreTxt[0]=()->{
+          final Runnable[] restoreTxt={null};
+          tv.setOnClickListener(v->{
+            AndroidUtilities.addToClipboard(String.valueOf(fUid));
+            tv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            tv.triggerCopyWave();
+            tv.setBadgeText("✓ "+tr("Скопійовано","Скопировано","Copied")+" ("+fUid+")");
+            if(restoreTxt[0]!=null)H.removeCallbacks(restoreTxt[0]);
+            restoreTxt[0]=()->{
+              try{
+                if(tv.isAttachedToWindow())tv.setBadgeText(baseLabel);
+              }catch(Throwable ignored){}
+            };
+            H.postDelayed(restoreTxt[0],1400L);
+          });
+
+          vg.addView(tv,lp);
+          tv.bringToFront();
+
+          final Runnable syncMargin=()->{
             try{
-              if(tv.isAttachedToWindow())tv.setBadgeText(baseLabel);
+              if(!vg.isAttachedToWindow()||!tv.isAttachedToWindow())return;
+              int bm=computeBottomSafeMargin(vg,tv);
+              if(lp.bottomMargin!=bm){
+                lp.bottomMargin=bm;
+                tv.setLayoutParams(lp);
+              }
+              tv.bringToFront();
             }catch(Throwable ignored){}
           };
-          H.postDelayed(restoreTxt[0],1400L);
-        });
-
-        vg.addView(tv,lp);
-        tv.bringToFront();
-
-        final Runnable syncMargin=()->{
-          try{
-            if(!vg.isAttachedToWindow()||!tv.isAttachedToWindow())return;
-            int bm=computeBottomSafeMargin(vg,tv);
-            if(lp.bottomMargin!=bm){
-              lp.bottomMargin=bm;
-              tv.setLayoutParams(lp);
-            }
-            tv.bringToFront();
-          }catch(Throwable ignored){}
-        };
-        vg.post(syncMargin);
-        vg.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->vg.post(syncMargin));
-      }catch(Throwable ignored){}
-    },180);
+          vg.post(syncMargin);
+          vg.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->vg.post(syncMargin));
+        }catch(Throwable ignored){}
+      },delay);
+    }
   }
 
   public static Set<String> watched(int a){if(a<0||a>=100)return Collections.emptySet();Set<String> s=watchedCache[a];if(s==null){try{s=Collections.synchronizedSet(new HashSet<>(sp(a).getStringSet("watched",Collections.emptySet())));}catch(Throwable t){s=Collections.synchronizedSet(new HashSet<>());}watchedCache[a]=s;}return s;}
