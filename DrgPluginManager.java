@@ -143,7 +143,145 @@ public class DrgPluginManager {
   private static void saveNewOrderFromPopup(ViewGroup vg,List<View> origViews,List<Integer> origAccs){try{int baseTime=100000,rank=0;for(int i=0;i<vg.getChildCount();i++){int origIdx=origViews.indexOf(vg.getChildAt(i));if(origIdx>=0&&origIdx<origAccs.size()){int acc=origAccs.get(origIdx);UserConfig.getInstance(acc).loginTime=baseTime+(rank*100);UserConfig.getInstance(acc).saveConfig(false);rank++;}}}catch(Throwable ignored){}}
   public static CharSequence prependSvgTrashSpan(CharSequence timeStr){if(timeStr==null||(timeStr instanceof Spanned&&timeStr.toString().startsWith("      ")))return timeStr;SpannableStringBuilder ssb=new SpannableStringBuilder("      ").append(timeStr);ssb.setSpan(new ReplacementSpan(){@Override public int getSize(Paint p,CharSequence t,int s,int e,Paint.FontMetricsInt fm){return (int)Math.ceil(p.measureText(t,s,e));}@Override public void draw(Canvas c,CharSequence t,int s,int e,float x,int top,int y,int bottom,Paint p){try{Drawable d=ApplicationLoader.applicationContext.getResources().getDrawable(R.drawable.msg_delete).mutate();d.setColorFilter(new PorterDuffColorFilter(p.getColor(),PorterDuff.Mode.SRC_IN));int sz=AndroidUtilities.dp(11);float w=p.measureText(t,s,e);int dx=(int)(x+Math.max(0f,(w-sz)/2f)),dy=top+(bottom-top-sz)/2;d.setBounds(dx,dy,dx+sz,dy+sz);d.draw(c);}catch(Throwable ignored){}}},0,5,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);return ssb;}
   public static GradientDrawable makeLiquidGlass(int radDp){GradientDrawable g=new GradientDrawable();g.setColor(0xE618222D);g.setCornerRadius(AndroidUtilities.dp(radDp));g.setStroke(Math.max(1,AndroidUtilities.dp(1)),0x33FFFFFF);return g;}
-  public static void updateProgressBanner(final String text,final boolean hide){H.post(()->{try{if(!(currentRootView instanceof ViewGroup))return;ViewGroup vg=(ViewGroup)currentRootView;TextView tv=vg.findViewWithTag("drg_prog_pill");if(hide){if(tv!=null)vg.removeView(tv);return;}if(tv==null){tv=new TextView(vg.getContext());tv.setTag("drg_prog_pill");tv.setTextColor(Color.WHITE);tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP,13);tv.setTypeface(DrgStyle.fontMedium());tv.setPadding(AndroidUtilities.dp(16),AndroidUtilities.dp(8),AndroidUtilities.dp(16),AndroidUtilities.dp(8));tv.setBackground(makeLiquidGlass(20));FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);lp.topMargin=AndroidUtilities.dp(52);vg.addView(tv,lp);}tv.setText(text);tv.bringToFront();}catch(Throwable ignored){}});}
+
+  // ===== GEMINI EXPRESSIVE PROGRESS CAPSULE (WITH % + ANIMATED ROYAL-CYAN FILL) =====
+
+  private static final class ProgressPillView extends TextView {
+    private float targetPct=-1f;
+    private float displayPct=0f;
+    private boolean indeterminate=true;
+    private final Paint bgPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fillPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint sheenPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rimPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rf=new RectF();
+    private final Path clipPath=new Path();
+
+    ProgressPillView(Context ctx){
+      super(ctx);
+      setTextColor(0xFFFFFFFF);
+      setTextSize(TypedValue.COMPLEX_UNIT_DIP,13f);
+      setTypeface(DrgStyle.fontMedium());
+      setSingleLine(true);
+      setMaxLines(1);
+      setEllipsize(TextUtils.TruncateAt.END);
+      setMaxWidth(AndroidUtilities.dp(320));
+      setGravity(Gravity.CENTER);
+      setPadding(AndroidUtilities.dp(18),AndroidUtilities.dp(9),AndroidUtilities.dp(18),AndroidUtilities.dp(9));
+      setShadowLayer(AndroidUtilities.dpf2(2f),0f,AndroidUtilities.dpf2(0.8f),0x66000000);
+      if(Build.VERSION.SDK_INT>=21)setElevation(AndroidUtilities.dp(10));
+      bgPaint.setStyle(Paint.Style.FILL);
+      bgPaint.setColor(0xEA071124);
+      fillPaint.setStyle(Paint.Style.FILL);
+      sheenPaint.setStyle(Paint.Style.FILL);
+      rimPaint.setStyle(Paint.Style.STROKE);
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.1f));
+    }
+
+    void updateStatus(String rawText){
+      String t=rawText!=null?rawText.trim():"";
+      int pct=-1;
+      Matcher mp=Pattern.compile("(\\d{1,3})\\s*%").matcher(t);
+      if(mp.find()){
+        try{pct=Math.max(0,Math.min(100,Integer.parseInt(mp.group(1))));}catch(Throwable ignored){}
+      }else{
+        Matcher mf=Pattern.compile("(\\d+)\\s*/\\s*(\\d+)").matcher(t);
+        if(mf.find()){
+          try{
+            long num=Long.parseLong(mf.group(1)),den=Long.parseLong(mf.group(2));
+            if(den>0){
+              pct=(int)Math.max(0,Math.min(100,Math.round(num*100.0/den)));
+              t=t+" ("+pct+"%)";
+            }
+          }catch(Throwable ignored){}
+        }
+      }
+      indeterminate=(pct<0);
+      if(!indeterminate)targetPct=pct;
+      setText(t);
+      invalidate();
+    }
+
+    @Override
+    protected void onDraw(Canvas c){
+      int w=getWidth(),h=getHeight();
+      if(w>0&&h>0){
+        float ins=AndroidUtilities.dpf2(0.8f);
+        rf.set(ins,ins,w-ins,h-ins);
+        float rad=rf.height()*0.5f;
+
+        c.drawRoundRect(rf,rad,rad,bgPaint);
+
+        clipPath.reset();
+        clipPath.addRoundRect(rf,rad,rad,Path.Direction.CW);
+        c.save();
+        c.clipPath(clipPath);
+
+        long now=SystemClock.uptimeMillis();
+        if(indeterminate){
+          float p=((now%1500L)/1500f);
+          float barW=rf.width()*0.48f;
+          float bx=rf.left-barW+(rf.width()+barW*2f)*p;
+          fillPaint.setShader(new LinearGradient(bx,0f,bx+barW,0f,
+              new int[]{0x001D4ED8,0xD82563EB,0xEE38BDF8,0xD81D4ED8,0x001D4ED8},
+              null,Shader.TileMode.CLAMP));
+          c.drawRect(bx,rf.top,bx+barW,rf.bottom,fillPaint);
+        }else{
+          displayPct+=(targetPct-displayPct)*0.24f;
+          if(Math.abs(targetPct-displayPct)<0.2f)displayPct=targetPct;
+          float fillRight=rf.left+rf.width()*(Math.max(0f,Math.min(100f,displayPct))/100f);
+          if(fillRight>rf.left+1f){
+            fillPaint.setShader(new LinearGradient(rf.left,rf.top,Math.max(rf.left+2f,fillRight),rf.bottom,
+                new int[]{0xE80E2A6F,0xEE1D4ED8,0xF238BDF8},null,Shader.TileMode.CLAMP));
+            c.drawRect(rf.left,rf.top,fillRight,rf.bottom,fillPaint);
+
+            float sw=rf.width()*0.32f;
+            float sp=((now%1600L)/1600f);
+            float sx=rf.left-sw+(fillRight-rf.left+sw*2f)*sp;
+            sheenPaint.setShader(new LinearGradient(sx,0f,sx+sw,0f,
+                new int[]{0x00FFFFFF,0x3D93C5FD,0x00FFFFFF},null,Shader.TileMode.CLAMP));
+            c.drawRect(rf.left,rf.top,fillRight,rf.bottom,sheenPaint);
+          }
+        }
+        c.restore();
+
+        rimPaint.setShader(new LinearGradient(rf.left,rf.top,rf.right,rf.bottom,
+            new int[]{0x8060A5FA,0x402563EB,0x6638BDF8},null,Shader.TileMode.CLAMP));
+        c.drawRoundRect(rf,rad,rad,rimPaint);
+
+        if(isAttachedToWindow())postInvalidateDelayed(25L);
+      }
+      super.onDraw(c);
+    }
+  }
+
+  public static void updateProgressBanner(final String text,final boolean hide){
+    H.post(()->{
+      try{
+        if(!(currentRootView instanceof ViewGroup))return;
+        ViewGroup vg=(ViewGroup)currentRootView;
+        View old=vg.findViewWithTag("drg_prog_pill");
+        if(hide){
+          if(old!=null)vg.removeView(old);
+          return;
+        }
+        ProgressPillView pv;
+        if(old instanceof ProgressPillView){
+          pv=(ProgressPillView)old;
+        }else{
+          if(old!=null)vg.removeView(old);
+          pv=new ProgressPillView(vg.getContext());
+          pv.setTag("drg_prog_pill");
+          FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+          lp.topMargin=Math.max(AndroidUtilities.dp(52),AndroidUtilities.statusBarHeight+AndroidUtilities.dp(14));
+          vg.addView(pv,lp);
+        }
+        pv.updateStatus(text);
+        pv.bringToFront();
+      }catch(Throwable ignored){}
+    });
+  }
+
   public static String lang(){return DrgLang.lang();}
   public static String tr(String uk,String ru,String en){String l=lang();return l.startsWith("uk")?uk:(l.startsWith("ru")?ru:en);}
   public static String tgStr(String key,String uk,String ru,String en){String s=DrgLang.tgRaw(key);if(!s.isEmpty())return s;return tr(uk,ru,en);}
@@ -189,7 +327,242 @@ public class DrgPluginManager {
   public static CharSequence processOutgoingWithTiming(int a,CharSequence in){if(in==null||!isVoiceTiming(a))return in;try{MessageObject mo=MediaController.getInstance().getPlayingMessageObject();if(mo!=null&&mo.audioProgressSec>0){int sec=mo.audioProgressSec;String ts=String.format(Locale.US,"%02d:%02d ",sec/60,sec%60);if(!in.toString().startsWith(ts.trim()))return ts+in;}}catch(Throwable ignored){}return in;}
   private static String calcRegDate(long uid){long[][] pts={{1000000L,1378000000L},{50000000L,1420070400L},{150000000L,1451606400L},{300000000L,1483228800L},{500000000L,1514764800L},{800000000L,1546300800L},{1200000000L,1585699200L},{1700000000L,1614556800L},{2200000000L,1640995200L},{5200000000L,1656633600L},{6000000000L,1677628800L},{6800000000L,1704067200L},{7500000000L,1725148800L},{8200000000L,1743465600L},{9000000000L,1788220800L}};long ts=pts[pts.length-1][1];if(uid<=pts[0][0])ts=pts[0][1];else{for(int i=0;i<pts.length-1;i++){if(uid>=pts[i][0]&&uid<=pts[i+1][0]){double f=(double)(uid-pts[i][0])/(double)(pts[i+1][0]-pts[i][0]);ts=pts[i][1]+(long)(f*(pts[i+1][1]-pts[i][1]));break;}}}return new SimpleDateFormat("dd.MM.yyyy",Locale.getDefault()).format(new Date(ts*1000L));}
   public static String getProfileBadge(int a,long uid){if(uid<=0)uid=UserConfig.getInstance(a).getClientUserId();if(uid<=0)return "";try{TLRPC.User u=MessagesController.getInstance(a).getUser(uid);int dc=(u!=null&&u.photo!=null)?u.photo.dc_id:0;return "ID: "+uid+" • "+(dc>0?("DC"+dc):"DC2")+" • "+calcRegDate(uid);}catch(Throwable t){return "ID: "+uid;}}
-  public static void attachProfileBadge(final View root,final int a,final long rawUid){if(!(root instanceof ViewGroup))return;H.postDelayed(()->{try{long uid=rawUid!=0?rawUid:UserConfig.getInstance(a).getClientUserId();if(uid<=0)return;ViewGroup vg=(ViewGroup)root;View old=vg.findViewWithTag("drg_prof_badge");if(old!=null)vg.removeView(old);final long fUid=uid;TextView tv=new TextView(vg.getContext());tv.setTag("drg_prof_badge");tv.setText(getProfileBadge(a,uid));tv.setTextColor(Color.WHITE);tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP,10.5f);tv.setTypeface(DrgStyle.fontMedium());tv.setPadding(AndroidUtilities.dp(10),AndroidUtilities.dp(3),AndroidUtilities.dp(10),AndroidUtilities.dp(3));tv.setBackground(makeLiquidGlass(14));FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);lp.topMargin=Math.max(AndroidUtilities.dp(46),AndroidUtilities.statusBarHeight+AndroidUtilities.dp(10));tv.setOnClickListener(v->{AndroidUtilities.addToClipboard(String.valueOf(fUid));toast(tr("ID скопійовано: ","ID скопирован: ","ID copied: ")+fUid);});vg.addView(tv,lp);}catch(Throwable ignored){}},250);}
+
+  // ===== GEMINI EXPRESSIVE PROFILE BADGE (NEVER OVERLAPS AVATAR ON SCROLL OR FOLD) =====
+
+  private static final class ProfileBadgeView extends TextView {
+    private long copyWaveStart=0L;
+    private boolean copyWaveActive=false;
+    private final Paint bgPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint wavePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rimPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rf=new RectF();
+    private final Path clipPath=new Path();
+
+    ProfileBadgeView(Context ctx){
+      super(ctx);
+      setTextColor(0xFFFFFFFF);
+      setTextSize(TypedValue.COMPLEX_UNIT_DIP,10.5f);
+      setTypeface(DrgStyle.fontMedium());
+      setSingleLine(true);
+      setMaxLines(1);
+      setEllipsize(TextUtils.TruncateAt.END);
+      setPadding(AndroidUtilities.dp(11),AndroidUtilities.dp(4),AndroidUtilities.dp(11),AndroidUtilities.dp(4));
+      if(Build.VERSION.SDK_INT>=21)setElevation(AndroidUtilities.dp(6));
+      bgPaint.setStyle(Paint.Style.FILL);
+      wavePaint.setStyle(Paint.Style.FILL);
+      rimPaint.setStyle(Paint.Style.STROKE);
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.0f));
+    }
+
+    void triggerCopyWave(){
+      copyWaveStart=SystemClock.uptimeMillis();
+      copyWaveActive=true;
+      invalidate();
+    }
+
+    @Override
+    protected void onDraw(Canvas c){
+      int w=getWidth(),h=getHeight();
+      if(w>0&&h>0){
+        float ins=AndroidUtilities.dpf2(0.7f);
+        rf.set(ins,ins,w-ins,h-ins);
+        float rad=rf.height()*0.5f;
+
+        bgPaint.setShader(new LinearGradient(rf.left,rf.top,rf.right,rf.bottom,
+            new int[]{0xE60A1736,0xEA13295D,0xE60B1D47},null,Shader.TileMode.CLAMP));
+        c.drawRoundRect(rf,rad,rad,bgPaint);
+
+        if(copyWaveActive){
+          long el=SystemClock.uptimeMillis()-copyWaveStart;
+          if(el>=580L){
+            copyWaveActive=false;
+          }else{
+            float pr=el/580f;
+            clipPath.reset();
+            clipPath.addRoundRect(rf,rad,rad,Path.Direction.CW);
+            c.save();
+            c.clipPath(clipPath);
+            float ww=rf.width()*0.55f;
+            float wx=rf.left-ww+(rf.width()+ww*2f)*pr;
+            wavePaint.setShader(new LinearGradient(wx,0f,wx+ww,0f,
+                new int[]{0x0038BDF8,0x8838BDF8,0xAA93C5FD,0x0038BDF8},null,Shader.TileMode.CLAMP));
+            c.drawRect(wx,rf.top,wx+ww,rf.bottom,wavePaint);
+            c.restore();
+            if(isAttachedToWindow())postInvalidateDelayed(20L);
+          }
+        }
+
+        rimPaint.setShader(new LinearGradient(rf.left,rf.top,rf.right,rf.bottom,
+            new int[]{0x7560A5FA,0x353B82F6,0x6038BDF8},null,Shader.TileMode.CLAMP));
+        c.drawRoundRect(rf,rad,rad,rimPaint);
+      }
+      super.onDraw(c);
+    }
+  }
+
+  private static void collectProfileHeaderObstacles(View v,View ignoreBadge,int[] rootLoc,List<Rect> out){
+    if(v==null||v==ignoreBadge||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.08f)return;
+    String cn=v.getClass().getSimpleName();
+    if(cn.contains("Recycler")||cn.contains("ListView"))return;
+
+    int vw=v.getWidth(),vh=v.getHeight();
+    boolean isAvatar=false;
+    if(v instanceof BackupImageView||cn.contains("Avatar")){
+      if(vw>=AndroidUtilities.dp(28)&&vh>=AndroidUtilities.dp(28))isAvatar=true;
+    }
+    boolean isHeaderText=false;
+    if(!isAvatar&&(v instanceof TextView||cn.contains("SimpleTextView"))){
+      if(vw>=AndroidUtilities.dp(24)&&vh>=AndroidUtilities.dp(14)&&vh<=AndroidUtilities.dp(72))isHeaderText=true;
+    }
+
+    if(isAvatar||isHeaderText){
+      int[] vl=new int[2];
+      v.getLocationInWindow(vl);
+      int l=vl[0]-rootLoc[0],t=vl[1]-rootLoc[1];
+      if(t<AndroidUtilities.dp(280)){
+        int pad=isAvatar?AndroidUtilities.dp(10):AndroidUtilities.dp(6);
+        out.add(new Rect(l-pad,t-pad,l+vw+pad,t+vh+pad));
+      }
+      return;
+    }
+    if(v instanceof ViewGroup){
+      ViewGroup vg=(ViewGroup)v;
+      for(int i=0;i<vg.getChildCount();i++)collectProfileHeaderObstacles(vg.getChildAt(i),ignoreBadge,rootLoc,out);
+    }
+  }
+
+  private static boolean rectsOverlap(int l,int t,int r,int b,List<Rect> obs){
+    for(int i=0;i<obs.size();i++){
+      Rect o=obs.get(i);
+      if(l<o.right&&r>o.left&&t<o.bottom&&b>o.top)return true;
+    }
+    return false;
+  }
+
+  private static void layoutProfileBadgeSafe(ViewGroup root,ProfileBadgeView tv){
+    try{
+      if(root==null||tv==null||!root.isAttachedToWindow()||!tv.isAttachedToWindow())return;
+      int rw=root.getWidth();
+      if(rw<=0)return;
+      int bw=tv.getWidth()>0?tv.getWidth():tv.getMeasuredWidth();
+      int bh=tv.getHeight()>0?tv.getHeight():tv.getMeasuredHeight();
+      if(bw<=0||bh<=0){
+        tv.measure(View.MeasureSpec.makeMeasureSpec(rw,View.MeasureSpec.AT_MOST),View.MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(40),View.MeasureSpec.AT_MOST));
+        bw=tv.getMeasuredWidth();bh=tv.getMeasuredHeight();
+      }
+      if(bw<=0||bh<=0)return;
+
+      int[] rootLoc=new int[2];
+      root.getLocationInWindow(rootLoc);
+      List<Rect> obstacles=new ArrayList<>();
+      collectProfileHeaderObstacles(root,tv,rootLoc,obstacles);
+
+      int sb=AndroidUtilities.statusBarHeight>0?AndroidUtilities.statusBarHeight:AndroidUtilities.dp(28);
+      int topY=Math.max(AndroidUtilities.dp(44),sb+AndroidUtilities.dp(10));
+      int leftLim=AndroidUtilities.dp(56);
+      int rightLim=rw-AndroidUtilities.dp(104);
+
+      int chosenX=-1;
+      // 1. Top-center (normal phone expanded)
+      int cx=(rw-bw)/2;
+      if(cx>=leftLim&&cx+bw<=rightLim&&!rectsOverlap(cx,topY,cx+bw,topY+bh,obstacles)){
+        chosenX=cx;
+      }
+      // 2. Top-left beside Back arrow (ideal for Z Fold unfolded where avatar is centered)
+      if(chosenX<0&&leftLim+bw<=rightLim&&!rectsOverlap(leftLim,topY,leftLim+bw,topY+bh,obstacles)){
+        chosenX=leftLim;
+      }
+      // 3. Top-right gap between avatar and action buttons if available
+      if(chosenX<0){
+        int rx=rightLim-bw;
+        if(rx>=leftLim&&!rectsOverlap(rx,topY,rx+bw,topY+bh,obstacles)){
+          chosenX=rx;
+        }
+      }
+
+      if(chosenX>=0){
+        float targetTx=chosenX-tv.getLeft();
+        float targetTy=topY-tv.getTop();
+        if(Math.abs(tv.getTranslationX()-targetTx)>1f)tv.setTranslationX(targetTx);
+        if(Math.abs(tv.getTranslationY()-targetTy)>1f)tv.setTranslationY(targetTy);
+        if(tv.getAlpha()<0.99f){
+          tv.animate().cancel();
+          tv.animate().alpha(1f).setDuration(140L).start();
+        }
+        tv.setClickable(true);
+      }else{
+        if(tv.getAlpha()>0.01f){
+          tv.animate().cancel();
+          tv.animate().alpha(0f).setDuration(120L).start();
+        }
+        tv.setClickable(false);
+      }
+    }catch(Throwable ignored){}
+  }
+
+  public static void attachProfileBadge(final View root,final int a,final long rawUid){
+    if(!(root instanceof ViewGroup))return;
+    H.postDelayed(()->{
+      try{
+        long uid=rawUid!=0?rawUid:UserConfig.getInstance(a).getClientUserId();
+        if(uid<=0)return;
+        final ViewGroup vg=(ViewGroup)root;
+        View old=vg.findViewWithTag("drg_prof_badge");
+        if(old!=null)vg.removeView(old);
+        final long fUid=uid;
+        final String baseLabel=getProfileBadge(a,uid);
+        final ProfileBadgeView tv=new ProfileBadgeView(vg.getContext());
+        tv.setTag("drg_prof_badge");
+        tv.setText(baseLabel);
+        tv.setAlpha(0f);
+
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
+        lp.leftMargin=0;
+        lp.topMargin=0;
+
+        final Runnable[] restoreTxt={null};
+        tv.setOnClickListener(v->{
+          if(tv.getAlpha()<0.5f)return;
+          AndroidUtilities.addToClipboard(String.valueOf(fUid));
+          tv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+          tv.triggerCopyWave();
+          tv.setText("✓ "+tr("Скопійовано","Скопировано","Copied")+" ("+fUid+")");
+          layoutProfileBadgeSafe(vg,tv);
+          if(restoreTxt[0]!=null)H.removeCallbacks(restoreTxt[0]);
+          restoreTxt[0]=()->{
+            try{
+              if(tv.isAttachedToWindow()){
+                tv.setText(baseLabel);
+                layoutProfileBadgeSafe(vg,tv);
+              }
+            }catch(Throwable ignored){}
+          };
+          H.postDelayed(restoreTxt[0],1400L);
+        });
+
+        vg.addView(tv,lp);
+        vg.post(()->layoutProfileBadgeSafe(vg,tv));
+        vg.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->vg.post(()->layoutProfileBadgeSafe(vg,tv)));
+
+        final ViewTreeObserver vto=vg.getViewTreeObserver();
+        if(vto!=null&&vto.isAlive()){
+          vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+            @Override public boolean onPreDraw(){
+              if(!vg.isAttachedToWindow()||!tv.isAttachedToWindow()){
+                ViewTreeObserver cur=vg.getViewTreeObserver();
+                if(cur!=null&&cur.isAlive())cur.removeOnPreDrawListener(this);
+                return true;
+              }
+              layoutProfileBadgeSafe(vg,tv);
+              return true;
+            }
+          });
+        }
+      }catch(Throwable ignored){}
+    },250);
+  }
+
   public static Set<String> watched(int a){if(a<0||a>=100)return Collections.emptySet();Set<String> s=watchedCache[a];if(s==null){try{s=Collections.synchronizedSet(new HashSet<>(sp(a).getStringSet("watched",Collections.emptySet())));}catch(Throwable t){s=Collections.synchronizedSet(new HashSet<>());}watchedCache[a]=s;}return s;}
   public static boolean isWatched(int a,long id){return id>0&&watched(a).contains(String.valueOf(id));}
   public static void toggleWatch(int a,long id){Set<String> s=new HashSet<>(watched(a));String k=String.valueOf(id);TLRPC.User u=MessagesController.getInstance(a).getUser(id);if(s.contains(k)){s.remove(k);watchedCache[a]=Collections.synchronizedSet(s);sp(a).edit().putStringSet("watched",s).apply();onlineMap.remove(a+"_"+id);onlineSince.remove(a+"_"+id);toast(tr("Стеження вимкнено","Слежение выключено","Tracking disabled"));}else{s.add(k);watchedCache[a]=Collections.synchronizedSet(s);SharedPreferences.Editor ed=sp(a).edit().putStringSet("watched",s);if(u!=null){ed.putLong("whash_"+id,u.access_hash);ed.putString("wname_"+id,userLabel(u,id));}ed.apply();startWatcher();if(u!=null){onlineMap.remove(a+"_"+id);boolean on=isStatusOnline(a,u.status);onlineMap.put(a+"_"+id,on);if(on)onlineSince.put(a+"_"+id,System.currentTimeMillis());String m=userLabel(u,id)+(on?tr(" — ЗАРАЗ ОНЛАЙН"," — СЕЙЧАС ОНЛАЙН"," — CURRENTLY ONLINE"):tr(" — додано в радар (зараз офлайн)"," — добавлен в радар (сейчас офлайн)"," — added to radar (currently offline)"));log(a,m);toast(m);}}}
