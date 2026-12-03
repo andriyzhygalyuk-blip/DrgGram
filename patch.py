@@ -1,4 +1,4 @@
-import os, re, json, copy, shutil, subprocess
+import os, re, json, copy, shutil, subprocess, urllib.request
 from PIL import Image, ImageDraw
 
 run_no = int(os.environ.get("RUN_NO", "1") or "1")
@@ -7,6 +7,49 @@ if os.path.exists("gradle.properties"):
   with open("gradle.properties", "r", encoding="utf-8") as f: gp = f.read()
   gp = re.sub(r"APP_VERSION_CODE\s*=\s*\d+", f"APP_VERSION_CODE={new_vc}", gp)
   with open("gradle.properties", "w", encoding="utf-8") as f: f.write(gp)
+
+def install_google_sans():
+  def fetch_bytes(url, ua="Mozilla/4.0"):
+    try:
+      req = urllib.request.Request(url, headers={"User-Agent": ua})
+      with urllib.request.urlopen(req, timeout=15) as resp: return resp.read()
+    except Exception: return None
+  def is_valid_ttf(data):
+    return data is not None and len(data) > 20000 and data[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true")
+  urls = {}
+  css_data = fetch_bytes("https://fonts.googleapis.com/css?family=Google+Sans:400,500,700&subset=cyrillic,latin", ua="Mozilla/4.0")
+  if css_data:
+    css = css_data.decode("utf-8", errors="ignore")
+    for blk in re.findall(r"@font-face\s*\{[^}]+\}", css, flags=re.S):
+      wm = re.search(r"font-weight\s*:\s*(\d+)", blk)
+      um = re.search(r"url\((https://[^)'\"]+\.ttf)\)", blk)
+      if wm and um: urls[wm.group(1)] = um.group(1)
+  fallbacks = {
+    "400": [urls.get("400"), "https://raw.githubusercontent.com/hprobotic/Google-Sans-Font/master/GoogleSans-Regular.ttf"],
+    "500": [urls.get("500"), "https://raw.githubusercontent.com/hprobotic/Google-Sans-Font/master/GoogleSans-Medium.ttf"],
+    "700": [urls.get("700"), "https://raw.githubusercontent.com/hprobotic/Google-Sans-Font/master/GoogleSans-Bold.ttf"],
+  }
+  names = {"400": "drg_gs_regular.ttf", "500": "drg_gs_medium.ttf", "700": "drg_gs_bold.ttf"}
+  loaded = {}
+  for w, cand_list in fallbacks.items():
+    for u in cand_list:
+      if not u: continue
+      d = fetch_bytes(u)
+      if is_valid_ttf(d): loaded[w] = d; break
+  if loaded:
+    for fd in ["TMessagesProj/assets/fonts", "TMessagesProj/src/main/assets/fonts"]:
+      os.makedirs(fd, exist_ok=True)
+      for w, data in loaded.items():
+        with open(os.path.join(fd, names[w]), "wb") as f: f.write(data)
+    for root, _, fs in os.walk("TMessagesProj"):
+      for fn in fs:
+        fp = os.path.join(root, fn)
+        if fn == "rmedium.ttf" and "500" in loaded:
+          with open(fp, "wb") as f: f.write(loaded["500"])
+        elif fn == "rbold.ttf" and "700" in loaded:
+          with open(fp, "wb") as f: f.write(loaded["700"])
+  print("[DrgFont] Google Sans installed:", {k: len(v) for k, v in loaded.items()})
+install_google_sans()
 
 wav_src = next((f for f in os.listdir(".") if f.lower().endswith((".wav", ".mp3", ".m4a", ".ogg"))), None)
 for a_dir in ["TMessagesProj/assets", "TMessagesProj/src/main/assets", "TMessagesProj_AppStandalone/assets", "TMessagesProj_AppStandalone/src/main/assets", "TMessagesProj/src/main/res/raw"]:
@@ -194,11 +237,8 @@ for root, _, files in os.walk("."):
           jc2 = re.sub(r"\.setImageResource\s*\(\s*(?:org\.telegram\.messenger\.)?R\.drawable\.telegram_logo_2\s*\)", ".setImageDrawable(org.telegram.ui.ActionBar.ActionBar.drgLogoDrawable())", jc)
           jc2 = re.sub(r"\bContextCompat\.getDrawable\s*\(\s*[^,)]+,\s*(?:org\.telegram\.messenger\.)?R\.drawable\.telegram_logo_2\s*\)", "org.telegram.ui.ActionBar.ActionBar.drgLogoDrawable()", jc2)
           jc2 = re.sub(r"(?<![.\w])(?:(?:getContext\(\)|context|getParentActivity\(\)|ApplicationLoader\.applicationContext)\.)?(?:getResources\(\)\.)?getDrawable\s*\(\s*(?:org\.telegram\.messenger\.)?R\.drawable\.telegram_logo_2\s*\)", "org.telegram.ui.ActionBar.ActionBar.drgLogoDrawable()", jc2)
-          if jc2 != jc:
-            jc = jc2
-            logo_files.append(f)
-          else:
-            logo_files.append(f + "(UNMATCHED)")
+          if jc2 != jc: jc = jc2; logo_files.append(f)
+          else: logo_files.append(f + "(UNMATCHED)")
         if jc != orig:
           with open(p, "w", encoding="utf-8") as file: file.write(jc)
     except Exception: pass
@@ -220,13 +260,9 @@ def patch_apk_mime():
   tok = ".setDataAndType("
   while i < n:
     idx = s.find(tok, i)
-    if idx < 0:
-      out.append(s[i:])
-      break
+    if idx < 0: out.append(s[i:]); break
     out.append(s[i:idx])
-    j = idx + len(tok)
-    depth, comma, end = 1, -1, -1
-    in_str, esc = False, False
+    j = idx + len(tok); depth, comma, end = 1, -1, -1; in_str, esc = False, False
     while j < n and depth > 0:
       ch = s[j]
       if in_str:
@@ -239,22 +275,21 @@ def patch_apk_mime():
         elif ch == ")":
           depth -= 1
           if depth == 0: end = j; break
-        elif ch == "," and depth == 1 and comma < 0:
-          comma = j
+        elif ch == "," and depth == 1 and comma < 0: comma = j
       j += 1
     if comma > 0 and end > comma:
-      a1 = s[idx + len(tok):comma].strip()
-      a2 = s[comma + 1:end].strip()
-      if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", a1):
-        out.append(f".setDataAndType({a1}, org.telegram.messenger.DrgPluginManager.fixApkMime({a1}, {a2}))")
-      else:
-        out.append(s[idx:end + 1])
+      a1, a2 = s[idx + len(tok):comma].strip(), s[comma + 1:end].strip()
+      if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", a1): out.append(f".setDataAndType({a1}, org.telegram.messenger.DrgPluginManager.fixApkMime({a1}, {a2}))")
+      else: out.append(s[idx:end + 1])
       i = end + 1
-    else:
-      out.append(tok)
-      i = idx + len(tok)
+    else: out.append(tok); i = idx + len(tok)
   with open(p, "w", encoding="utf-8") as f: f.write("".join(out))
 patch_apk_mime()
+
+# Google Sans global font hooks
+patch("messenger/AndroidUtilities.java", r"(public\s+static\s+Typeface\s+getTypeface\s*\(\s*String\s+(\w+)\s*\)\s*\{)", r"\1 Typeface _drgTf = org.telegram.messenger.DrgStyle.resolveTypeface(\2); if (_drgTf != null) return _drgTf;", 1)
+patch("ui/ActionBar/SimpleTextView.java", r"(textPaint\s*=\s*new\s+TextPaint\s*\(\s*Paint\.ANTI_ALIAS_FLAG\s*\)\s*;)", r"\1 textPaint.setTypeface(org.telegram.messenger.DrgStyle.fontRegular());", 1)
+patch("ui/ActionBar/Theme.java", r"(chat_msgTextPaint\s*=\s*new\s+TextPaint\s*\(\s*Paint\.ANTI_ALIAS_FLAG\s*\)\s*;)", r"\1 chat_msgTextPaint.setTypeface(org.telegram.messenger.DrgStyle.fontRegular());", 1)
 
 def find_brace_end(s, start_after_open):
   i, n, depth = start_after_open, len(s), 1
@@ -309,34 +344,7 @@ def patch_actionbar_helpers():
   if "drgLogoDrawable(" in s: return
   helper = '''
   public static android.graphics.drawable.Drawable drgLogoDrawable() {
-    return new android.graphics.drawable.Drawable() {
-      private final android.text.TextPaint tp = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-      {
-        tp.setColor(0xFFFFFFFF);
-        tp.setTypeface(org.telegram.messenger.AndroidUtilities.bold());
-        tp.setTextSize(org.telegram.messenger.AndroidUtilities.dpf2(19.5f));
-        tp.setTextAlign(android.graphics.Paint.Align.LEFT);
-      }
-      @Override public void draw(android.graphics.Canvas c) {
-        android.graphics.Rect b = getBounds();
-        if (b.width() <= 0 || b.height() <= 0) return;
-        float tw = tp.measureText("DrgGram");
-        android.graphics.Paint.FontMetrics fm = tp.getFontMetrics();
-        float y = b.exactCenterY() - (fm.ascent + fm.descent) / 2f;
-        c.save();
-        if (tw > b.width() && tw > 0) {
-          float sc = b.width() / tw;
-          c.scale(sc, sc, b.left, b.exactCenterY());
-        }
-        c.drawText("DrgGram", b.left, y, tp);
-        c.restore();
-      }
-      @Override public void setAlpha(int a) { tp.setAlpha(a); }
-      @Override public void setColorFilter(android.graphics.ColorFilter cf) { tp.setColorFilter(cf); }
-      @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
-      @Override public int getIntrinsicWidth() { return org.telegram.messenger.AndroidUtilities.dp(90); }
-      @Override public int getIntrinsicHeight() { return org.telegram.messenger.AndroidUtilities.dp(22); }
-    };
+    return org.telegram.messenger.DrgStyle.makeShimmerLogoDrawable(21.5f, false);
   }
   public boolean drgIsMainTitleBar() {
     return !(parentFragment instanceof org.telegram.ui.ChatActivity) && !(parentFragment instanceof org.telegram.ui.ProfileActivity);
@@ -394,6 +402,9 @@ def patch_title_methods(rel, is_actionbar):
 
 patch_title_methods("ui/ActionBar/ActionBar.java", True)
 patch_title_methods("ui/Stories/DialogStoriesCell.java", False)
+# Tight logo width so Premium emoji sits close to "DrgGram"
+patch("ui/Stories/DialogStoriesCell.java", r"addView\s*\(\s*telegramLogoView\s*,\s*LayoutHelper\.createFrame\s*\(\s*90\s*,\s*22\s*\)\s*\)\s*;", "addView(telegramLogoView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 26));", 0)
+patch("ui/Stories/DialogStoriesCell.java", r"(telegramLogoView\.setTranslationY\s*\([^;]*?)4\.333f", r"\g<1>2.333f", 0)
 
 patch("ui/ActionBar/SimpleTextView.java", r"(public\s+boolean\s+setText\s*\(\s*CharSequence\s+(\w+)\s*,\s*boolean\s+(\w+)\s*\)\s*\{)", r'\1 if (\2 != null) { android.view.ViewParent _p = getParent(); for (int _k = 0; _k < 6 && _p != null; _k++, _p = _p.getParent()) { String _cn = _p.getClass().getSimpleName(); if (_cn.contains("ChatAvatarContainer") || _cn.contains("DialogCell")) break; if (_p instanceof org.telegram.ui.ActionBar.ActionBar) { if (((org.telegram.ui.ActionBar.ActionBar) _p).drgIsMainTitleBar()) \2 = org.telegram.ui.ActionBar.ActionBar.drgFixTitle(\2); break; } if (_cn.contains("DialogStoriesCell")) { \2 = org.telegram.ui.ActionBar.ActionBar.drgFixTitle(\2); break; } } }', 1)
 
@@ -427,75 +438,30 @@ def patch_locale_controller():
   if not os.path.exists(p): return
   with open(p, "r", encoding="utf-8") as f: s = f.read()
   if "drgBrand(" in s: return
-
   has_beta_res = False
   for r, _, fs in os.walk("TMessagesProj/src/main/res"):
     if "strings.xml" in fs:
       try:
-        if 'name="AppNameBeta"' in open(os.path.join(r, "strings.xml"), encoding="utf-8").read():
-          has_beta_res = True
-          break
-      except Exception:
-        pass
+        if 'name="AppNameBeta"' in open(os.path.join(r, "strings.xml"), encoding="utf-8").read(): has_beta_res = True; break
+      except Exception: pass
   beta_cond = " || stringRes == R.string.AppNameBeta" if has_beta_res else ""
-
-  s = re.sub(
-      r"(@Nullable\s+private\s+String\s+)getStringV2(\s*\(\s*String\s+key\s*,\s*@StringRes\s+int\s+stringRes\s*,\s*String\s+fallback\s*\)\s*\{)",
-      f'''@Nullable
-    private String getStringV2(String key, @StringRes int stringRes, String fallback) {{
-        if (stringRes == R.string.AppName{beta_cond} || "AppName".equals(key) || "AppNameBeta".equals(key)) {{
-            return "DrgGram";
-        }}
-        return drgBrand(getStringV2Raw(key, stringRes, fallback));
-    }}
-
-    \\1getStringV2Raw\\2''',
-      s,
-      count=1
-  )
-
-  s = re.sub(
-      r"(public\s+static\s+String\s+)getServerString(\s*\(\s*String\s+key\s*\)\s*\{)",
-      '''public static String getServerString(String key) {
-        if ("AppName".equals(key) || "AppNameBeta".equals(key)) return "DrgGram";
-        return drgBrand(getServerStringRaw(key));
-    }
-
-    private static String getServerStringRaw\\2''',
-      s,
-      count=1
-  )
-
-  s = re.sub(
-      r"(private\s+String\s+)getLocalizedString(\s*\(\s*String\s+key\s*\)\s*\{)",
-      '''private String getLocalizedString(String key) {
-        if ("AppName".equals(key) || "AppNameBeta".equals(key)) return "DrgGram";
-        return drgBrand(getLocalizedStringRaw(key));
-    }
-
-    \\1getLocalizedStringRaw\\2''',
-      s,
-      count=1
-  )
-
+  s = re.sub(r"(@Nullable\s+private\s+String\s+)getStringV2(\s*\(\s*String\s+key\s*,\s*@StringRes\s+int\s+stringRes\s*,\s*String\s+fallback\s*\)\s*\{)", f'@Nullable\n    private String getStringV2(String key, @StringRes int stringRes, String fallback) {{\n        if (stringRes == R.string.AppName{beta_cond} || "AppName".equals(key) || "AppNameBeta".equals(key)) return "DrgGram";\n        return drgBrand(getStringV2Raw(key, stringRes, fallback));\n    }}\n\n    \\1getStringV2Raw\\2', s, count=1)
+  s = re.sub(r"(public\s+static\s+String\s+)getServerString(\s*\(\s*String\s+key\s*\)\s*\{)", 'public static String getServerString(String key) {\n        if ("AppName".equals(key) || "AppNameBeta".equals(key)) return "DrgGram";\n        return drgBrand(getServerStringRaw(key));\n    }\n\n    private static String getServerStringRaw\\2', s, count=1)
+  s = re.sub(r"(private\s+String\s+)getLocalizedString(\s*\(\s*String\s+key\s*\)\s*\{)", 'private String getLocalizedString(String key) {\n        if ("AppName".equals(key) || "AppNameBeta".equals(key)) return "DrgGram";\n        return drgBrand(getLocalizedStringRaw(key));\n    }\n\n    \\1getLocalizedStringRaw\\2', s, count=1)
   helper = r'''
     private static final java.util.regex.Pattern DRG_BRAND_PAT = java.util.regex.Pattern.compile(
         "(?<![./@\\w])Telegram(?:\\s+Beta)?(?!\\.(?:org|me|com|dog|dev)\\b)(?![/\\w])|(?<![\\p{L}\\d_])(?:\\u0422\\u0435\\u043b\\u0435\\u0433\\u0440\\u0430\\u043c|\\u0422\\u0435\\u043b\\u0435\\u0433\\u0440\\u0430\\u043c\\u043c)(?![\\p{L}\\d_])",
         java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
     );
-
     private static String drgBrand(String s) {
         if (s == null || s.isEmpty()) return s;
-        if (s.indexOf('T') < 0 && s.indexOf('t') < 0 && s.indexOf('\u0422') < 0 && s.indexOf('\u0442') < 0) {
-            return s;
-        }
+        if (s.indexOf('T') < 0 && s.indexOf('t') < 0 && s.indexOf('\u0422') < 0 && s.indexOf('\u0442') < 0) return s;
         return DRG_BRAND_PAT.matcher(s).replaceAll("DrgGram");
     }
 '''
   lb = s.rfind("}")
   if lb > 0:
-    s = s[:lb] + helper + s[lb:]
-    with open(p, "w", encoding="utf-8") as f: f.write(s)
+    with open(p, "w", encoding="utf-8") as f: f.write(s[:lb] + helper + s[lb:])
     print("[DrgTitle] LocaleController getStringV2 patched OK")
 
 patch("ui/IntroActivity.java", r"return\s+fragmentView\s*;", "org.telegram.messenger.DrgPluginManager.applyIntroLogoOverlay(fragmentView); return fragmentView;", 0)
@@ -553,7 +519,7 @@ patch("ui/ActionBar/ActionBarMenuItem.java", r"(public\s+void\s+toggleSubMenu\s*
 patch("ui/Cells/ChatMessageCell.java", r"(public\s+void\s+measureTime\s*\(\s*MessageObject\s+(\w+)\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgPluginManager.onMessageObserved(currentAccount, \2);")
 patch("ui/Cells/ChatMessageCell.java", r"(?m)(^\s*(?:public|protected|private)\s+void\s+setMessageObject\s*\(\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*MessageObject\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgPluginManager.onMessageObserved(currentAccount, \2);", 0)
 patch("ui/Cells/ChatMessageCell.java", r"(currentTimeString\s*=\s*[^;]+;)", r"\1 if (currentMessageObject != null && org.telegram.messenger.DrgPluginManager.isMessageDeleted(currentAccount, currentMessageObject)) { currentTimeString = org.telegram.messenger.DrgPluginManager.prependSvgTrashSpan(currentTimeString); }", 0)
-patch("ui/DialogsActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("dialogs_onResume"); org.telegram.messenger.DrgPluginManager.onDialogsResume(); org.telegram.messenger.DrgPluginManager.H.postDelayed(() -> org.telegram.messenger.DrgTdata.syncImportedUserIfNeeded(org.telegram.messenger.UserConfig.selectedAccount), 1500L);', 0)
+patch("ui/DialogsActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("dialogs_onResume"); org.telegram.messenger.DrgPluginManager.onDialogsResume(); org.telegram.messenger.DrgStyle.attachDialogsHeaderGlow(fragmentView); org.telegram.messenger.DrgPluginManager.H.postDelayed(() -> org.telegram.messenger.DrgTdata.syncImportedUserIfNeeded(org.telegram.messenger.UserConfig.selectedAccount), 1500L);', 0)
 for rel_ui in ["ui/DialogsActivity.java", "ui/Stories/DialogStoriesCell.java", "ui/MainTabsActivity.java"]:
   patch(rel_ui, r"(?:LocaleController\.)?getString\s*\(\s*(?:\"AppName(?:Beta)?\"\s*,\s*)?R\.string\.AppName(?:Beta)?\s*\)", '"DrgGram"', 0)
   patch(rel_ui, r"(\breturn\s+|[=?:,(]\s*)\"Telegram(?: Beta)?\"", r'\1"DrgGram"', 0)
@@ -592,8 +558,7 @@ def patch_noforwards_reads(rel):
     if end_idx <= seg_start: return
     chunk = s[seg_start:end_idx]
     chunk2, k = pat.subn(r"(\1.\2 && !org.telegram.messenger.DrgExtra.isBypassProtect())", chunk)
-    cnt += k
-    out.append(chunk2)
+    cnt += k; out.append(chunk2)
   while i < n:
     ch, nx = s[i], (s[i + 1] if i + 1 < n else "")
     if in_lc:
