@@ -354,13 +354,14 @@ public class DrgPluginManager {
   private static String calcRegDate(long uid){long[][] pts={{1000000L,1378000000L},{50000000L,1420070400L},{150000000L,1451606400L},{300000000L,1483228800L},{500000000L,1514764800L},{800000000L,1546300800L},{1200000000L,1585699200L},{1700000000L,1614556800L},{2200000000L,1640995200L},{5200000000L,1656633600L},{6000000000L,1677628800L},{6800000000L,1704067200L},{7500000000L,1725148800L},{8200000000L,1743465600L},{9000000000L,1788220800L}};long ts=pts[pts.length-1][1];if(uid<=pts[0][0])ts=pts[0][1];else{for(int i=0;i<pts.length-1;i++){if(uid>=pts[i][0]&&uid<=pts[i+1][0]){double f=(double)(uid-pts[i][0])/(double)(pts[i+1][0]-pts[i][0]);ts=pts[i][1]+(long)(f*(pts[i+1][1]-pts[i][1]));break;}}}return new SimpleDateFormat("dd.MM.yyyy",Locale.getDefault()).format(new Date(ts*1000L));}
   public static String getProfileBadge(int a,long uid){if(uid<=0)uid=UserConfig.getInstance(a).getClientUserId();if(uid<=0)return "";try{TLRPC.User u=MessagesController.getInstance(a).getUser(uid);int dc=(u!=null&&u.photo!=null)?u.photo.dc_id:0;return "ID: "+uid+" • "+(dc>0?("DC"+dc):"DC2")+" • "+calcRegDate(uid);}catch(Throwable t){return "ID: "+uid;}}
 
-  // ===== GEMINI EXPRESSIVE PROFILE BADGE (UNDER "у мережі" / ABOVE ACTION BUTTONS, OWN & OTHERS) =====
+  // ===== GEMINI EXPRESSIVE PROFILE BADGE (UNDER "у мережі" / ABOVE ACTION BUTTONS, NO FLICKER) =====
 
   private static final class ProfileBadgeView extends FrameLayout {
     private final TextView labelTv;
     private long copyWaveStart=0L;
     private boolean copyWaveActive=false;
     private boolean waveTickScheduled=false;
+    boolean wantShow=false;
     private final Paint bgPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint wavePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rimPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -405,7 +406,7 @@ public class DrgPluginManager {
           float rad=rf.height()*0.5f;
 
           bgPaint.setShader(new LinearGradient(rf.left,rf.top,rf.right,rf.bottom,
-              new int[]{0xEC0A1736,0xF013295D,0xEC0B1D47},null,Shader.TileMode.CLAMP));
+              new int[]{0xF20A1736,0xF513295D,0xF20B1D47},null,Shader.TileMode.CLAMP));
           c.drawRoundRect(rf,rad,rad,bgPaint);
 
           if(copyWaveActive){
@@ -432,7 +433,7 @@ public class DrgPluginManager {
           }
 
           rimPaint.setShader(new LinearGradient(rf.left,rf.top,rf.right,rf.bottom,
-              new int[]{0x8060A5FA,0x3A3B82F6,0x6638BDF8},null,Shader.TileMode.CLAMP));
+              new int[]{0x9060A5FA,0x443B82F6,0x7738BDF8},null,Shader.TileMode.CLAMP));
           c.drawRoundRect(rf,rad,rad,rimPaint);
         }
         @Override public void setAlpha(int a){}
@@ -444,6 +445,14 @@ public class DrgPluginManager {
     }
 
     void setBadgeText(String s){labelTv.setText(s);}
+
+    void setShownSmooth(boolean show){
+      setClickable(show);
+      if(show==wantShow)return;
+      wantShow=show;
+      animate().cancel();
+      animate().alpha(show?1f:0f).setDuration(show?140L:90L).start();
+    }
 
     void triggerCopyWave(){
       copyWaveStart=SystemClock.uptimeMillis();
@@ -479,7 +488,39 @@ public class DrgPluginManager {
     return best;
   }
 
-  private static void findProfileOnlineAnchor(View v,View ignoreBadge,int[] rootLoc,int rw,int avBot,int[] out){
+  private static void collectButtonCardTops(View v,View ignoreBadge,int[] rootLoc,int rw,int avBot,List<Integer> outTops){
+    if(v==null||v==ignoreBadge||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.08f)return;
+    String cn=v.getClass().getSimpleName();
+    if(cn.contains("ActionBar"))return;
+    int w=v.getWidth(),h=v.getHeight();
+    if(w<=0||h<=0)return;
+    int[] vl=new int[2];
+    v.getLocationInWindow(vl);
+    int t=vl[1]-rootLoc[1];
+    if(t>AndroidUtilities.dp(370))return;
+    int minT=(avBot>0)?(avBot+AndroidUtilities.dp(45)):AndroidUtilities.dp(170);
+    if(t>=minT&&w>=AndroidUtilities.dp(50)&&w<=rw*0.36f&&h>=AndroidUtilities.dp(40)&&h<=AndroidUtilities.dp(88)){
+      outTops.add(t);
+      return;
+    }
+    if(v instanceof ViewGroup){
+      ViewGroup vg=(ViewGroup)v;
+      for(int i=0;i<vg.getChildCount();i++)collectButtonCardTops(vg.getChildAt(i),ignoreBadge,rootLoc,rw,avBot,outTops);
+    }
+  }
+
+  private static int findProfileButtonsTop(ViewGroup root,View ignoreBadge,int[] rootLoc,int rw,int avBot){
+    List<Integer> tops=new ArrayList<>();
+    collectButtonCardTops(root,ignoreBadge,rootLoc,rw,avBot,tops);
+    if(tops.size()<3)return -1;
+    Collections.sort(tops);
+    for(int i=0;i<=tops.size()-3;i++){
+      if(tops.get(i+2)-tops.get(i)<=AndroidUtilities.dp(12))return tops.get(i);
+    }
+    return -1;
+  }
+
+  private static void findProfileOnlineAnchor(View v,View ignoreBadge,int[] rootLoc,int rw,int avBot,int btnTop,int[] out){
     if(v==null||v==ignoreBadge||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.08f)return;
     String cn=v.getClass().getSimpleName();
     if(cn.contains("ActionBar"))return;
@@ -492,6 +533,7 @@ public class DrgPluginManager {
     int l=vl[0]-rootLoc[0],t=vl[1]-rootLoc[1],r=l+w,b=t+h;
     int minT=(avBot>0)?(avBot-AndroidUtilities.dp(4)):AndroidUtilities.dp(130);
     int maxB=(avBot>0)?(avBot+AndroidUtilities.dp(66)):AndroidUtilities.dp(255);
+    if(btnTop>0&&btnTop+AndroidUtilities.dp(4)<maxB)maxB=btnTop+AndroidUtilities.dp(4);
     if(t>maxB)return;
     if((v instanceof TextView||cn.contains("SimpleTextView"))&&w>=AndroidUtilities.dp(24)&&h>=AndroidUtilities.dp(12)&&h<=AndroidUtilities.dp(44)){
       int cx=(l+r)/2;
@@ -503,7 +545,7 @@ public class DrgPluginManager {
     }
     if(v instanceof ViewGroup){
       ViewGroup vg=(ViewGroup)v;
-      for(int i=0;i<vg.getChildCount();i++)findProfileOnlineAnchor(vg.getChildAt(i),ignoreBadge,rootLoc,rw,avBot,out);
+      for(int i=0;i<vg.getChildCount();i++)findProfileOnlineAnchor(vg.getChildAt(i),ignoreBadge,rootLoc,rw,avBot,btnTop,out);
     }
   }
 
@@ -524,32 +566,30 @@ public class DrgPluginManager {
       int[] rootLoc=new int[2];
       root.getLocationInWindow(rootLoc);
       int avBot=findProfileAvatarBottom(root,tv,rootLoc,rw);
+      int btnTop=findProfileButtonsTop(root,tv,rootLoc,rw,avBot);
       int[] on={-1,rw/2};
-      findProfileOnlineAnchor(root,tv,rootLoc,rw,avBot,on);
+      findProfileOnlineAnchor(root,tv,rootLoc,rw,avBot,btnTop,on);
 
       int onBot=on[0],onCx=on[1];
       int sb=AndroidUtilities.statusBarHeight>0?AndroidUtilities.statusBarHeight:AndroidUtilities.dp(28);
 
-      boolean show=(onBot>0&&onBot>=sb+AndroidUtilities.dp(62)&&(avBot<0||onBot>avBot+AndroidUtilities.dp(10)));
+      float targetY=onBot+AndroidUtilities.dp(1.5f);
+      if(btnTop>0){
+        float maxAboveBtns=btnTop-bh-AndroidUtilities.dp(3.0f);
+        if(targetY>maxAboveBtns)targetY=maxAboveBtns;
+      }
+
+      boolean show=(onBot>0&&onBot>=sb+AndroidUtilities.dp(62)&&(avBot<0||targetY>=avBot+AndroidUtilities.dp(20))&&(btnTop<0||btnTop>=sb+AndroidUtilities.dp(80)));
       if(show){
         float targetX=Math.max(AndroidUtilities.dp(10),Math.min(rw-bw-AndroidUtilities.dp(10),onCx-bw*0.5f));
-        float targetY=onBot+AndroidUtilities.dp(1.5f);
         float dx=targetX-tv.getLeft();
         float dy=targetY-tv.getTop();
         if(Math.abs(tv.getTranslationX()-dx)>1f)tv.setTranslationX(dx);
         if(Math.abs(tv.getTranslationY()-dy)>1f)tv.setTranslationY(dy);
-        if(tv.getAlpha()<0.99f){
-          tv.animate().cancel();
-          tv.animate().alpha(1f).setDuration(140L).start();
-        }
-        tv.setClickable(true);
+        tv.setShownSmooth(true);
         tv.bringToFront();
       }else{
-        if(tv.getAlpha()>0.01f){
-          tv.animate().cancel();
-          tv.animate().alpha(0f).setDuration(100L).start();
-        }
-        tv.setClickable(false);
+        tv.setShownSmooth(false);
       }
     }catch(Throwable ignored){}
   }
