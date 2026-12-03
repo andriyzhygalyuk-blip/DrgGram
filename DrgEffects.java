@@ -130,6 +130,14 @@ public class DrgEffects {
     }
   }
 
+  private static boolean isClassOrSuper(Class<?> cls, String namePart) {
+    while (cls != null && cls != Object.class) {
+      if (cls.getSimpleName().contains(namePart)) return true;
+      cls = cls.getSuperclass();
+    }
+    return false;
+  }
+
   private static Field findField(Class<?> cls, String name) {
     while (cls != null && cls != Object.class) {
       try {
@@ -144,62 +152,116 @@ public class DrgEffects {
 
   public static void attachChatInputGlow(final View chatRoot) {
     if (!(chatRoot instanceof ViewGroup)) return;
-    DrgPluginManager.H.postDelayed(() -> {
-      try {
-        if (!chatRoot.isAttachedToWindow()) return;
-        ViewGroup rootVg = (ViewGroup) chatRoot;
+    for (int delay : new int[]{120, 360, 750}) {
+      DrgPluginManager.H.postDelayed(() -> {
+        try {
+          if (!chatRoot.isAttachedToWindow()) return;
+          ViewGroup rootVg = (ViewGroup) chatRoot;
 
-        View oldVoice = rootVg.findViewWithTag("drg_voice_circle_aura");
-        if (oldVoice != null) rootVg.removeView(oldVoice);
+          View oldVoice = rootVg.findViewWithTag("drg_voice_circle_aura");
+          if (oldVoice != null) rootVg.removeView(oldVoice);
 
-        List<View> all = new ArrayList<>();
-        collectViews(rootVg, all);
-        ViewGroup enterView = null;
-        for (View v : all) {
-          if (v instanceof ViewGroup && v.getClass().getSimpleName().contains("ChatActivityEnterView")) {
-            enterView = (ViewGroup) v;
-            break;
+          List<View> all = new ArrayList<>();
+          collectViews(rootVg, all);
+          ViewGroup enterView = null;
+          for (View v : all) {
+            if (v instanceof ViewGroup && isClassOrSuper(v.getClass(), "ChatActivityEnterView")) {
+              enterView = (ViewGroup) v;
+              break;
+            }
           }
-        }
-        if (enterView == null) return;
+          if (enterView == null) return;
 
-        final ViewGroup fEnter = enterView;
-        if (fEnter.findViewWithTag("drg_input_glow") == null) {
-          InputGlowOverlay overlay = new InputGlowOverlay(fEnter.getContext(), fEnter);
-          overlay.setTag("drg_input_glow");
-          overlay.setClickable(false);
-          overlay.setFocusable(false);
-          fEnter.addView(overlay, new ViewGroup.LayoutParams(
-              ViewGroup.LayoutParams.MATCH_PARENT,
-              ViewGroup.LayoutParams.MATCH_PARENT
-          ));
-        }
+          final ViewGroup fEnter = enterView;
+          if (fEnter.findViewWithTag("drg_input_glow") == null) {
+            InputGlowOverlay overlay = new InputGlowOverlay(fEnter.getContext(), fEnter);
+            overlay.setTag("drg_input_glow");
+            overlay.setClickable(false);
+            overlay.setFocusable(false);
+            fEnter.addView(overlay, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+          }
 
-        styleEnterActionButtons(fEnter);
-        if (!Boolean.TRUE.equals(fEnter.getTag(0x7F000031))) {
-          fEnter.setTag(0x7F000031, Boolean.TRUE);
-          fEnter.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> styleEnterActionButtons(fEnter));
-        }
-      } catch (Throwable ignored) {}
-    }, 220L);
+          styleEnterActionButtons(fEnter);
+          if (!Boolean.TRUE.equals(fEnter.getTag(0x7F000031))) {
+            fEnter.setTag(0x7F000031, Boolean.TRUE);
+            fEnter.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> styleEnterActionButtons(fEnter));
+          }
+        } catch (Throwable ignored) {}
+      }, delay);
+    }
   }
 
   private static void styleEnterActionButtons(ViewGroup enterView) {
     if (enterView == null) return;
-    for (String fname : new String[]{"audioVideoButtonContainer", "recordAudioVideoButton", "sendButton", "doneButton"}) {
+    boolean appliedAny = false;
+    for (String fname : new String[]{"audioVideoButtonContainer", "recordAudioVideoButton", "sendButtonContainer", "sendButton", "doneButton"}) {
       try {
         Field f = findField(enterView.getClass(), fname);
         if (f == null) continue;
         Object val = f.get(enterView);
         if (val instanceof View) {
-          applyGeminiOrbToButton((View) val);
+          View btn = (View) val;
+          if (hasStyledAncestor(btn, enterView)) {
+            clearChildBackgrounds(btn);
+            continue;
+          }
+          applyGeminiOrbToButton(btn);
+          appliedAny = true;
         }
       } catch (Throwable ignored) {}
+    }
+
+    if (!appliedAny && enterView.getWidth() > 0 && enterView.getHeight() > 0) {
+      int ew = enterView.getWidth(), eh = enterView.getHeight();
+      int[] eLoc = new int[2], vLoc = new int[2];
+      enterView.getLocationInWindow(eLoc);
+      List<View> all = new ArrayList<>();
+      collectViews(enterView, all);
+      for (View v : all) {
+        if (v == enterView || v.getVisibility() == View.GONE) continue;
+        int vw = v.getWidth(), vh = v.getHeight();
+        if (vw < AndroidUtilities.dp(34) || vh < AndroidUtilities.dp(34) || vw > AndroidUtilities.dp(68) || vh > AndroidUtilities.dp(68)) continue;
+        if (Math.abs(vw - vh) > AndroidUtilities.dp(10)) continue;
+        v.getLocationInWindow(vLoc);
+        int relX = vLoc[0] - eLoc[0];
+        int relY = vLoc[1] - eLoc[1];
+        if (relX >= ew - AndroidUtilities.dp(72) && relY >= eh - AndroidUtilities.dp(72)) {
+          if (!hasStyledAncestor(v, enterView)) {
+            applyGeminiOrbToButton(v);
+          }
+        }
+      }
+    }
+  }
+
+  private static boolean hasStyledAncestor(View v, View stopAt) {
+    ViewParent p = v.getParent();
+    while (p instanceof View && p != stopAt) {
+      if (((View) p).getBackground() instanceof GeminiOrbDrawable) return true;
+      p = p.getParent();
+    }
+    return false;
+  }
+
+  private static void clearChildBackgrounds(View v) {
+    if (v instanceof ViewGroup) {
+      ViewGroup vg = (ViewGroup) v;
+      for (int i = 0; i < vg.getChildCount(); i++) {
+        View ch = vg.getChildAt(i);
+        if (ch.getBackground() != null && !(ch.getBackground() instanceof GeminiOrbDrawable)) {
+          ch.setBackground(null);
+        }
+        clearChildBackgrounds(ch);
+      }
     }
   }
 
   private static void applyGeminiOrbToButton(View btn) {
     if (btn == null) return;
+    clearChildBackgrounds(btn);
     if (!(btn.getBackground() instanceof GeminiOrbDrawable)) {
       btn.setBackground(new GeminiOrbDrawable(btn));
       if (Build.VERSION.SDK_INT >= 21) {
@@ -284,6 +346,7 @@ public class DrgEffects {
     public void draw(Canvas c) {
       View h = hostRef.get();
       if (h != null) {
+        clearChildBackgrounds(h);
         enforceWhiteIcons(h);
       }
 
@@ -298,12 +361,11 @@ public class DrgEffects {
         pressAnim = Math.max(0f, pressAnim - 0.16f);
       }
 
-      float ins = AndroidUtilities.dpf2(2.4f);
+      float ins = AndroidUtilities.dpf2(2.2f);
       rf.set(b.left + ins, b.top + ins, b.right - ins, b.bottom - ins);
       float rad = Math.min(rf.width(), rf.height()) * 0.5f;
       float cx = rf.centerX(), cy = rf.centerY();
 
-      // 1. Subtle outer luminous aura
       glowPaint.setShader(new RadialGradient(
           cx, cy, Math.max(1f, rad * 1.35f),
           new int[]{pressed ? 0x7038BDF8 : 0x3D2563EB, 0x00000000},
@@ -311,7 +373,6 @@ public class DrgEffects {
       ));
       c.drawCircle(cx, cy, rad * 1.15f, glowPaint);
 
-      // 2. Gemini Expressive diagonal royal-cyan mesh gradient
       long now = SystemClock.uptimeMillis();
       float phase = ((now % 4200L) / 4200f);
       float drift = (float) Math.sin(phase * Math.PI * 2.0) * rf.width() * 0.22f;
@@ -324,7 +385,6 @@ public class DrgEffects {
       fillPaint.setShader(baseGrad);
       c.drawRoundRect(rf, rad, rad, fillPaint);
 
-      // 3. Top-left glossy glass lens highlight (matches Gemini screenshot orb)
       sheenPaint.setShader(new RadialGradient(
           rf.left + rf.width() * 0.34f, rf.top + rf.height() * 0.28f,
           Math.max(1f, rad * 1.15f),
@@ -333,14 +393,12 @@ public class DrgEffects {
       ));
       c.drawRoundRect(rf, rad, rad, sheenPaint);
 
-      // 4. Interactive tap flare
       if (pressAnim > 0.01f) {
         pressPaint.setColor(0xFFFFFFFF);
         pressPaint.setAlpha((int) (55 * pressAnim));
         c.drawRoundRect(rf, rad, rad, pressPaint);
       }
 
-      // 5. Crisp glass rim
       rimPaint.setShader(new LinearGradient(
           rf.left, rf.top, rf.right, rf.bottom,
           new int[]{0x88BFDBFE, 0x303B82F6, 0x441E3A8A}, null, Shader.TileMode.CLAMP
@@ -366,6 +424,7 @@ public class DrgEffects {
     private final int[] myLoc = new int[2], boxLoc = new int[2];
     private SweepGradient grad;
     private float lastCx = -1, lastCy = -1;
+    private long lastBtnSyncMs = 0L;
     private EditText cachedEt;
     private View cachedBox;
 
@@ -392,11 +451,11 @@ public class DrgEffects {
       View cur = cachedEt;
       View best = cachedEt;
       int ew = enterView.getWidth();
-      for (int k = 0; k < 4 && cur.getParent() instanceof View; k++) {
+      for (int k = 0; k < 5 && cur.getParent() instanceof View; k++) {
         View p = (View) cur.getParent();
         if (p == enterView) break;
         int pw = p.getWidth(), ph = p.getHeight();
-        if (pw > 0 && ph >= AndroidUtilities.dp(36) && ph <= AndroidUtilities.dp(170) && (ew <= 0 || pw <= ew - AndroidUtilities.dp(4))) {
+        if (pw > AndroidUtilities.dp(100) && ph >= AndroidUtilities.dp(36) && ph <= AndroidUtilities.dp(170) && (ew <= 0 || pw <= ew)) {
           best = p;
         }
         cur = p;
@@ -407,6 +466,12 @@ public class DrgEffects {
     @Override
     protected void onDraw(Canvas c) {
       if (!isAttachedToWindow()) return;
+      long now = SystemClock.uptimeMillis();
+      if (now - lastBtnSyncMs > 320L) {
+        lastBtnSyncMs = now;
+        styleEnterActionButtons(enterView);
+      }
+
       resolveTarget();
       if (cachedEt == null || cachedBox == null || !cachedEt.isShown() || !cachedBox.isShown()) {
         postInvalidateDelayed(350L);
@@ -438,12 +503,12 @@ public class DrgEffects {
 
       boolean focused = cachedEt.hasFocus() || (cachedEt.getText() != null && cachedEt.getText().length() > 0);
       boolean dark = Theme.isCurrentThemeDark();
-      float deg = ((SystemClock.uptimeMillis() % 4500L) / 4500f) * 360f;
+      float deg = ((now % 4500L) / 4500f) * 360f;
       mat.setRotate(deg, cx, cy);
       grad.setLocalMatrix(mat);
 
       rimPaint.setShader(grad);
-      rimPaint.setAlpha(focused ? (dark ? 220 : 185) : (dark ? 95 : 70));
+      rimPaint.setAlpha(focused ? (dark ? 220 : 185) : (dark ? 110 : 75));
       c.drawRoundRect(rf, rad, rad, rimPaint);
 
       postInvalidateDelayed(focused ? 33L : 66L);
@@ -452,7 +517,7 @@ public class DrgEffects {
 
   // ===== 3. CRISP DARK-BLUE PERIMETER LINE (ADAPTIVE DISPLAY CORNERS + 1 FLASH/MSG) =====
 
-  private static ViewGroup getLiveDecorRoot() {
+  public static ViewGroup getLiveDecorRoot() {
     try {
       BaseFragment f = LaunchActivity.getLastFragment();
       if (f != null && f.getParentActivity() != null && f.getParentActivity().getWindow() != null) {
