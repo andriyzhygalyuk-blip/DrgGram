@@ -1,5 +1,6 @@
 package org.telegram.messenger;
 
+import android.annotation.TargetApi;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
@@ -248,7 +249,7 @@ public class DrgEffects {
     }
   }
 
-  // ===== 3. CRISP DARK-BLUE PERIMETER LINE (1 FLASH PER MSG + VOICE VOLUME PULSE) =====
+  // ===== 3. CRISP DARK-BLUE PERIMETER LINE (ADAPTIVE DISPLAY CORNERS + 1 FLASH/MSG) =====
 
   private static ViewGroup getLiveDecorRoot() {
     try {
@@ -379,6 +380,29 @@ public class DrgEffects {
     });
   }
 
+  @TargetApi(31)
+  private static boolean readCornerRadii31(View v, float ins, float[] out) {
+    try {
+      WindowInsets wi = v.getRootWindowInsets();
+      if (wi == null) return false;
+      int[] pos = {
+          RoundedCorner.POSITION_TOP_LEFT,
+          RoundedCorner.POSITION_TOP_RIGHT,
+          RoundedCorner.POSITION_BOTTOM_RIGHT,
+          RoundedCorner.POSITION_BOTTOM_LEFT
+      };
+      for (int i = 0; i < 4; i++) {
+        RoundedCorner rc = wi.getRoundedCorner(pos[i]);
+        float r = (rc != null) ? Math.max(0f, rc.getRadius() - ins) : 0f;
+        out[i * 2] = r;
+        out[i * 2 + 1] = r;
+      }
+      return true;
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
   private static class EdgeLineView extends View {
     private long pulseStartMs = 0L;
     private long durationMs = 1150L;
@@ -389,6 +413,8 @@ public class DrgEffects {
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Matrix mat = new Matrix();
     private final RectF rf = new RectF();
+    private final Path edgePath = new Path();
+    private final float[] cornerRadii = new float[8];
     private SweepGradient grad;
     private int lastW = -1, lastH = -1;
 
@@ -409,6 +435,14 @@ public class DrgEffects {
     void wakeVoice() {
       if (getVisibility() != View.VISIBLE) setVisibility(View.VISIBLE);
       invalidate();
+    }
+
+    private void updateCornerRadii(float ins) {
+      if (Build.VERSION.SDK_INT >= 31 && readCornerRadii31(this, ins, cornerRadii)) {
+        return;
+      }
+      float defR = Math.max(0f, AndroidUtilities.dp(20) - ins);
+      Arrays.fill(cornerRadii, defR);
     }
 
     @Override
@@ -465,15 +499,17 @@ public class DrgEffects {
 
       float ins = Math.max(AndroidUtilities.dpf2(2.0f), lineW * 0.65f);
       rf.set(ins, ins, w - ins, h - ins);
-      float cornerR = AndroidUtilities.dp(24);
+      updateCornerRadii(ins);
+      edgePath.reset();
+      edgePath.addRoundRect(rf, cornerRadii, Path.Direction.CW);
 
       glowPaint.setShader(grad);
       glowPaint.setAlpha((int) (Math.min(165f, (95f + voiceFade * smoothVol * 65f) * env)));
-      c.drawRoundRect(rf, cornerR, cornerR, glowPaint);
+      c.drawPath(edgePath, glowPaint);
 
       linePaint.setShader(grad);
       linePaint.setAlpha((int) (245 * env));
-      c.drawRoundRect(rf, cornerR, cornerR, linePaint);
+      c.drawPath(edgePath, linePaint);
 
       if (isAttachedToWindow()) postInvalidateDelayed(20L);
     }
