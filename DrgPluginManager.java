@@ -452,13 +452,37 @@ public class DrgPluginManager {
     }
   }
 
-  private static void scanProfileHeaderAnchors(View v,View ignoreBadge,int[] rootLoc,int rw,int depth,int[] res){
-    // res[0]=avBottom, res[1]=onlineBottom, res[2]=onlineCenterX, res[3]=buttonsTop
+  private static int findProfileAvatarBottom(View v,View ignoreBadge,int[] rootLoc,int rw){
+    if(v==null||v==ignoreBadge||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.08f)return -1;
+    String cn=v.getClass().getSimpleName();
+    if(cn.contains("ActionBar"))return -1;
+    int rawW=v.getWidth(),rawH=v.getHeight();
+    if(rawW<=0||rawH<=0)return -1;
+    int w=Math.round(rawW*Math.abs(v.getScaleX()));
+    int h=Math.round(rawH*Math.abs(v.getScaleY()));
+    int[] vl=new int[2];
+    v.getLocationInWindow(vl);
+    int l=vl[0]-rootLoc[0],t=vl[1]-rootLoc[1],r=l+w,b=t+h;
+    if(t>AndroidUtilities.dp(250))return -1;
+    if((v instanceof BackupImageView||cn.contains("Avatar"))&&w>=AndroidUtilities.dp(40)&&h>=AndroidUtilities.dp(40)){
+      if(Math.abs((l+r)*0.5f-rw*0.5f)<rw*0.26f)return b;
+      return -1;
+    }
+    int best=-1;
+    if(v instanceof ViewGroup){
+      ViewGroup vg=(ViewGroup)v;
+      for(int i=0;i<vg.getChildCount();i++){
+        int c=findProfileAvatarBottom(vg.getChildAt(i),ignoreBadge,rootLoc,rw);
+        if(c>best)best=c;
+      }
+    }
+    return best;
+  }
+
+  private static void findProfileOnlineAnchor(View v,View ignoreBadge,int[] rootLoc,int rw,int avBot,int[] out){
     if(v==null||v==ignoreBadge||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.08f)return;
     String cn=v.getClass().getSimpleName();
     if(cn.contains("ActionBar"))return;
-    if((cn.contains("Recycler")||cn.contains("ListView"))&&depth>3)return;
-
     int rawW=v.getWidth(),rawH=v.getHeight();
     if(rawW<=0||rawH<=0)return;
     int w=Math.round(rawW*Math.abs(v.getScaleX()));
@@ -466,45 +490,20 @@ public class DrgPluginManager {
     int[] vl=new int[2];
     v.getLocationInWindow(vl);
     int l=vl[0]-rootLoc[0],t=vl[1]-rootLoc[1],r=l+w,b=t+h;
-
-    if(t>AndroidUtilities.dp(370))return;
-
-    if((v instanceof BackupImageView||cn.contains("Avatar"))&&w>=AndroidUtilities.dp(40)&&h>=AndroidUtilities.dp(40)&&t<AndroidUtilities.dp(250)){
-      if(Math.abs((l+r)*0.5f-rw*0.5f)<rw*0.26f){
-        if(b>res[0])res[0]=b;
-      }
-      return;
-    }
-
-    if(v instanceof ViewGroup&&w>=rw*0.55f&&h>=AndroidUtilities.dp(42)&&h<=AndroidUtilities.dp(88)&&t>=AndroidUtilities.dp(140)){
-      int visCols=0;
-      ViewGroup vg=(ViewGroup)v;
-      for(int i=0;i<vg.getChildCount();i++){
-        View ch=vg.getChildAt(i);
-        if(ch.getVisibility()==View.VISIBLE&&ch.getWidth()>=AndroidUtilities.dp(48)&&ch.getWidth()<=rw*0.42f&&ch.getHeight()>=AndroidUtilities.dp(36)){
-          visCols++;
-        }
-      }
-      if(visCols>=3){
-        if(res[3]<0||t<res[3])res[3]=t;
-        return;
-      }
-    }
-
-    if((v instanceof TextView||cn.contains("SimpleTextView"))&&w>=AndroidUtilities.dp(24)&&h>=AndroidUtilities.dp(12)&&h<=AndroidUtilities.dp(44)&&t>=AndroidUtilities.dp(60)&&b<=AndroidUtilities.dp(340)){
+    int minT=(avBot>0)?(avBot-AndroidUtilities.dp(4)):AndroidUtilities.dp(130);
+    int maxB=(avBot>0)?(avBot+AndroidUtilities.dp(66)):AndroidUtilities.dp(255);
+    if(t>maxB)return;
+    if((v instanceof TextView||cn.contains("SimpleTextView"))&&w>=AndroidUtilities.dp(24)&&h>=AndroidUtilities.dp(12)&&h<=AndroidUtilities.dp(44)){
       int cx=(l+r)/2;
-      if(Math.abs(cx-rw/2)<=AndroidUtilities.dp(44)){
-        if(b>res[1]&&(res[3]<0||b<=res[3]+AndroidUtilities.dp(4))){
-          res[1]=b;
-          res[2]=cx;
-        }
+      if(Math.abs(cx-rw/2)<=AndroidUtilities.dp(44)&&t>=minT&&b<=maxB&&b>out[0]){
+        out[0]=b;
+        out[1]=cx;
       }
       return;
     }
-
     if(v instanceof ViewGroup){
       ViewGroup vg=(ViewGroup)v;
-      for(int i=0;i<vg.getChildCount();i++)scanProfileHeaderAnchors(vg.getChildAt(i),ignoreBadge,rootLoc,rw,depth+1,res);
+      for(int i=0;i<vg.getChildCount();i++)findProfileOnlineAnchor(vg.getChildAt(i),ignoreBadge,rootLoc,rw,avBot,out);
     }
   }
 
@@ -524,33 +523,17 @@ public class DrgPluginManager {
 
       int[] rootLoc=new int[2];
       root.getLocationInWindow(rootLoc);
-      int[] anc={-1,-1,rw/2,-1}; // avBottom, onlineBottom, onlineCenterX, buttonsTop
-      scanProfileHeaderAnchors(root,tv,rootLoc,rw,0,anc);
+      int avBot=findProfileAvatarBottom(root,tv,rootLoc,rw);
+      int[] on={-1,rw/2};
+      findProfileOnlineAnchor(root,tv,rootLoc,rw,avBot,on);
 
-      int avBot=anc[0],onBot=anc[1],onCx=anc[2],btnTop=anc[3];
+      int onBot=on[0],onCx=on[1];
       int sb=AndroidUtilities.statusBarHeight>0?AndroidUtilities.statusBarHeight:AndroidUtilities.dp(28);
 
-      boolean show=false;
-      float targetX=(rw-bw)*0.5f;
-      float targetY=0f;
-
-      if(onBot>0&&onBot>=sb+AndroidUtilities.dp(62)&&(avBot<0||onBot>avBot+AndroidUtilities.dp(10))){
-        if(btnTop>0){
-          int gap=btnTop-onBot;
-          if(gap>=AndroidUtilities.dp(10)){
-            targetY=onBot+(gap-bh)*0.5f;
-            targetX=onCx-bw*0.5f;
-            show=true;
-          }
-        }else{
-          targetY=onBot+AndroidUtilities.dp(5);
-          targetX=onCx-bw*0.5f;
-          show=true;
-        }
-      }
-
+      boolean show=(onBot>0&&onBot>=sb+AndroidUtilities.dp(62)&&(avBot<0||onBot>avBot+AndroidUtilities.dp(10)));
       if(show){
-        targetX=Math.max(AndroidUtilities.dp(10),Math.min(rw-bw-AndroidUtilities.dp(10),targetX));
+        float targetX=Math.max(AndroidUtilities.dp(10),Math.min(rw-bw-AndroidUtilities.dp(10),onCx-bw*0.5f));
+        float targetY=onBot+AndroidUtilities.dp(1.5f);
         float dx=targetX-tv.getLeft();
         float dy=targetY-tv.getTop();
         if(Math.abs(tv.getTranslationX()-dx)>1f)tv.setTranslationX(dx);
