@@ -331,6 +331,34 @@ def find_brace_end(s, start_after_open):
       else: i += 1
   return i
 
+def patch_record_circle_orb():
+  p = J + "ui/Components/ChatActivityEnterView.java"
+  if not os.path.exists(p): return
+  with open(p, "r", encoding="utf-8") as f: s = f.read()
+  if "drgOnDrawOrig" in s: return
+  m_rc = re.search(r"\bclass\s+RecordCircle\s+extends\s+View\b[^{]*\{", s)
+  if not m_rc:
+    print("[DrgEffects] RecordCircle class not found")
+    return
+  rc_end = find_brace_end(s, m_rc.end())
+  rc_body = s[m_rc.end():rc_end]
+  m_od = re.search(r"((?:@Override\s+)?(?:public|protected)\s+void\s+onDraw\s*\(\s*(?:final\s+)?Canvas\s+(\w+)\s*\)\s*\{)", rc_body)
+  if not m_od:
+    print("[DrgEffects] RecordCircle.onDraw not found")
+    return
+  hdr, cv = m_od.group(1), m_od.group(2)
+  rep = (
+    f"{hdr} drawingCircleRadius = 0f; drgOnDrawOrig({cv}); "
+    f"if (drawingCircleRadius > org.telegram.messenger.AndroidUtilities.dp(3)) "
+    f"org.telegram.messenger.DrgEffects.drawRecordOrbOnCanvas({cv}, getAlpha(), drawingCx, drawingCy, drawingCircleRadius, progressToSendButton, progressToSeekbarStep3, hasRecordVideo && isInVideoMode(), micDrawable, cameraDrawable, sendDrawable); "
+    f"}} private void drgOnDrawOrig(Canvas {cv}) {{"
+  )
+  rc_body2 = rc_body[:m_od.start()] + rep + rc_body[m_od.end():]
+  with open(p, "w", encoding="utf-8") as f:
+    f.write(s[:m_rc.end()] + rc_body2 + s[rc_end:])
+  print("[DrgEffects] RecordCircle.onDraw patched OK")
+patch_record_circle_orb()
+
 def parse_simple_params(params):
   if "<" in params: return None
   parts = [x.strip() for x in params.split(",") if x.strip()]
