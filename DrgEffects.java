@@ -143,7 +143,7 @@ public class DrgEffects {
     }
   }
 
-  // ===== 2. CHAT INPUT BORDER + R8-PROOF GEMINI ORB (IDLE, TYPING & RECORDCIRCLE) =====
+  // ===== 2. CHAT INPUT BORDER + R8-PROOF ZERO-DELAY GEMINI ORB =====
 
   private static void collectViews(View v, List<View> out) {
     if (v == null) return;
@@ -176,56 +176,62 @@ public class DrgEffects {
     return true;
   }
 
+  private static void attachOverlaysNow(View chatRoot) {
+    try {
+      if (!(chatRoot instanceof ViewGroup)) return;
+      ViewGroup rootVg = (ViewGroup) chatRoot;
+
+      View oldVoice = rootVg.findViewWithTag("drg_voice_circle_aura");
+      if (oldVoice != null) rootVg.removeView(oldVoice);
+      View oldRc = rootVg.findViewWithTag("drg_record_orb_overlay");
+      if (oldRc != null) rootVg.removeView(oldRc);
+
+      List<View> all = new ArrayList<>();
+      collectViews(rootVg, all);
+      ViewGroup enterView = null;
+      for (View v : all) {
+        if (v instanceof ViewGroup && isClassOrSuper(v.getClass(), "ChatActivityEnterView")) {
+          enterView = (ViewGroup) v;
+          break;
+        }
+      }
+      if (enterView == null) return;
+
+      final ViewGroup fEnter = enterView;
+      View ex = fEnter.findViewWithTag("drg_input_glow");
+      if (ex != null) {
+        ex.bringToFront();
+        return;
+      }
+
+      InputGlowOverlay overlay = new InputGlowOverlay(fEnter.getContext(), fEnter);
+      overlay.setTag("drg_input_glow");
+      overlay.setClickable(false);
+      overlay.setFocusable(false);
+      if (Build.VERSION.SDK_INT >= 21) overlay.setElevation(AndroidUtilities.dp(12));
+      fEnter.addView(overlay, new ViewGroup.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT
+      ));
+      overlay.bringToFront();
+
+      fEnter.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+        @Override public void onChildViewAdded(View p, View ch) {
+          View ov = fEnter.findViewWithTag("drg_input_glow");
+          if (ov != null && ov != ch) ov.bringToFront();
+        }
+        @Override public void onChildViewRemoved(View p, View ch) {}
+      });
+    } catch (Throwable ignored) {}
+  }
+
   public static void attachChatInputGlow(final View chatRoot) {
     if (!(chatRoot instanceof ViewGroup)) return;
-    for (int delay : new int[]{100, 320, 700}) {
+    attachOverlaysNow(chatRoot);
+    chatRoot.post(() -> attachOverlaysNow(chatRoot));
+    for (int delay : new int[]{120, 350}) {
       DrgPluginManager.H.postDelayed(() -> {
-        try {
-          if (!chatRoot.isAttachedToWindow()) return;
-          ViewGroup rootVg = (ViewGroup) chatRoot;
-
-          View oldVoice = rootVg.findViewWithTag("drg_voice_circle_aura");
-          if (oldVoice != null) rootVg.removeView(oldVoice);
-          View oldRc = rootVg.findViewWithTag("drg_record_orb_overlay");
-          if (oldRc != null) rootVg.removeView(oldRc);
-
-          List<View> all = new ArrayList<>();
-          collectViews(rootVg, all);
-          ViewGroup enterView = null;
-          for (View v : all) {
-            if (v instanceof ViewGroup && isClassOrSuper(v.getClass(), "ChatActivityEnterView")) {
-              enterView = (ViewGroup) v;
-              break;
-            }
-          }
-          if (enterView == null) return;
-
-          final ViewGroup fEnter = enterView;
-          View ex = fEnter.findViewWithTag("drg_input_glow");
-          if (ex != null) {
-            ex.bringToFront();
-            return;
-          }
-
-          InputGlowOverlay overlay = new InputGlowOverlay(fEnter.getContext(), fEnter);
-          overlay.setTag("drg_input_glow");
-          overlay.setClickable(false);
-          overlay.setFocusable(false);
-          if (Build.VERSION.SDK_INT >= 21) overlay.setElevation(AndroidUtilities.dp(12));
-          fEnter.addView(overlay, new ViewGroup.LayoutParams(
-              ViewGroup.LayoutParams.MATCH_PARENT,
-              ViewGroup.LayoutParams.MATCH_PARENT
-          ));
-          overlay.bringToFront();
-
-          fEnter.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
-            @Override public void onChildViewAdded(View p, View ch) {
-              View ov = fEnter.findViewWithTag("drg_input_glow");
-              if (ov != null && ov != ch) ov.bringToFront();
-            }
-            @Override public void onChildViewRemoved(View p, View ch) {}
-          });
-        } catch (Throwable ignored) {}
+        if (chatRoot.isAttachedToWindow()) attachOverlaysNow(chatRoot);
       }, delay);
     }
   }
@@ -394,7 +400,9 @@ public class DrgEffects {
 
   public static void drawRecordOrbOnCanvas(Canvas c, float rcAlpha, float cx, float cy, float rad, float sendProg, float seekProg, boolean isVid, Drawable micD, Drawable camD, Drawable sndD) {
     if (c == null || rcAlpha < 0.04f || rad <= AndroidUtilities.dp(3) || seekProg >= 0.25f) return;
-    lastRecordCircleDrawMs = SystemClock.uptimeMillis();
+    if (rad > AndroidUtilities.dp(24)) {
+      lastRecordCircleDrawMs = SystemClock.uptimeMillis();
+    }
     int alpha = Math.round(255f * rcAlpha * Math.max(0f, 1f - seekProg * 4f));
     drawGeminiOrbShape(c, cx, cy, rad, alpha, 0f, rcRf, rcMat, rcFillP, rcSheenP, rcPressP, rcRimP);
     Drawable activeMode = isVid ? (camD != null ? camD : micD) : micD;
@@ -535,7 +543,7 @@ public class DrgEffects {
       rimPaint.setAlpha(focused ? (dark ? 230 : 210) : (dark ? 130 : 95));
       c.drawRoundRect(rf, rad, rad, rimPaint);
 
-      boolean rcDrawing = (now - lastRecordCircleDrawMs) < 80L;
+      boolean rcDrawing = (now - lastRecordCircleDrawMs) < 35L;
       if (!rcDrawing) {
         View targetBtn = findRightActionButton(x + bw, y + bh, bh);
         if (targetBtn != null) {
