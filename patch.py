@@ -249,7 +249,11 @@ def patch(rel, pat, rep, cnt=1):
   p = J + rel
   if os.path.exists(p):
     with open(p, "r", encoding="utf-8") as f: s = f.read()
-    with open(p, "w", encoding="utf-8") as f: f.write(re.sub(pat, rep, s, count=cnt, flags=re.S))
+    s2, k = re.subn(pat, rep, s, count=cnt, flags=re.S)
+    if k > 0:
+      with open(p, "w", encoding="utf-8") as f: f.write(s2)
+    return k
+  return 0
 
 def patch_apk_mime():
   p = J + "messenger/AndroidUtilities.java"
@@ -558,6 +562,7 @@ patch("ui/DialogsActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r
 for rel_ui in ["ui/DialogsActivity.java", "ui/Stories/DialogStoriesCell.java", "ui/MainTabsActivity.java"]:
   patch(rel_ui, r"(?:LocaleController\.)?getString\s*\(\s*(?:\"AppName(?:Beta)?\"\s*,\s*)?R\.string\.AppName(?:Beta)?\s*\)", '"DrgGram"', 0)
   patch(rel_ui, r"(\breturn\s+|[=?:,(]\s*)\"Telegram(?: Beta)?\"", r'\1"DrgGram"', 0)
+patch("ui/ChatActivity.java", r"(return\s+fragmentView\s*;)", r"org.telegram.messenger.DrgEffects.attachChatInputGlow(fragmentView); \1", 0)
 patch("ui/ChatActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgPluginManager.onChatResume(getDialogId(), currentAccount, getParentActivity()); org.telegram.messenger.DrgEffects.attachChatInputGlow(fragmentView);", 0)
 patch("ui/ChatActivity.java", r">=\s*100\b", ">= (org.telegram.messenger.DrgPluginManager.isUnlimitedSelect(currentAccount) ? 100000 : 100)", 0)
 patch("ui/ChatActivity.java", r">\s*100\b", "> (org.telegram.messenger.DrgPluginManager.isUnlimitedSelect(currentAccount) ? 100000 : 100)", 0)
@@ -580,9 +585,16 @@ patch("messenger/MessagesController.java", r"(public\s+void\s+putUsers\s*\(\s*(?
 patch("messenger/MessagesController.java", r"(public\s+boolean\s+processUpdateArray\s*\(\s*ArrayList<TLRPC\.Update>\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgEffects.onUpdates(currentAccount, \2); org.telegram.messenger.DrgPluginManager.onProcessUpdates(currentAccount, \2);")
 patch("messenger/MessagesController.java", r"(private\s+void\s+updateInterfaceWithMessages\s*\(\s*long\s+(\w+)\s*,\s*ArrayList<MessageObject>\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgEffects.onInterfaceMessages(currentAccount, \3); if (\3 != null) { for (MessageObject mo : \3) org.telegram.messenger.DrgPluginManager.onMessageObserved(currentAccount, mo); }")
 patch("messenger/MessagesController.java", r"(public\s+void\s+deleteMessagesByPush\s*\([^)]*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgPluginManager.isAntiDelete(currentAccount)) return;")
-patch("messenger/MessagesController.java", r"((?:public|protected|private)\s+boolean\s+speechToTextAllowed\s*\(\s*\)\s*\{)", r"\1 if (true) return true;", 0)
-patch("ui/Dictation/DictationAsr.java", r"(public\s+static\s+boolean\s+isAllowed\s*\(\s*(?:final\s+)?int\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.UserConfig.isValidAccount(\2)) return true;", 0)
-patch("ui/Dictation/DictationAsr.java", r"(public\s+static\s+boolean\s+isSupported\s*\(\s*\)\s*\{)", r"\1 if (isAllowed(org.telegram.messenger.UserConfig.selectedAccount) && (DictationModels.hasModels() || anyDownloaded())) return true;", 0)
+
+vl_stt = patch("messenger/MessagesController.java", r"((?:(?:public|protected|private)\s+)?(?:final\s+|synchronized\s+)*boolean\s+speechToTextAllowed\s*\([^)]*\)\s*\{)", r"\1 if (true) return true;", 0)
+vl_alw, vl_sup = 0, 0
+for r, _, fs in os.walk(J):
+  if "DictationAsr.java" in fs:
+    rel_da = os.path.relpath(os.path.join(r, "DictationAsr.java"), J).replace("\\", "/")
+    vl_alw += patch(rel_da, r"((?:(?:public|protected|private)\s+)?static\s+(?:final\s+)?boolean\s+isAllowed\s*\(\s*(?:final\s+)?int\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.UserConfig.isValidAccount(\2)) return true;", 0)
+    vl_sup += patch(rel_da, r"((?:(?:public|protected|private)\s+)?static\s+(?:final\s+)?boolean\s+isSupported\s*\(\s*\)\s*\{)", r"\1 if (true) return true;", 0)
+print("[DrgVoiceLive] patched:", {"speechToTextAllowed": vl_stt, "isAllowed": vl_alw, "isSupported": vl_sup})
+
 patch("messenger/NotificationsService.java", r"(public\s+void\s+onCreate\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("notif_svc_onCreate"); org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
 patch("messenger/NotificationsService.java", r"(public\s+int\s+onStartCommand\s*\([^)]*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
 
