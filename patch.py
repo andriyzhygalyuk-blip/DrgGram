@@ -552,6 +552,9 @@ patch("messenger/MessagesController.java", r"(public\s+void\s+putUsers\s*\(\s*(?
 patch("messenger/MessagesController.java", r"(public\s+boolean\s+processUpdateArray\s*\(\s*ArrayList<TLRPC\.Update>\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgEffects.onUpdates(currentAccount, \2); org.telegram.messenger.DrgPluginManager.onProcessUpdates(currentAccount, \2);")
 patch("messenger/MessagesController.java", r"(private\s+void\s+updateInterfaceWithMessages\s*\(\s*long\s+(\w+)\s*,\s*ArrayList<MessageObject>\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgEffects.onInterfaceMessages(currentAccount, \3); if (\3 != null) { for (MessageObject mo : \3) org.telegram.messenger.DrgPluginManager.onMessageObserved(currentAccount, mo); }")
 patch("messenger/MessagesController.java", r"(public\s+void\s+deleteMessagesByPush\s*\([^)]*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgPluginManager.isAntiDelete(currentAccount)) return;")
+patch("messenger/MessagesController.java", r"((?:public|protected|private)\s+boolean\s+speechToTextAllowed\s*\(\s*\)\s*\{)", r"\1 if (true) return true;", 0)
+patch("ui/Dictation/DictationAsr.java", r"(public\s+static\s+boolean\s+isAllowed\s*\(\s*(?:final\s+)?int\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.UserConfig.isValidAccount(\2)) return true;", 0)
+patch("ui/Dictation/DictationAsr.java", r"(public\s+static\s+boolean\s+isSupported\s*\(\s*\)\s*\{)", r"\1 if (isAllowed(org.telegram.messenger.UserConfig.selectedAccount) && (DictationModels.hasModels() || anyDownloaded())) return true;", 0)
 patch("messenger/NotificationsService.java", r"(public\s+void\s+onCreate\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("notif_svc_onCreate"); org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
 patch("messenger/NotificationsService.java", r"(public\s+int\s+onStartCommand\s*\([^)]*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
 
