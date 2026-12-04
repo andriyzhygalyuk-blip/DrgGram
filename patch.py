@@ -587,13 +587,21 @@ patch("messenger/MessagesController.java", r"(private\s+void\s+updateInterfaceWi
 patch("messenger/MessagesController.java", r"(public\s+void\s+deleteMessagesByPush\s*\([^)]*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgPluginManager.isAntiDelete(currentAccount)) return;")
 
 vl_stt = patch("messenger/MessagesController.java", r"((?:(?:public|protected|private)\s+)?(?:final\s+|synchronized\s+)*boolean\s+speechToTextAllowed\s*\([^)]*\)\s*\{)", r"\1 if (true) return true;", 0)
-vl_alw, vl_sup = 0, 0
+vl_alw, vl_sup, vl_usa = 0, 0, 0
+vl_go, vl_sf, vl_disp = 0, 0, 0
 for r, _, fs in os.walk(J):
   if "DictationAsr.java" in fs:
     rel_da = os.path.relpath(os.path.join(r, "DictationAsr.java"), J).replace("\\", "/")
     vl_alw += patch(rel_da, r"((?:(?:public|protected|private)\s+)?static\s+(?:final\s+)?boolean\s+isAllowed\s*\(\s*(?:final\s+)?int\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.UserConfig.isValidAccount(\2)) return true;", 0)
-    vl_sup += patch(rel_da, r"((?:(?:public|protected|private)\s+)?static\s+(?:final\s+)?boolean\s+isSupported\s*\(\s*\)\s*\{)", r"\1 if (true) return true;", 0)
-print("[DrgVoiceLive] patched:", {"speechToTextAllowed": vl_stt, "isAllowed": vl_alw, "isSupported": vl_sup})
+    vl_sup += patch(rel_da, r"((?:(?:public|protected|private)\s+)?static\s+(?:final\s+)?boolean\s+isSupported\s*\(\s*\)\s*\{)", r"\1 DictationModels.hasModels(); if (true) return true;", 0)
+    vl_usa += patch(rel_da, r"((?:(?:public|protected|private)\s+)?static\s+(?:final\s+)?boolean\s+isUsable\s*\(\s*\)\s*\{)", r"\1 if (isSupported() && DictationModels.hasModels()) return true;", 0)
+  if "VoiceLiveController.java" in fs:
+    rel_vl = os.path.relpath(os.path.join(r, "VoiceLiveController.java"), J).replace("\\", "/")
+    vl_go += patch(rel_vl, r"((?:(?:public|protected|private)\s+)?void\s+goLive\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.log(host.getCurrentAccount(), "VL goLive: field=" + field);', 0)
+    vl_sf += patch(rel_vl, r"((?:(?:public|protected|private)\s+)?void\s+showField\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.log(host.getCurrentAccount(), "VL showField: root=" + (host.getRoot() != null) + " comp=" + (host.getComposerChild() != null));', 0)
+    vl_disp += patch(rel_vl, r"((?:(?:public|protected|private)\s+)?void\s+dispose\s*\(\s*(?:final\s+)?String\s+(\w+)\s*,\s*(?:final\s+)?boolean\s+(\w+)\s*\)\s*\{)", r'\1 if (state != IDLE || overlay != null || fieldOverlay != null) org.telegram.messenger.DrgPluginManager.log(host.getCurrentAccount(), "VL dispose: " + \2 + " hide=" + \3);', 0)
+vl_sync = patch("ui/Components/ChatActivityEnterView.java", r"(private\s+void\s+voiceLiveSync\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.log(currentAccount, "VL sync: avail=" + org.telegram.ui.VoiceLive.VoiceLive.isAvailable(dialog_id) + " en=" + org.telegram.ui.VoiceLive.VoiceLive.isEnabled() + " fld=" + org.telegram.ui.VoiceLive.VoiceLive.isFieldMode() + " usable=" + org.telegram.ui.Dictation.DictationAsr.isUsable() + " anyDl=" + org.telegram.ui.Dictation.DictationAsr.anyDownloaded() + " autoDl=" + org.telegram.ui.Dictation.DictationModels.canAutoDownload() + " vad=" + new java.io.File(new java.io.File(org.telegram.messenger.ApplicationLoader.applicationContext.getFilesDir(), "tinyasr"), "silero_vad.onnx").exists() + " rec=" + voiceLiveRecording() + " lock=" + isRecordLocked() + " dHold=" + dictHoldMode + " vid=" + isInVideoMode() + " svEn=" + sendVoiceEnabled + " paused=" + isPaused);', 1)
+print("[DrgVoiceLive] patched:", {"speechToTextAllowed": vl_stt, "isAllowed": vl_alw, "isSupported": vl_sup, "isUsable": vl_usa, "syncLog": vl_sync, "goLive": vl_go, "showField": vl_sf, "dispose": vl_disp})
 
 patch("messenger/NotificationsService.java", r"(public\s+void\s+onCreate\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("notif_svc_onCreate"); org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
 patch("messenger/NotificationsService.java", r"(public\s+int\s+onStartCommand\s*\([^)]*\)\s*\{)", r'\1 org.telegram.messenger.DrgPluginManager.ensureForegroundService(this);')
