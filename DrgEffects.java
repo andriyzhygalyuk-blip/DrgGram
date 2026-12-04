@@ -40,6 +40,8 @@ public class DrgEffects {
   private static volatile long lastMsgGlowMs = 0L;
   private static volatile long lastOutTriggerMs = 0L;
   private static volatile long lastVoiceWakeMs = 0L;
+  private static volatile long suppressGlowUntilMs = 0L;
+  private static volatile int lastTrackedAcc = -1;
   private static volatile WeakReference<EdgeLineView> activeEdgeView = new WeakReference<>(null);
   private static final Set<String> seenMsgKeys = Collections.synchronizedSet(new LinkedHashSet<>());
 
@@ -84,6 +86,7 @@ public class DrgEffects {
 
   public static void feedPcmByteBuffer(ByteBuffer buf, int len) {
     if (buf == null || len < 2) return;
+    ByteOrder prevOrder = buf.order();
     try {
       buf.order(ByteOrder.LITTLE_ENDIAN);
       int count = len / 2;
@@ -100,7 +103,10 @@ public class DrgEffects {
         float rms = (float) Math.sqrt(sum / samples);
         onMicLevel(Math.min(1f, rms * 5.8f));
       }
-    } catch (Throwable ignored) {}
+    } catch (Throwable ignored) {
+    } finally {
+      try { buf.order(prevOrder); } catch (Throwable ignored) {}
+    }
   }
 
   private static void onMicLevel(float level) {
@@ -140,18 +146,6 @@ public class DrgEffects {
       cls = cls.getSuperclass();
     }
     return false;
-  }
-
-  private static Field findField(Class<?> cls, String name) {
-    while (cls != null && cls != Object.class) {
-      try {
-        Field f = cls.getDeclaredField(name);
-        f.setAccessible(true);
-        return f;
-      } catch (Throwable ignored) {}
-      cls = cls.getSuperclass();
-    }
-    return null;
   }
 
   private static boolean isEffectivelyVisible(View v, View stopAt) {
@@ -312,6 +306,20 @@ public class DrgEffects {
     c.drawPath(path, p);
   }
 
+  private static void drawMicFallback(Canvas c, float cx, float cy) {
+    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    p.setColor(0xFFFFFFFF);
+    p.setStyle(Paint.Style.FILL);
+    float r = AndroidUtilities.dpf2(8.5f);
+    c.drawRoundRect(new RectF(cx - r * 0.34f, cy - r * 0.85f, cx + r * 0.34f, cy + r * 0.22f), r * 0.34f, r * 0.34f, p);
+    p.setStyle(Paint.Style.STROKE);
+    p.setStrokeWidth(AndroidUtilities.dpf2(1.8f));
+    p.setStrokeCap(Paint.Cap.ROUND);
+    c.drawArc(new RectF(cx - r * 0.62f, cy - r * 0.38f, cx + r * 0.62f, cy + r * 0.52f), 0f, 180f, false, p);
+    c.drawLine(cx, cy + r * 0.52f, cx, cy + r * 0.88f, p);
+    c.drawLine(cx - r * 0.36f, cy + r * 0.88f, cx + r * 0.36f, cy + r * 0.88f, p);
+  }
+
   private static class InputGlowOverlay extends View {
     private final ViewGroup enterView;
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -329,7 +337,9 @@ public class DrgEffects {
     private float pressAnim = 0f;
     private EditText cachedEt;
     private View cachedBox;
-    private View fieldSendBtn, fieldAvBtn, fieldRecPanel;
+    private final List<View> actionViews = new ArrayList<>();
+    private final List<View> recPanels = new ArrayList<>();
+    private View sendButtonView = null;
     private boolean fieldsResolved = false;
 
     InputGlowOverlay(Context ctx, ViewGroup enterView) {
@@ -348,21 +358,34 @@ public class DrgEffects {
       if (fieldsResolved) return;
       fieldsResolved = true;
       try {
-        Field fs = findField(enterView.getClass(), "sendButton");
-        if (fs != null && fs.get(enterView) instanceof View) fieldSendBtn = (View) fs.get(enterView);
-      } catch (Throwable ignored) {}
-      for (String avName : new String[]{"audioVideoButtonContainer", "recordAudioVideoButton"}) {
-        try {
-          Field fa = findField(enterView.getClass(), avName);
-          if (fa != null && fa.get(enterView) instanceof View) {
-            fieldAvBtn = (View) fa.get(enterView);
-            break;
+        Class<?> cls = enterView.getClass();
+        while (cls != null && cls != ViewGroup.class && cls != Object.class) {
+          for (Field f : cls.getDeclaredFields()) {
+            if (!View.class.isAssignableFrom(f.getType())) continue;
+            String fn = f.getName().toLowerCase(Locale.US);
+            f.setAccessible(true);
+            Object val = f.get(enterView);
+            if (!(val instanceof View)) continue;
+            View v = (View) val;
+            if (fn.contains("recordpanel") || fn.contains("recordedaudio")) {
+              recPanels.add(v);
+              continue;
+            }
+            if (fn.contains("attach") || fn.contains("emoji") || fn.contains("hint")
+                || fn.contains("cancel") || fn.contains("clear") || fn.contains("close")
+                || fn.contains("delete") || fn.contains("schedule") || fn.contains("caption")
+                || fn.contains("bot") || fn.contains("search")) {
+              continue;
+            }
+            if (fn.equals("sendbutton")) {
+              sendButtonView = v;
+              if (!actionViews.contains(v)) actionViews.add(v);
+            } else if (fn.contains("audiovideo") || fn.contains("recordaudio") || fn.contains("sendbutton")) {
+              if (!actionViews.contains(v)) actionViews.add(v);
+            }
           }
-        } catch (Throwable ignored) {}
-      }
-      try {
-        Field fr = findField(enterView.getClass(), "recordPanel");
-        if (fr != null && fr.get(enterView) instanceof View) fieldRecPanel = (View) fr.get(enterView);
+          cls = cls.getSuperclass();
+        }
       } catch (Throwable ignored) {}
     }
 
@@ -396,8 +419,9 @@ public class DrgEffects {
 
     private boolean isRecordingActive(long now) {
       if ((now - lastMicMs) < 550L) return true;
-      if (fieldRecPanel != null && fieldRecPanel.getVisibility() == View.VISIBLE && fieldRecPanel.getAlpha() > 0.05f) {
-        return true;
+      for (int i = 0; i < recPanels.size(); i++) {
+        View rp = recPanels.get(i);
+        if (rp != null && rp.getVisibility() == View.VISIBLE && rp.getAlpha() > 0.05f) return true;
       }
       View root = getRootView();
       if (root instanceof ViewGroup) {
@@ -414,16 +438,51 @@ public class DrgEffects {
 
     private boolean isInsideBoxRightZone(View btn, float boxRight, float boxBottom, float boxH) {
       if (btn == null || !btn.isAttachedToWindow() || btn.getWidth() <= 0 || btn.getHeight() <= 0) return false;
+      if (btn.getWidth() > AndroidUtilities.dp(68) || btn.getHeight() > AndroidUtilities.dp(68)) return false;
       if (!isEffectivelyVisible(btn, enterView)) return false;
       btn.getLocationInWindow(btnLoc);
       float vx = btnLoc[0] - myLoc[0];
       float vy = btnLoc[1] - myLoc[1];
       float vCx = vx + btn.getWidth() * 0.5f;
       float vCy = vy + btn.getHeight() * 0.5f;
-      float zoneLeft = boxRight - Math.max(boxH, AndroidUtilities.dp(50)) - AndroidUtilities.dp(6);
+      float zoneLeft = boxRight - Math.max(boxH, AndroidUtilities.dp(52)) - AndroidUtilities.dp(6);
       float zoneTop = boxBottom - Math.max(boxH, AndroidUtilities.dp(54)) - AndroidUtilities.dp(6);
       return vCx >= zoneLeft && vx + btn.getWidth() <= boxRight + AndroidUtilities.dp(10)
           && vCy >= zoneTop && vCy <= boxBottom + AndroidUtilities.dp(6);
+    }
+
+    private View findRightActionButton(float boxRight, float boxBottom, float boxH, boolean hasText) {
+      if (hasText && isInsideBoxRightZone(sendButtonView, boxRight, boxBottom, boxH)) {
+        return sendButtonView;
+      }
+      for (int i = 0; i < actionViews.size(); i++) {
+        View av = actionViews.get(i);
+        if (av != sendButtonView && isInsideBoxRightZone(av, boxRight, boxBottom, boxH)) {
+          return av;
+        }
+      }
+      if (isInsideBoxRightZone(sendButtonView, boxRight, boxBottom, boxH)) {
+        return sendButtonView;
+      }
+      // Fallback: find the right-most square effectively-visible view inside the pill's right circle
+      List<View> all = new ArrayList<>();
+      collectViews(enterView, all);
+      View best = null;
+      float bestRight = -1f;
+      for (View v : all) {
+        if (v == this || v == enterView || v == cachedBox) continue;
+        int vw = v.getWidth(), vh = v.getHeight();
+        if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(62) || vh > AndroidUtilities.dp(62)) continue;
+        if (Math.abs(vw - vh) > AndroidUtilities.dp(12)) continue;
+        if (!isInsideBoxRightZone(v, boxRight, boxBottom, boxH)) continue;
+        v.getLocationInWindow(btnLoc);
+        float vr = (btnLoc[0] - myLoc[0]) + vw;
+        if (vr > bestRight || (best != null && vr == bestRight && vw < best.getWidth())) {
+          bestRight = vr;
+          best = v;
+        }
+      }
+      return best;
     }
 
     @Override
@@ -450,7 +509,6 @@ public class DrgEffects {
       }
 
       long now = SystemClock.uptimeMillis();
-      // Shift 1.0dp inward with 2.4dp stroke to cover Telegram's inner gray rim cleanly
       float ins = AndroidUtilities.dpf2(1.0f);
       rf.set(x + ins, y + ins, x + bw - ins, y + bh - ins);
       float rad = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f) : Math.min(AndroidUtilities.dpf2(23f), rf.height() * 0.5f);
@@ -473,28 +531,17 @@ public class DrgEffects {
 
       if (!isRecordingActive(now)) {
         boolean hasText = cachedEt.getText() != null && cachedEt.getText().length() > 0;
-        View targetBtn = null;
-        boolean isSendMode = false;
-        if (hasText && isInsideBoxRightZone(fieldSendBtn, x + bw, y + bh, bh)) {
-          targetBtn = fieldSendBtn;
-          isSendMode = true;
-        } else if (isInsideBoxRightZone(fieldAvBtn, x + bw, y + bh, bh)) {
-          targetBtn = fieldAvBtn;
-        } else if (isInsideBoxRightZone(fieldSendBtn, x + bw, y + bh, bh)) {
-          targetBtn = fieldSendBtn;
-          isSendMode = true;
-        }
-
+        View targetBtn = findRightActionButton(x + bw, y + bh, bh, hasText);
         if (targetBtn != null) {
           float orbR, orbCx, orbCy;
           if (bh <= AndroidUtilities.dp(56)) {
-            orbR = bh * 0.5f - AndroidUtilities.dpf2(3.6f);
-            orbCx = x + bw - bh * 0.5f;
-            orbCy = y + bh * 0.5f;
+            orbR = rf.height() * 0.5f - AndroidUtilities.dpf2(2.2f);
+            orbCx = rf.right - rf.height() * 0.5f;
+            orbCy = rf.centerY();
           } else {
             orbR = AndroidUtilities.dp(20);
-            orbCx = x + bw - AndroidUtilities.dp(23);
-            orbCy = y + bh - AndroidUtilities.dp(23);
+            orbCx = rf.right - AndroidUtilities.dp(22);
+            orbCy = rf.bottom - AndroidUtilities.dp(22);
           }
           if (orbR > AndroidUtilities.dp(12)) {
             orbRf.set(orbCx - orbR, orbCy - orbR, orbCx + orbR, orbCy + orbR);
@@ -534,12 +581,11 @@ public class DrgEffects {
             ));
             c.drawCircle(orbCx, orbCy, orbR, orbRimPaint);
 
-            if (isSendMode) {
+            if (hasText || targetBtn == sendButtonView) {
               drawSendArrowFallback(c, getContext(), orbCx, orbCy);
             } else {
-              boolean drew = drawCenteredIcons(c, targetBtn, enterView, orbCx, orbCy);
-              if (!drew && hasText) {
-                drawSendArrowFallback(c, getContext(), orbCx, orbCy);
+              if (!drawCenteredIcons(c, targetBtn, enterView, orbCx, orbCy)) {
+                drawMicFallback(c, orbCx, orbCy);
               }
             }
           }
@@ -550,7 +596,18 @@ public class DrgEffects {
     }
   }
 
-  // ===== 3. CRISP DARK-BLUE PERIMETER LINE (ADAPTIVE DISPLAY CORNERS + 1 FLASH/MSG) =====
+  // ===== 3. CRISP DARK-BLUE PERIMETER LINE (NO TAB/ACCOUNT-SWITCH FALSE TRIGGERS) =====
+
+  private static boolean checkAccountSwitchSuppressed() {
+    long now = SystemClock.uptimeMillis();
+    int cur = UserConfig.selectedAccount;
+    if (lastTrackedAcc != cur) {
+      lastTrackedAcc = cur;
+      suppressGlowUntilMs = now + 2600L;
+      return true;
+    }
+    return now < suppressGlowUntilMs;
+  }
 
   public static ViewGroup getLiveDecorRoot() {
     try {
@@ -615,19 +672,22 @@ public class DrgEffects {
   }
 
   public static void onUpdates(int a, ArrayList<TLRPC.Update> ups) {
-    if (ups == null || !DrgPluginManager.startupUiReady) return;
+    if (ups == null || ups.isEmpty() || !DrgPluginManager.startupUiReady) return;
+    if (checkAccountSwitchSuppressed()) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
+    // Ignore large batch syncs (e.g. getDifference / reconnect catchup)
+    if (ups.size() > 12) return;
     try {
       boolean shouldFlash = false;
       for (int i = 0; i < ups.size(); i++) {
         TLRPC.Update u = ups.get(i);
         if (u == null) continue;
         String cn = u.getClass().getSimpleName();
-        if (cn.contains("updateNewMessage") || cn.contains("updateNewChannelMessage") || cn.contains("updateNewScheduledMessage")) {
+        if (cn.contains("updateNewMessage") || cn.contains("updateNewChannelMessage")) {
           Object mo = u.getClass().getField("message").get(u);
           if (mo instanceof TLRPC.Message) {
             TLRPC.Message m = (TLRPC.Message) mo;
-            if (!m.out && markMsgSeen(a, m.id)) {
+            if (!(m instanceof TLRPC.TL_messageService) && !m.out && markMsgSeen(a, m.id)) {
               shouldFlash = true;
             }
           }
@@ -639,7 +699,9 @@ public class DrgEffects {
 
   public static void onInterfaceMessages(int a, ArrayList<MessageObject> msgs) {
     if (msgs == null || msgs.isEmpty() || !DrgPluginManager.startupUiReady) return;
-    if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
+    if (checkAccountSwitchSuppressed()) return;
+    // Only trigger for active open chat (catches TL_updateShortMessage), never during tab/feed switches
+    if (!DrgPluginManager.inChatScreen || a != UserConfig.selectedAccount) return;
     try {
       int nowSec = 0;
       try { nowSec = ConnectionsManager.getInstance(a).getCurrentTime(); } catch (Throwable ignored) {}
@@ -648,7 +710,8 @@ public class DrgEffects {
       for (int i = 0; i < msgs.size(); i++) {
         MessageObject mo = msgs.get(i);
         if (mo == null || mo.isOut() || mo.isSending() || mo.messageOwner == null) continue;
-        if (Math.abs(nowSec - mo.messageOwner.date) <= 90) {
+        if (mo.messageOwner instanceof TLRPC.TL_messageService) continue;
+        if (mo.getDialogId() == DrgPluginManager.lastDialogId && Math.abs(nowSec - mo.messageOwner.date) <= 20) {
           if (markMsgSeen(a, mo.getId())) {
             shouldFlash = true;
           }
@@ -660,6 +723,7 @@ public class DrgEffects {
 
   public static void onNotification(int a) {
     if (!DrgPluginManager.startupUiReady) return;
+    if (checkAccountSwitchSuppressed()) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
     long now = SystemClock.uptimeMillis();
     if (now - lastMsgGlowMs < 1500L) return;
