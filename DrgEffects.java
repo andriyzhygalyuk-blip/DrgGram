@@ -19,6 +19,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.LaunchActivity;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -122,7 +123,7 @@ public class DrgEffects {
     }
   }
 
-  // ===== 2. CHAT INPUT BORDER + CONCENTRIC GEMINI EXPRESSIVE ORB OVER RIGHT ACTION BUTTON =====
+  // ===== 2. CHAT INPUT BORDER + CONCENTRIC GEMINI EXPRESSIVE ORB =====
 
   private static void collectViews(View v, List<View> out) {
     if (v == null) return;
@@ -139,6 +140,32 @@ public class DrgEffects {
       cls = cls.getSuperclass();
     }
     return false;
+  }
+
+  private static Field findField(Class<?> cls, String name) {
+    while (cls != null && cls != Object.class) {
+      try {
+        Field f = cls.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+      } catch (Throwable ignored) {}
+      cls = cls.getSuperclass();
+    }
+    return null;
+  }
+
+  private static boolean isEffectivelyVisible(View v, View stopAt) {
+    View cur = v;
+    while (cur != null) {
+      if (cur.getVisibility() != View.VISIBLE || cur.getAlpha() < 0.12f
+          || cur.getScaleX() < 0.12f || cur.getScaleY() < 0.12f) {
+        return false;
+      }
+      if (cur == stopAt) break;
+      ViewParent p = cur.getParent();
+      cur = (p instanceof View) ? (View) p : null;
+    }
+    return true;
   }
 
   public static void attachChatInputGlow(final View chatRoot) {
@@ -213,27 +240,12 @@ public class DrgEffects {
     return isPureBackgroundDrawable(d) ? null : d;
   }
 
-  private static boolean hasDrawableIcon(View v) {
-    if (v == null || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.05f) return false;
-    if (v instanceof ImageView) {
-      return extractIconDrawable(((ImageView) v).getDrawable()) != null;
-    }
-    if (v instanceof ViewGroup) {
-      ViewGroup vg = (ViewGroup) v;
-      for (int i = 0; i < vg.getChildCount(); i++) {
-        if (hasDrawableIcon(vg.getChildAt(i))) return true;
-      }
-    }
-    return false;
-  }
-
-  private static void drawCenteredIcons(Canvas c, View v, float orbCx, float orbCy) {
-    if (v == null || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.04f) return;
-    if (v.getScaleX() < 0.04f || v.getScaleY() < 0.04f) return;
+  private static boolean drawCenteredIcons(Canvas c, View v, View stopAt, float orbCx, float orbCy) {
+    if (!isEffectivelyVisible(v, stopAt)) return false;
     if (v instanceof ImageView) {
       ImageView iv = (ImageView) v;
       Drawable icon = extractIconDrawable(iv.getDrawable());
-      if (icon == null) return;
+      if (icon == null) return false;
 
       Rect oldB = new Rect(icon.getBounds());
       boolean tempBounds = false;
@@ -261,12 +273,43 @@ public class DrgEffects {
       c.restore();
 
       if (tempBounds) icon.setBounds(oldB);
+      return true;
     } else if (v instanceof ViewGroup) {
       ViewGroup vg = (ViewGroup) v;
+      boolean drew = false;
       for (int i = 0; i < vg.getChildCount(); i++) {
-        drawCenteredIcons(c, vg.getChildAt(i), orbCx, orbCy);
+        if (drawCenteredIcons(c, vg.getChildAt(i), stopAt, orbCx, orbCy)) drew = true;
       }
+      return drew;
     }
+    return false;
+  }
+
+  private static void drawSendArrowFallback(Canvas c, Context ctx, float cx, float cy) {
+    try {
+      Drawable sd = ctx.getResources().getDrawable(R.drawable.msg_send);
+      if (sd != null) {
+        Drawable m = sd.mutate();
+        int sz = AndroidUtilities.dp(22);
+        m.setBounds((int) (cx - sz * 0.5f), (int) (cy - sz * 0.5f), (int) (cx + sz * 0.5f), (int) (cy + sz * 0.5f));
+        m.setColorFilter(WHITE_ICON_FILTER);
+        m.draw(c);
+        return;
+      }
+    } catch (Throwable ignored) {}
+    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    p.setColor(0xFFFFFFFF);
+    p.setStyle(Paint.Style.FILL);
+    float r = AndroidUtilities.dp(9);
+    Path path = new Path();
+    path.moveTo(cx - r * 0.78f, cy - r * 0.78f);
+    path.lineTo(cx + r * 0.92f, cy);
+    path.lineTo(cx - r * 0.78f, cy + r * 0.78f);
+    path.lineTo(cx - r * 0.42f, cy + r * 0.14f);
+    path.lineTo(cx + r * 0.25f, cy);
+    path.lineTo(cx - r * 0.42f, cy - r * 0.14f);
+    path.close();
+    c.drawPath(path, p);
   }
 
   private static class InputGlowOverlay extends View {
@@ -286,17 +329,41 @@ public class DrgEffects {
     private float pressAnim = 0f;
     private EditText cachedEt;
     private View cachedBox;
+    private View fieldSendBtn, fieldAvBtn, fieldRecPanel;
+    private boolean fieldsResolved = false;
 
     InputGlowOverlay(Context ctx, ViewGroup enterView) {
       super(ctx);
       this.enterView = enterView;
       rimPaint.setStyle(Paint.Style.STROKE);
-      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.8f));
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(2.4f));
       orbFillPaint.setStyle(Paint.Style.FILL);
       orbSheenPaint.setStyle(Paint.Style.FILL);
       orbRimPaint.setStyle(Paint.Style.STROKE);
       orbRimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.05f));
       orbPressPaint.setStyle(Paint.Style.FILL);
+    }
+
+    private void resolveFieldsOnce() {
+      if (fieldsResolved) return;
+      fieldsResolved = true;
+      try {
+        Field fs = findField(enterView.getClass(), "sendButton");
+        if (fs != null && fs.get(enterView) instanceof View) fieldSendBtn = (View) fs.get(enterView);
+      } catch (Throwable ignored) {}
+      for (String avName : new String[]{"audioVideoButtonContainer", "recordAudioVideoButton"}) {
+        try {
+          Field fa = findField(enterView.getClass(), avName);
+          if (fa != null && fa.get(enterView) instanceof View) {
+            fieldAvBtn = (View) fa.get(enterView);
+            break;
+          }
+        } catch (Throwable ignored) {}
+      }
+      try {
+        Field fr = findField(enterView.getClass(), "recordPanel");
+        if (fr != null && fr.get(enterView) instanceof View) fieldRecPanel = (View) fr.get(enterView);
+      } catch (Throwable ignored) {}
     }
 
     private void resolveTarget() {
@@ -327,38 +394,42 @@ public class DrgEffects {
       cachedBox = best;
     }
 
-    private View findRightActionButton(float boxRight, float boxBottom, float boxH) {
-      List<View> all = new ArrayList<>();
-      collectViews(enterView, all);
-      float zoneLeft = boxRight - Math.max(boxH, AndroidUtilities.dp(50)) - AndroidUtilities.dp(6);
-      float zoneTop = boxBottom - Math.max(boxH, AndroidUtilities.dp(54)) - AndroidUtilities.dp(6);
-      View best = null;
-      float bestRight = -1f;
-      for (View v : all) {
-        if (v == this || v == enterView || v == cachedBox) continue;
-        if (v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.08f) continue;
-        if (v.getScaleX() < 0.08f || v.getScaleY() < 0.08f) continue;
-        int vw = v.getWidth(), vh = v.getHeight();
-        if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(62) || vh > AndroidUtilities.dp(62)) continue;
-        if (Math.abs(vw - vh) > AndroidUtilities.dp(12)) continue;
-        v.getLocationInWindow(btnLoc);
-        float vx = btnLoc[0] - myLoc[0];
-        float vy = btnLoc[1] - myLoc[1];
-        float vCx = vx + vw * 0.5f;
-        float vCy = vy + vh * 0.5f;
-        if (vCx >= zoneLeft && vx + vw <= boxRight + AndroidUtilities.dp(8) && vCy >= zoneTop && vCy <= boxBottom + AndroidUtilities.dp(4)) {
-          if (hasDrawableIcon(v) && (vx + vw > bestRight || (best != null && vx + vw == bestRight && vw < best.getWidth()))) {
-            bestRight = vx + vw;
-            best = v;
+    private boolean isRecordingActive(long now) {
+      if ((now - lastMicMs) < 550L) return true;
+      if (fieldRecPanel != null && fieldRecPanel.getVisibility() == View.VISIBLE && fieldRecPanel.getAlpha() > 0.05f) {
+        return true;
+      }
+      View root = getRootView();
+      if (root instanceof ViewGroup) {
+        List<View> all = new ArrayList<>();
+        collectViews(root, all);
+        for (View v : all) {
+          if (v.getVisibility() == View.VISIBLE && v.getAlpha() > 0.1f && v.getClass().getSimpleName().contains("RecordCircle")) {
+            return true;
           }
         }
       }
-      return best;
+      return false;
+    }
+
+    private boolean isInsideBoxRightZone(View btn, float boxRight, float boxBottom, float boxH) {
+      if (btn == null || !btn.isAttachedToWindow() || btn.getWidth() <= 0 || btn.getHeight() <= 0) return false;
+      if (!isEffectivelyVisible(btn, enterView)) return false;
+      btn.getLocationInWindow(btnLoc);
+      float vx = btnLoc[0] - myLoc[0];
+      float vy = btnLoc[1] - myLoc[1];
+      float vCx = vx + btn.getWidth() * 0.5f;
+      float vCy = vy + btn.getHeight() * 0.5f;
+      float zoneLeft = boxRight - Math.max(boxH, AndroidUtilities.dp(50)) - AndroidUtilities.dp(6);
+      float zoneTop = boxBottom - Math.max(boxH, AndroidUtilities.dp(54)) - AndroidUtilities.dp(6);
+      return vCx >= zoneLeft && vx + btn.getWidth() <= boxRight + AndroidUtilities.dp(10)
+          && vCy >= zoneTop && vCy <= boxBottom + AndroidUtilities.dp(6);
     }
 
     @Override
     protected void onDraw(Canvas c) {
       if (!isAttachedToWindow()) return;
+      resolveFieldsOnce();
       resolveTarget();
       if (cachedEt == null || cachedBox == null || !cachedEt.isShown() || !cachedBox.isShown()) {
         postInvalidateDelayed(350L);
@@ -379,8 +450,10 @@ public class DrgEffects {
       }
 
       long now = SystemClock.uptimeMillis();
-      rf.set(x, y, x + bw, y + bh);
-      float rad = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f) : Math.min(AndroidUtilities.dpf2(24f), rf.height() * 0.5f);
+      // Shift 1.0dp inward with 2.4dp stroke to cover Telegram's inner gray rim cleanly
+      float ins = AndroidUtilities.dpf2(1.0f);
+      rf.set(x + ins, y + ins, x + bw - ins, y + bh - ins);
+      float rad = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f) : Math.min(AndroidUtilities.dpf2(23f), rf.height() * 0.5f);
       float cx = rf.centerX(), cy = rf.centerY();
 
       if (grad == null || Math.abs(cx - lastCx) > 4f || Math.abs(cy - lastCy) > 4f) {
@@ -395,17 +468,27 @@ public class DrgEffects {
       grad.setLocalMatrix(mat);
 
       rimPaint.setShader(grad);
-      rimPaint.setAlpha(focused ? (dark ? 225 : 200) : (dark ? 120 : 90));
+      rimPaint.setAlpha(focused ? (dark ? 230 : 210) : (dark ? 130 : 95));
       c.drawRoundRect(rf, rad, rad, rimPaint);
 
-      // Draw concentric Gemini Expressive Orb + crisp white icon over the right action button
-      boolean recordingNow = (now - lastMicMs) < 380L;
-      if (!recordingNow) {
-        View rightBtn = findRightActionButton(x + bw, y + bh, bh);
-        if (rightBtn != null) {
+      if (!isRecordingActive(now)) {
+        boolean hasText = cachedEt.getText() != null && cachedEt.getText().length() > 0;
+        View targetBtn = null;
+        boolean isSendMode = false;
+        if (hasText && isInsideBoxRightZone(fieldSendBtn, x + bw, y + bh, bh)) {
+          targetBtn = fieldSendBtn;
+          isSendMode = true;
+        } else if (isInsideBoxRightZone(fieldAvBtn, x + bw, y + bh, bh)) {
+          targetBtn = fieldAvBtn;
+        } else if (isInsideBoxRightZone(fieldSendBtn, x + bw, y + bh, bh)) {
+          targetBtn = fieldSendBtn;
+          isSendMode = true;
+        }
+
+        if (targetBtn != null) {
           float orbR, orbCx, orbCy;
           if (bh <= AndroidUtilities.dp(56)) {
-            orbR = bh * 0.5f - AndroidUtilities.dpf2(3.4f);
+            orbR = bh * 0.5f - AndroidUtilities.dpf2(3.6f);
             orbCx = x + bw - bh * 0.5f;
             orbCy = y + bh * 0.5f;
           } else {
@@ -416,7 +499,7 @@ public class DrgEffects {
           if (orbR > AndroidUtilities.dp(12)) {
             orbRf.set(orbCx - orbR, orbCy - orbR, orbCx + orbR, orbCy + orbR);
 
-            boolean pressed = rightBtn.isPressed();
+            boolean pressed = targetBtn.isPressed();
             if (pressed) pressAnim = Math.min(1f, pressAnim + 0.35f);
             else pressAnim = Math.max(0f, pressAnim - 0.16f);
 
@@ -451,7 +534,14 @@ public class DrgEffects {
             ));
             c.drawCircle(orbCx, orbCy, orbR, orbRimPaint);
 
-            drawCenteredIcons(c, rightBtn, orbCx, orbCy);
+            if (isSendMode) {
+              drawSendArrowFallback(c, getContext(), orbCx, orbCy);
+            } else {
+              boolean drew = drawCenteredIcons(c, targetBtn, enterView, orbCx, orbCy);
+              if (!drew && hasText) {
+                drawSendArrowFallback(c, getContext(), orbCx, orbCy);
+              }
+            }
           }
         }
       }
