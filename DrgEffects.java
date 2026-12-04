@@ -209,7 +209,7 @@ public class DrgEffects {
       overlay.setClickable(false);
       overlay.setFocusable(false);
       if (Build.VERSION.SDK_INT >= 21) overlay.setElevation(AndroidUtilities.dp(12));
-      fEnter.addView(overlay, new ViewGroup.LayoutParams(
+      fEnter.addView(overlay, new FrameLayout.LayoutParams(
           ViewGroup.LayoutParams.MATCH_PARENT,
           ViewGroup.LayoutParams.MATCH_PARENT
       ));
@@ -442,6 +442,34 @@ public class DrgEffects {
       orbRimPaint.setStyle(Paint.Style.STROKE);
       orbRimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.05f));
       orbPressPaint.setStyle(Paint.Style.FILL);
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+      int wm = MeasureSpec.getMode(widthMeasureSpec), ws = MeasureSpec.getSize(widthMeasureSpec);
+      int hm = MeasureSpec.getMode(heightMeasureSpec), hs = MeasureSpec.getSize(heightMeasureSpec);
+      int w = (wm == MeasureSpec.EXACTLY) ? ws : 0;
+      int h = (hm == MeasureSpec.EXACTLY) ? hs : 0;
+      if ((w == 0 || h == 0) && enterView != null) {
+        int maxW = 0, maxH = 0;
+        for (int i = 0; i < enterView.getChildCount(); i++) {
+          View ch = enterView.getChildAt(i);
+          if (ch == this || ch.getVisibility() == GONE) continue;
+          int cw = ch.getMeasuredWidth();
+          int chH = ch.getMeasuredHeight();
+          ViewGroup.LayoutParams lp = ch.getLayoutParams();
+          if (lp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            cw += mlp.leftMargin + mlp.rightMargin;
+            chH += mlp.topMargin + mlp.bottomMargin;
+          }
+          if (cw > maxW) maxW = cw;
+          if (chH > maxH) maxH = chH;
+        }
+        if (w == 0) w = (wm == MeasureSpec.AT_MOST) ? Math.min(maxW, ws) : maxW;
+        if (h == 0) h = (hm == MeasureSpec.AT_MOST) ? Math.min(maxH, hs) : maxH;
+      }
+      setMeasuredDimension(w, h);
     }
 
     private void resolveTarget() {
