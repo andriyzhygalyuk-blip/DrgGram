@@ -19,7 +19,6 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.LaunchActivity;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -37,6 +36,7 @@ public class DrgEffects {
 
   private static volatile float micLevel = 0f;
   private static volatile long lastMicMs = 0L;
+  private static volatile long lastRecordCircleDrawMs = 0L;
   private static volatile long lastMsgGlowMs = 0L;
   private static volatile long lastOutTriggerMs = 0L;
   private static volatile long lastVoiceWakeMs = 0L;
@@ -44,6 +44,20 @@ public class DrgEffects {
   private static volatile int lastTrackedAcc = -1;
   private static volatile WeakReference<EdgeLineView> activeEdgeView = new WeakReference<>(null);
   private static final Set<String> seenMsgKeys = Collections.synchronizedSet(new LinkedHashSet<>());
+
+  private static final Paint rcFillP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static final Paint rcSheenP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static final Paint rcRimP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static final Paint rcPressP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static final RectF rcRf = new RectF();
+  private static final Matrix rcMat = new Matrix();
+  static {
+    rcFillP.setStyle(Paint.Style.FILL);
+    rcSheenP.setStyle(Paint.Style.FILL);
+    rcRimP.setStyle(Paint.Style.STROKE);
+    rcRimP.setStrokeWidth(AndroidUtilities.dpf2(1.2f));
+    rcPressP.setStyle(Paint.Style.FILL);
+  }
 
   // ===== 1. REAL-TIME MIC AMPLITUDE FEED -> PULSING PERIMETER CONTOURS =====
 
@@ -129,7 +143,7 @@ public class DrgEffects {
     }
   }
 
-  // ===== 2. CHAT INPUT BORDER + GEMINI ORB (IDLE, TYPING, AND RECORDCIRCLE) =====
+  // ===== 2. CHAT INPUT BORDER + R8-PROOF GEMINI ORB (IDLE, TYPING & RECORDCIRCLE) =====
 
   private static void collectViews(View v, List<View> out) {
     if (v == null) return;
@@ -146,30 +160,6 @@ public class DrgEffects {
       cls = cls.getSuperclass();
     }
     return false;
-  }
-
-  private static Field findField(Class<?> cls, String name) {
-    while (cls != null && cls != Object.class) {
-      try {
-        Field f = cls.getDeclaredField(name);
-        f.setAccessible(true);
-        return f;
-      } catch (Throwable ignored) {}
-      cls = cls.getSuperclass();
-    }
-    return null;
-  }
-
-  private static Method findMethod(Class<?> cls, String name) {
-    while (cls != null && cls != Object.class) {
-      try {
-        Method m = cls.getDeclaredMethod(name);
-        m.setAccessible(true);
-        return m;
-      } catch (Throwable ignored) {}
-      cls = cls.getSuperclass();
-    }
-    return null;
   }
 
   private static boolean isEffectivelyVisible(View v, View stopAt) {
@@ -192,10 +182,12 @@ public class DrgEffects {
       DrgPluginManager.H.postDelayed(() -> {
         try {
           if (!chatRoot.isAttachedToWindow()) return;
-          final ViewGroup rootVg = (ViewGroup) chatRoot;
+          ViewGroup rootVg = (ViewGroup) chatRoot;
 
           View oldVoice = rootVg.findViewWithTag("drg_voice_circle_aura");
           if (oldVoice != null) rootVg.removeView(oldVoice);
+          View oldRc = rootVg.findViewWithTag("drg_record_orb_overlay");
+          if (oldRc != null) rootVg.removeView(oldRc);
 
           List<View> all = new ArrayList<>();
           collectViews(rootVg, all);
@@ -212,50 +204,27 @@ public class DrgEffects {
           View ex = fEnter.findViewWithTag("drg_input_glow");
           if (ex != null) {
             ex.bringToFront();
-          } else {
-            InputGlowOverlay overlay = new InputGlowOverlay(fEnter.getContext(), fEnter);
-            overlay.setTag("drg_input_glow");
-            overlay.setClickable(false);
-            overlay.setFocusable(false);
-            if (Build.VERSION.SDK_INT >= 21) overlay.setElevation(AndroidUtilities.dp(12));
-            fEnter.addView(overlay, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-            overlay.bringToFront();
-
-            fEnter.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
-              @Override public void onChildViewAdded(View p, View ch) {
-                View ov = fEnter.findViewWithTag("drg_input_glow");
-                if (ov != null && ov != ch) ov.bringToFront();
-              }
-              @Override public void onChildViewRemoved(View p, View ch) {}
-            });
+            return;
           }
 
-          View exRc = rootVg.findViewWithTag("drg_record_orb_overlay");
-          if (exRc != null) {
-            exRc.bringToFront();
-          } else {
-            final RecordCircleGeminiOverlay rcOverlay = new RecordCircleGeminiOverlay(rootVg.getContext(), rootVg, fEnter);
-            rcOverlay.setTag("drg_record_orb_overlay");
-            rcOverlay.setClickable(false);
-            rcOverlay.setFocusable(false);
-            if (Build.VERSION.SDK_INT >= 21) rcOverlay.setElevation(AndroidUtilities.dp(16));
-            rootVg.addView(rcOverlay, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-            rcOverlay.bringToFront();
+          InputGlowOverlay overlay = new InputGlowOverlay(fEnter.getContext(), fEnter);
+          overlay.setTag("drg_input_glow");
+          overlay.setClickable(false);
+          overlay.setFocusable(false);
+          if (Build.VERSION.SDK_INT >= 21) overlay.setElevation(AndroidUtilities.dp(12));
+          fEnter.addView(overlay, new ViewGroup.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT,
+              ViewGroup.LayoutParams.MATCH_PARENT
+          ));
+          overlay.bringToFront();
 
-            rootVg.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
-              @Override public void onChildViewAdded(View p, View ch) {
-                View ov = rootVg.findViewWithTag("drg_record_orb_overlay");
-                if (ov != null && ov != ch) ov.bringToFront();
-              }
-              @Override public void onChildViewRemoved(View p, View ch) {}
-            });
-          }
+          fEnter.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override public void onChildViewAdded(View p, View ch) {
+              View ov = fEnter.findViewWithTag("drg_input_glow");
+              if (ov != null && ov != ch) ov.bringToFront();
+            }
+            @Override public void onChildViewRemoved(View p, View ch) {}
+          });
         } catch (Throwable ignored) {}
       }, delay);
     }
@@ -372,7 +341,7 @@ public class DrgEffects {
     c.drawLine(cx - r * 0.36f, cy + r * 0.88f, cx + r * 0.36f, cy + r * 0.88f, p);
   }
 
-  private static void drawGeminiOrbShape(Canvas c, float cx, float cy, float orbR, int alpha, boolean pressed, float pressAnim, RectF tmpRf, Matrix tmpMat, Paint fillP, Paint sheenP, Paint pressP, Paint rimP) {
+  private static void drawGeminiOrbShape(Canvas c, float cx, float cy, float orbR, int alpha, float pressAnim, RectF tmpRf, Matrix tmpMat, Paint fillP, Paint sheenP, Paint pressP, Paint rimP) {
     if (orbR <= 1f || alpha <= 1) return;
     tmpRf.set(cx - orbR, cy - orbR, cx + orbR, cy + orbR);
 
@@ -412,132 +381,28 @@ public class DrgEffects {
     c.drawCircle(cx, cy, orbR, rimP);
   }
 
-  private static class RecordCircleGeminiOverlay extends View {
-    private final ViewGroup rootVg;
-    private final ViewGroup enterView;
-    private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint sheenP = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint rimP = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pressP = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF rf = new RectF();
-    private final Matrix mat = new Matrix();
-    private final int[] myLoc = new int[2], rcLoc = new int[2];
+  private static void drawWhiteDrawableInPlace(Canvas c, Drawable d, int alpha) {
+    if (d == null || alpha <= 1) return;
+    ColorFilter prevCf = (Build.VERSION.SDK_INT >= 21) ? d.getColorFilter() : null;
+    int prevA = d.getAlpha();
+    d.setColorFilter(WHITE_ICON_FILTER);
+    d.setAlpha(alpha);
+    d.draw(c);
+    d.setAlpha(prevA);
+    d.setColorFilter(prevCf);
+  }
 
-    private View cachedRc = null;
-    private Field fCx, fCy, fRadius, fSendProg, fSeekProg, fMicDrw, fCamDrw, fSendDrw, fHasRecVid;
-    private Method mIsInVidMode;
-    private boolean rcResolved = false;
-
-    RecordCircleGeminiOverlay(Context ctx, ViewGroup rootVg, ViewGroup enterView) {
-      super(ctx);
-      this.rootVg = rootVg;
-      this.enterView = enterView;
-      fillP.setStyle(Paint.Style.FILL);
-      sheenP.setStyle(Paint.Style.FILL);
-      rimP.setStyle(Paint.Style.STROKE);
-      rimP.setStrokeWidth(AndroidUtilities.dpf2(1.2f));
-      pressP.setStyle(Paint.Style.FILL);
+  public static void drawRecordOrbOnCanvas(Canvas c, float rcAlpha, float cx, float cy, float rad, float sendProg, float seekProg, boolean isVid, Drawable micD, Drawable camD, Drawable sndD) {
+    if (c == null || rcAlpha < 0.04f || rad <= AndroidUtilities.dp(3) || seekProg >= 0.25f) return;
+    lastRecordCircleDrawMs = SystemClock.uptimeMillis();
+    int alpha = Math.round(255f * rcAlpha * Math.max(0f, 1f - seekProg * 4f));
+    drawGeminiOrbShape(c, cx, cy, rad, alpha, 0f, rcRf, rcMat, rcFillP, rcSheenP, rcPressP, rcRimP);
+    Drawable activeMode = isVid ? (camD != null ? camD : micD) : micD;
+    if (sendProg < 0.99f) {
+      drawWhiteDrawableInPlace(c, activeMode, Math.round(alpha * (1f - sendProg)));
     }
-
-    private View findRecordCircle() {
-      if (cachedRc != null && cachedRc.isAttachedToWindow()) return cachedRc;
-      cachedRc = null;
-      rcResolved = false;
-      try {
-        Field fr = findField(enterView.getClass(), "recordCircle");
-        if (fr != null) {
-          Object val = fr.get(enterView);
-          if (val instanceof View) cachedRc = (View) val;
-        }
-      } catch (Throwable ignored) {}
-      if (cachedRc == null) {
-        List<View> all = new ArrayList<>();
-        collectViews(rootVg, all);
-        for (View v : all) {
-          if (v != this && isClassOrSuper(v.getClass(), "RecordCircle")) {
-            cachedRc = v;
-            break;
-          }
-        }
-      }
-      if (cachedRc != null && !rcResolved) {
-        rcResolved = true;
-        Class<?> rcCls = cachedRc.getClass();
-        fCx = findField(rcCls, "drawingCx");
-        fCy = findField(rcCls, "drawingCy");
-        fRadius = findField(rcCls, "drawingCircleRadius");
-        fSendProg = findField(rcCls, "progressToSendButton");
-        fSeekProg = findField(rcCls, "progressToSeekbarStep3");
-        fMicDrw = findField(rcCls, "micDrawable");
-        fCamDrw = findField(rcCls, "cameraDrawable");
-        fSendDrw = findField(rcCls, "sendDrawable");
-        fHasRecVid = findField(enterView.getClass(), "hasRecordVideo");
-        mIsInVidMode = findMethod(enterView.getClass(), "isInVideoMode");
-      }
-      return cachedRc;
-    }
-
-    private void drawIconWhite(Canvas c, Drawable d, int alpha) {
-      if (d == null || alpha <= 1) return;
-      ColorFilter prevCf = (Build.VERSION.SDK_INT >= 21) ? d.getColorFilter() : null;
-      int prevA = d.getAlpha();
-      d.setColorFilter(WHITE_ICON_FILTER);
-      d.setAlpha(alpha);
-      d.draw(c);
-      d.setAlpha(prevA);
-      d.setColorFilter(prevCf);
-    }
-
-    @Override
-    protected void onDraw(Canvas c) {
-      if (!isAttachedToWindow()) return;
-      View rc = findRecordCircle();
-      if (rc == null || rc.getVisibility() != View.VISIBLE || rc.getAlpha() < 0.04f) {
-        return;
-      }
-      try {
-        float seekProg = (fSeekProg != null) ? fSeekProg.getFloat(rc) : 0f;
-        float rad = (fRadius != null) ? fRadius.getFloat(rc) : 0f;
-        float cx = (fCx != null) ? fCx.getFloat(rc) : 0f;
-        float cy = (fCy != null) ? fCy.getFloat(rc) : 0f;
-        if (seekProg >= 0.25f || rad <= AndroidUtilities.dp(3)) {
-          postInvalidateDelayed(33L);
-          return;
-        }
-        float sendProg = (fSendProg != null) ? fSendProg.getFloat(rc) : 0f;
-        Drawable micD = (fMicDrw != null) ? (Drawable) fMicDrw.get(rc) : null;
-        Drawable camD = (fCamDrw != null) ? (Drawable) fCamDrw.get(rc) : null;
-        Drawable sndD = (fSendDrw != null) ? (Drawable) fSendDrw.get(rc) : null;
-
-        boolean isVid = false;
-        try {
-          boolean hasVid = fHasRecVid != null && fHasRecVid.getBoolean(enterView);
-          boolean inVid = mIsInVidMode != null && Boolean.TRUE.equals(mIsInVidMode.invoke(enterView));
-          isVid = hasVid && inVid;
-        } catch (Throwable ignored) {}
-
-        getLocationInWindow(myLoc);
-        rc.getLocationInWindow(rcLoc);
-        float ox = rcLoc[0] - myLoc[0];
-        float oy = rcLoc[1] - myLoc[1];
-
-        int alpha = Math.round(255f * rc.getAlpha() * Math.max(0f, 1f - seekProg * 4f));
-
-        c.save();
-        c.translate(ox, oy);
-        drawGeminiOrbShape(c, cx, cy, rad, alpha, false, 0f, rf, mat, fillP, sheenP, pressP, rimP);
-
-        Drawable activeModeDrw = isVid ? (camD != null ? camD : micD) : micD;
-        if (sendProg < 0.99f) {
-          drawIconWhite(c, activeModeDrw, Math.round(alpha * (1f - sendProg)));
-        }
-        if (sendProg > 0.01f) {
-          drawIconWhite(c, sndD, Math.round(alpha * sendProg));
-        }
-        c.restore();
-
-        postInvalidateDelayed(25L);
-      } catch (Throwable ignored) {}
+    if (sendProg > 0.01f) {
+      drawWhiteDrawableInPlace(c, sndD, Math.round(alpha * sendProg));
     }
   }
 
@@ -558,11 +423,6 @@ public class DrgEffects {
     private float pressAnim = 0f;
     private EditText cachedEt;
     private View cachedBox;
-    private View sendButtonView = null;
-    private View avContainerView = null;
-    private View avIconView = null;
-    private View recCircleView = null;
-    private boolean fieldsResolved = false;
 
     InputGlowOverlay(Context ctx, ViewGroup enterView) {
       super(ctx);
@@ -574,27 +434,6 @@ public class DrgEffects {
       orbRimPaint.setStyle(Paint.Style.STROKE);
       orbRimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.05f));
       orbPressPaint.setStyle(Paint.Style.FILL);
-    }
-
-    private void resolveFieldsOnce() {
-      if (fieldsResolved) return;
-      fieldsResolved = true;
-      try {
-        Field fs = findField(enterView.getClass(), "sendButton");
-        if (fs != null && fs.get(enterView) instanceof View) sendButtonView = (View) fs.get(enterView);
-      } catch (Throwable ignored) {}
-      try {
-        Field fa = findField(enterView.getClass(), "audioVideoButtonContainer");
-        if (fa != null && fa.get(enterView) instanceof View) avContainerView = (View) fa.get(enterView);
-      } catch (Throwable ignored) {}
-      try {
-        Field fi = findField(enterView.getClass(), "audioVideoSendButton");
-        if (fi != null && fi.get(enterView) instanceof View) avIconView = (View) fi.get(enterView);
-      } catch (Throwable ignored) {}
-      try {
-        Field fr = findField(enterView.getClass(), "recordCircle");
-        if (fr != null && fr.get(enterView) instanceof View) recCircleView = (View) fr.get(enterView);
-      } catch (Throwable ignored) {}
     }
 
     private void resolveTarget() {
@@ -625,24 +464,37 @@ public class DrgEffects {
       cachedBox = best;
     }
 
-    private boolean isInsideBoxRightZone(View btn, float boxRight, float boxBottom, float boxH) {
-      if (btn == null || !btn.isAttachedToWindow() || btn.getWidth() <= 0 || btn.getHeight() <= 0) return false;
-      if (!isEffectivelyVisible(btn, enterView)) return false;
-      btn.getLocationInWindow(btnLoc);
-      float vx = btnLoc[0] - myLoc[0];
-      float vy = btnLoc[1] - myLoc[1];
-      float vCx = vx + btn.getWidth() * 0.5f;
-      float vCy = vy + btn.getHeight() * 0.5f;
+    private View findRightActionButton(float boxRight, float boxBottom, float boxH) {
+      List<View> all = new ArrayList<>();
+      collectViews(enterView, all);
       float zoneLeft = boxRight - Math.max(boxH, AndroidUtilities.dp(52)) - AndroidUtilities.dp(6);
       float zoneTop = boxBottom - Math.max(boxH, AndroidUtilities.dp(54)) - AndroidUtilities.dp(6);
-      return vCx >= zoneLeft && vx + btn.getWidth() <= boxRight + AndroidUtilities.dp(10)
-          && vCy >= zoneTop && vCy <= boxBottom + AndroidUtilities.dp(6);
+      View best = null;
+      float bestRight = -1f;
+      for (View v : all) {
+        if (v == this || v == enterView || v == cachedBox) continue;
+        if (!isEffectivelyVisible(v, enterView)) continue;
+        int vw = v.getWidth(), vh = v.getHeight();
+        if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(64) || vh > AndroidUtilities.dp(64)) continue;
+        if (Math.abs(vw - vh) > AndroidUtilities.dp(12)) continue;
+        v.getLocationInWindow(btnLoc);
+        float vx = btnLoc[0] - myLoc[0];
+        float vy = btnLoc[1] - myLoc[1];
+        float vCx = vx + vw * 0.5f;
+        float vCy = vy + vh * 0.5f;
+        if (vCx >= zoneLeft && vx + vw <= boxRight + AndroidUtilities.dp(10) && vCy >= zoneTop && vCy <= boxBottom + AndroidUtilities.dp(6)) {
+          if (vx + vw > bestRight || (best != null && vx + vw == bestRight && vw < best.getWidth())) {
+            bestRight = vx + vw;
+            best = v;
+          }
+        }
+      }
+      return best;
     }
 
     @Override
     protected void onDraw(Canvas c) {
       if (!isAttachedToWindow()) return;
-      resolveFieldsOnce();
       resolveTarget();
       if (cachedEt == null || cachedBox == null || !cachedEt.isShown() || !cachedBox.isShown()) {
         postInvalidateDelayed(350L);
@@ -683,41 +535,29 @@ public class DrgEffects {
       rimPaint.setAlpha(focused ? (dark ? 230 : 210) : (dark ? 130 : 95));
       c.drawRoundRect(rf, rad, rad, rimPaint);
 
-      boolean hasText = cachedEt.getText() != null && cachedEt.getText().length() > 0;
-      boolean sendVis = isInsideBoxRightZone(sendButtonView, x + bw, y + bh, bh);
-      boolean avVis = isInsideBoxRightZone(avContainerView, x + bw, y + bh, bh);
+      boolean rcDrawing = (now - lastRecordCircleDrawMs) < 80L;
+      if (!rcDrawing) {
+        View targetBtn = findRightActionButton(x + bw, y + bh, bh);
+        if (targetBtn != null) {
+          float btnScale = Math.min(1f, Math.min(targetBtn.getScaleX(), targetBtn.getScaleY()));
+          float btnAlpha = Math.min(1f, targetBtn.getAlpha());
+          float baseR = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f - AndroidUtilities.dpf2(2.2f)) : AndroidUtilities.dp(20);
+          float orbR = baseR * btnScale;
+          float orbCx = (bh <= AndroidUtilities.dp(56)) ? (rf.right - rf.height() * 0.5f) : (rf.right - AndroidUtilities.dp(22));
+          float orbCy = (bh <= AndroidUtilities.dp(56)) ? rf.centerY() : (rf.bottom - AndroidUtilities.dp(22));
 
-      View targetBtn = null;
-      boolean isSendMode = false;
-      if (sendVis && (hasText || !avVis)) {
-        targetBtn = sendButtonView;
-        isSendMode = true;
-      } else if (avVis) {
-        targetBtn = avContainerView;
-      }
+          if (orbR > AndroidUtilities.dp(6) && btnAlpha > 0.04f) {
+            boolean pressed = targetBtn.isPressed();
+            if (pressed) pressAnim = Math.min(1f, pressAnim + 0.35f);
+            else pressAnim = Math.max(0f, pressAnim - 0.16f);
 
-      boolean rcShowing = recCircleView != null && recCircleView.getVisibility() == View.VISIBLE && recCircleView.getAlpha() > 0.25f;
-      if (targetBtn != null && !rcShowing) {
-        float btnScale = Math.min(1f, Math.min(targetBtn.getScaleX(), targetBtn.getScaleY()));
-        float btnAlpha = Math.min(1f, targetBtn.getAlpha());
-        float baseR = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f - AndroidUtilities.dpf2(2.2f)) : AndroidUtilities.dp(20);
-        float orbR = baseR * btnScale;
-        float orbCx = (bh <= AndroidUtilities.dp(56)) ? (rf.right - rf.height() * 0.5f) : (rf.right - AndroidUtilities.dp(22));
-        float orbCy = (bh <= AndroidUtilities.dp(56)) ? rf.centerY() : (rf.bottom - AndroidUtilities.dp(22));
+            int aInt = Math.round(255f * btnAlpha);
+            drawGeminiOrbShape(c, orbCx, orbCy, orbR, aInt, pressAnim, orbRf, orbMat, orbFillPaint, orbSheenPaint, orbPressPaint, orbRimPaint);
 
-        if (orbR > AndroidUtilities.dp(6) && btnAlpha > 0.04f) {
-          boolean pressed = targetBtn.isPressed();
-          if (pressed) pressAnim = Math.min(1f, pressAnim + 0.35f);
-          else pressAnim = Math.max(0f, pressAnim - 0.16f);
-
-          int aInt = Math.round(255f * btnAlpha);
-          drawGeminiOrbShape(c, orbCx, orbCy, orbR, aInt, pressed, pressAnim, orbRf, orbMat, orbFillPaint, orbSheenPaint, orbPressPaint, orbRimPaint);
-
-          if (isSendMode) {
-            drawSendArrowFallback(c, getContext(), orbCx, orbCy, aInt);
-          } else {
-            View iconSource = (avIconView != null) ? avIconView : targetBtn;
-            if (!drawCenteredIcons(c, iconSource, enterView, orbCx, orbCy, btnAlpha)) {
+            boolean hasText = cachedEt.getText() != null && cachedEt.getText().length() > 0;
+            if (hasText) {
+              drawSendArrowFallback(c, getContext(), orbCx, orbCy, aInt);
+            } else if (!drawCenteredIcons(c, targetBtn, enterView, orbCx, orbCy, btnAlpha)) {
               drawMicFallback(c, orbCx, orbCy, aInt);
             }
           }
