@@ -2,21 +2,26 @@ package org.telegram.messenger;
 
 import android.annotation.TargetApi;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.*;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.ShapeDrawable;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.*;
 import android.widget.*;
-import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.ChatActivityEnterViewAnimatedIconView;
 import org.telegram.ui.LaunchActivity;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
@@ -26,10 +31,28 @@ import java.util.*;
 
 public class DrgEffects {
   public static final int[] DEEP_BLUE_COLORS = {
-      0xFF0A1E54, 0xFF1D4ED8, 0xFF1E3A8A, 0xFF2563EB, 0xFF0A1E54
+      0xFF040D29, 0xFF0C266E, 0xFF153E9E, 0xFF0B2261, 0xFF040D29
   };
-  private static final int[] GEMINI_ORB_COLORS = {
-      0xFF0A1D56, 0xFF1D4ED8, 0xFF38BDF8, 0xFF2563EB, 0xFF0B1F5C
+  private static final int[] METAL_ORB_BASE_COLORS = {
+      0xFF020718, 0xFF06153B, 0xFF0E2C75, 0xFF1740A3, 0xFF0B215C, 0xFF030A21
+  };
+  private static final float[] METAL_ORB_BASE_POS = {
+      0.0f, 0.22f, 0.44f, 0.56f, 0.78f, 1.0f
+  };
+  private static final int[] METAL_ORB_SHEEN_COLORS = {
+      0x00000000, 0x1A3B82F6, 0x5E60A5FA, 0xB8DBEAFE, 0x523B82F6, 0x00000000
+  };
+  private static final float[] METAL_ORB_SHEEN_POS = {
+      0.0f, 0.34f, 0.46f, 0.50f, 0.56f, 1.0f
+  };
+  private static final int[] METAL_ORB_HOTSPOT_COLORS = {
+      0x5293C5FD, 0x1C2563EB, 0x00000000
+  };
+  private static final float[] METAL_ORB_HOTSPOT_POS = {
+      0.0f, 0.48f, 1.0f
+  };
+  private static final int[] METAL_ORB_RIM_COLORS = {
+      0xCCBFDBFE, 0x552563EB, 0x26061133, 0x3A1D4ED8, 0xCCBFDBFE
   };
   private static final PorterDuffColorFilter WHITE_ICON_FILTER =
       new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN);
@@ -45,18 +68,98 @@ public class DrgEffects {
   private static volatile WeakReference<EdgeLineView> activeEdgeView = new WeakReference<>(null);
   private static final Set<String> seenMsgKeys = Collections.synchronizedSet(new LinkedHashSet<>());
 
+  // ===== TILT / GYRO METALLIC LIGHT ENGINE =====
+  private static final Object tiltLock = new Object();
+  private static SensorManager tiltSm;
+  private static Sensor tiltSensor;
+  private static boolean tiltUsingGravity = false;
+  private static int tiltRefCount = 0;
+  private static volatile float targetTiltX = -0.22f;
+  private static volatile float targetTiltY = -0.25f;
+  private static volatile boolean tiltHasReading = false;
+  private static float smoothTiltX = -0.22f;
+  private static float smoothTiltY = -0.25f;
+  private static long lastTiltStepMs = 0L;
+
+  private static final SensorEventListener tiltListener = new SensorEventListener() {
+    @Override
+    public void onSensorChanged(SensorEvent e) {
+      if (e == null || e.values == null || e.values.length < 3) return;
+      float gx = e.values[0];
+      float gy = e.values[1];
+      float nx = Math.max(-1f, Math.min(1f, -gx / 5.5f));
+      float ny = Math.max(-1f, Math.min(1f, (gy - 5.2f) / 5.5f));
+      float k = tiltUsingGravity ? 0.32f : 0.16f;
+      targetTiltX = targetTiltX + (nx - targetTiltX) * k;
+      targetTiltY = targetTiltY + (ny - targetTiltY) * k;
+      tiltHasReading = true;
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+  };
+
+  private static void acquireTiltSensor(Context ctx) {
+    if (ctx == null) return;
+    synchronized (tiltLock) {
+      tiltRefCount++;
+      if (tiltRefCount > 1 && tiltSm != null && tiltSensor != null) return;
+      try {
+        Context appCtx = ctx.getApplicationContext();
+        tiltSm = (SensorManager) appCtx.getSystemService(Context.SENSOR_SERVICE);
+        if (tiltSm == null) return;
+        tiltSensor = tiltSm.getDefaultSensor(Sensor.TYPE_GRAVITY);
+        tiltUsingGravity = (tiltSensor != null);
+        if (tiltSensor == null) {
+          tiltSensor = tiltSm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        }
+        if (tiltSensor != null) {
+          tiltSm.registerListener(tiltListener, tiltSensor, SensorManager.SENSOR_DELAY_GAME);
+        }
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  private static void releaseTiltSensor() {
+    synchronized (tiltLock) {
+      if (tiltRefCount > 0) tiltRefCount--;
+      if (tiltRefCount == 0 && tiltSm != null) {
+        try {
+          tiltSm.unregisterListener(tiltListener);
+        } catch (Throwable ignored) {}
+      }
+    }
+  }
+
+  private static void stepTiltSmoothing(long now) {
+    if (now - lastTiltStepMs < 12L) return;
+    lastTiltStepMs = now;
+    if (tiltHasReading) {
+      smoothTiltX += (targetTiltX - smoothTiltX) * 0.18f;
+      smoothTiltY += (targetTiltY - smoothTiltY) * 0.18f;
+    } else {
+      float p = (now % 5200L) / 5200f;
+      smoothTiltX = (float) Math.sin(p * Math.PI * 2.0) * 0.35f;
+      smoothTiltY = (float) Math.cos(p * Math.PI * 2.0) * 0.25f;
+    }
+  }
+
   private static final Paint rcFillP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static final Paint rcBandP = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final Paint rcSheenP = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final Paint rcRimP = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final Paint rcPressP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static final Paint whiteLayerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final RectF rcRf = new RectF();
   private static final Matrix rcMat = new Matrix();
   static {
     rcFillP.setStyle(Paint.Style.FILL);
+    rcBandP.setStyle(Paint.Style.FILL);
     rcSheenP.setStyle(Paint.Style.FILL);
     rcRimP.setStyle(Paint.Style.STROKE);
-    rcRimP.setStrokeWidth(AndroidUtilities.dpf2(1.2f));
+    rcRimP.setStrokeWidth(AndroidUtilities.dpf2(1.25f));
     rcPressP.setStyle(Paint.Style.FILL);
+    whiteLayerPaint.setColorFilter(WHITE_ICON_FILTER);
   }
 
   // ===== 1. REAL-TIME MIC AMPLITUDE FEED -> PULSING PERIMETER CONTOURS =====
@@ -143,7 +246,7 @@ public class DrgEffects {
     }
   }
 
-  // ===== 2. CHAT INPUT BORDER + R8-PROOF ZERO-DELAY GEMINI ORB =====
+  // ===== 2. CHAT INPUT BORDER + TILT-REACTIVE DARK-BLUE METALLIC BUTTONS =====
 
   private static void collectViews(View v, List<View> out) {
     if (v == null) return;
@@ -162,18 +265,47 @@ public class DrgEffects {
     return false;
   }
 
-  private static boolean isEffectivelyVisible(View v, View stopAt) {
+  private static boolean isDescendantOf(View v, View ancestor) {
+    if (v == null || ancestor == null) return false;
     View cur = v;
     while (cur != null) {
-      if (cur.getVisibility() != View.VISIBLE || cur.getAlpha() < 0.04f
-          || cur.getScaleX() < 0.04f || cur.getScaleY() < 0.04f) {
-        return false;
-      }
+      if (cur == ancestor) return true;
+      ViewParent p = cur.getParent();
+      cur = (p instanceof View) ? (View) p : null;
+    }
+    return false;
+  }
+
+  private static float getEffectiveAlpha(View v, View stopAt) {
+    float a = 1f;
+    View cur = v;
+    while (cur != null) {
+      if (cur.getVisibility() != View.VISIBLE) return 0f;
+      a *= cur.getAlpha();
+      if (a < 0.04f) return 0f;
       if (cur == stopAt) break;
       ViewParent p = cur.getParent();
       cur = (p instanceof View) ? (View) p : null;
     }
-    return true;
+    return Math.min(1f, a);
+  }
+
+  private static float getEffectiveScale(View v, View stopAt) {
+    float sx = 1f, sy = 1f;
+    View cur = v;
+    while (cur != null) {
+      sx *= cur.getScaleX();
+      sy *= cur.getScaleY();
+      if (sx < 0.04f || sy < 0.04f) return 0f;
+      if (cur == stopAt) break;
+      ViewParent p = cur.getParent();
+      cur = (p instanceof View) ? (View) p : null;
+    }
+    return Math.min(1f, Math.min(sx, sy));
+  }
+
+  private static boolean isEffectivelyVisible(View v, View stopAt) {
+    return getEffectiveAlpha(v, stopAt) >= 0.04f && getEffectiveScale(v, stopAt) >= 0.04f;
   }
 
   private static void attachOverlaysNow(View chatRoot) {
@@ -256,45 +388,75 @@ public class DrgEffects {
     return isPureBackgroundDrawable(d) ? null : d;
   }
 
-  private static boolean drawCenteredIcons(Canvas c, View v, View stopAt, float orbCx, float orbCy, float orbAlpha) {
+  private static int saveWhiteLayer(Canvas c, float cx, float cy, float halfSize, int alpha) {
+    whiteLayerPaint.setAlpha(Math.max(0, Math.min(255, alpha)));
+    float l = cx - halfSize;
+    float t = cy - halfSize;
+    float r = cx + halfSize;
+    float b = cy + halfSize;
+    if (Build.VERSION.SDK_INT >= 21) {
+      return c.saveLayer(l, t, r, b, whiteLayerPaint);
+    }
+    return c.saveLayer(l, t, r, b, whiteLayerPaint, Canvas.ALL_SAVE_FLAG);
+  }
+
+  private static boolean drawSingleIconWhite(Canvas c, Drawable icon, float orbCx, float orbCy, float scale, float maxIconSize, int alphaInt) {
+    if (icon == null || alphaInt <= 1) return false;
+    Rect oldB = new Rect(icon.getBounds());
+    boolean tempBounds = false;
+    if (oldB.width() <= 0 || oldB.height() <= 0) {
+      int iw = icon.getIntrinsicWidth() > 0 ? icon.getIntrinsicWidth() : AndroidUtilities.dp(24);
+      int ih = icon.getIntrinsicHeight() > 0 ? icon.getIntrinsicHeight() : AndroidUtilities.dp(24);
+      icon.setBounds(0, 0, iw, ih);
+      tempBounds = true;
+    }
+    Rect drawB = icon.getBounds();
+    float fitScale = 1f;
+    float maxDim = Math.max(drawB.width(), drawB.height());
+    if (maxIconSize > 0f && maxDim > maxIconSize) {
+      fitScale = maxIconSize / maxDim;
+    }
+    float totalScale = scale * fitScale;
+    float halfLayer = Math.max(AndroidUtilities.dp(22), maxDim * totalScale * 0.65f + AndroidUtilities.dp(4));
+
+    int sc = saveWhiteLayer(c, orbCx, orbCy, halfLayer, alphaInt);
+    c.translate(orbCx, orbCy);
+    if (Math.abs(totalScale - 1f) > 0.005f) {
+      c.scale(totalScale, totalScale);
+    }
+    c.translate(-drawB.exactCenterX(), -drawB.exactCenterY());
+    icon.draw(c);
+    c.restoreToCount(sc);
+
+    if (tempBounds) icon.setBounds(oldB);
+    return true;
+  }
+
+  private static boolean drawCenteredIcons(Canvas c, View v, View stopAt, float orbCx, float orbCy, float orbAlpha, float orbR) {
     if (!isEffectivelyVisible(v, stopAt)) return false;
     if (v instanceof ImageView) {
       ImageView iv = (ImageView) v;
-      Drawable icon = extractIconDrawable(iv.getDrawable());
+      Drawable icon = null;
+      if (iv instanceof ChatActivityEnterViewAnimatedIconView) {
+        try {
+          if (((ChatActivityEnterViewAnimatedIconView) iv).isFormatMode()) {
+            icon = iv.getContext().getResources().getDrawable(R.drawable.msg_edit);
+          }
+        } catch (Throwable ignored) {}
+      }
+      if (icon == null) {
+        icon = extractIconDrawable(iv.getDrawable());
+      }
       if (icon == null) return false;
 
-      Rect oldB = new Rect(icon.getBounds());
-      boolean tempBounds = false;
-      if (oldB.width() <= 0 || oldB.height() <= 0) {
-        int iw = icon.getIntrinsicWidth() > 0 ? icon.getIntrinsicWidth() : AndroidUtilities.dp(24);
-        int ih = icon.getIntrinsicHeight() > 0 ? icon.getIntrinsicHeight() : AndroidUtilities.dp(24);
-        icon.setBounds(0, 0, iw, ih);
-        tempBounds = true;
-      }
-      Rect drawB = icon.getBounds();
-      ColorFilter prevCf = (Build.VERSION.SDK_INT >= 21) ? icon.getColorFilter() : null;
-      int prevAlpha = icon.getAlpha();
-
-      c.save();
-      c.translate(orbCx, orbCy);
-      if (v.getScaleX() != 1f || v.getScaleY() != 1f) {
-        c.scale(v.getScaleX(), v.getScaleY());
-      }
-      c.translate(-drawB.exactCenterX(), -drawB.exactCenterY());
-      icon.setColorFilter(WHITE_ICON_FILTER);
-      icon.setAlpha(Math.round(255f * v.getAlpha() * orbAlpha));
-      icon.draw(c);
-      icon.setAlpha(prevAlpha);
-      icon.setColorFilter(prevCf);
-      c.restore();
-
-      if (tempBounds) icon.setBounds(oldB);
-      return true;
+      float effScale = Math.min(v.getScaleX(), v.getScaleY());
+      int aInt = Math.round(255f * Math.min(1f, v.getAlpha() * orbAlpha));
+      return drawSingleIconWhite(c, icon, orbCx, orbCy, effScale, orbR * 1.62f, aInt);
     } else if (v instanceof ViewGroup) {
       ViewGroup vg = (ViewGroup) v;
       boolean drew = false;
       for (int i = 0; i < vg.getChildCount(); i++) {
-        if (drawCenteredIcons(c, vg.getChildAt(i), stopAt, orbCx, orbCy, orbAlpha)) drew = true;
+        if (drawCenteredIcons(c, vg.getChildAt(i), stopAt, orbCx, orbCy, orbAlpha, orbR)) drew = true;
       }
       return drew;
     }
@@ -347,44 +509,81 @@ public class DrgEffects {
     c.drawLine(cx - r * 0.36f, cy + r * 0.88f, cx + r * 0.36f, cy + r * 0.88f, p);
   }
 
-  private static void drawGeminiOrbShape(Canvas c, float cx, float cy, float orbR, int alpha, float pressAnim, RectF tmpRf, Matrix tmpMat, Paint fillP, Paint sheenP, Paint pressP, Paint rimP) {
+  /**
+   * Renders a deep dark-blue anodized metallic circular button whose specular sheen,
+   * 3D light hotspot, and bevel rim track phone tilt angle in real time.
+   *
+   * @param parallaxX horizontal normalized position [-0.5..+0.5] so light glides naturally
+   *                  across a row of metallic buttons as you tilt the phone.
+   */
+  private static void drawMetallicBlueOrb(
+      Canvas c, float cx, float cy, float orbR, int alpha, float pressAnim, float parallaxX,
+      RectF tmpRf, Matrix tmpMat, Paint fillP, Paint bandP, Paint sheenP, Paint pressP, Paint rimP) {
     if (orbR <= 1f || alpha <= 1) return;
     tmpRf.set(cx - orbR, cy - orbR, cx + orbR, cy + orbR);
 
     long now = SystemClock.uptimeMillis();
-    float phase = ((now % 4200L) / 4200f);
-    float drift = (float) Math.sin(phase * Math.PI * 2.0) * orbR * 0.44f;
+    stepTiltSmoothing(now);
+    float idlePhase = (now % 5600L) / 5600f;
+    float idleX = (float) Math.sin(idlePhase * Math.PI * 2.0) * 0.08f;
+    float idleY = (float) Math.cos(idlePhase * Math.PI * 2.0) * 0.06f;
+
+    float tx = Math.max(-1.15f, Math.min(1.15f, smoothTiltX + idleX + parallaxX * 0.22f));
+    float ty = Math.max(-1.15f, Math.min(1.15f, smoothTiltY + idleY));
+
+    // 1. Deep dark anodized sapphire-blue metallic base gradient tilted with phone angle
+    float baseShift = (tx * 0.62f + ty * 0.38f) * orbR * 0.85f;
     LinearGradient baseGrad = new LinearGradient(
-        tmpRf.left - drift, tmpRf.top, tmpRf.right - drift, tmpRf.bottom,
-        GEMINI_ORB_COLORS, null, Shader.TileMode.CLAMP
+        tmpRf.left - orbR * 0.35f + baseShift, tmpRf.top - orbR * 0.25f,
+        tmpRf.right + orbR * 0.35f + baseShift, tmpRf.bottom + orbR * 0.25f,
+        METAL_ORB_BASE_COLORS, METAL_ORB_BASE_POS, Shader.TileMode.CLAMP
     );
-    tmpMat.setRotate((float) Math.sin(phase * Math.PI * 2.0) * 14f, cx, cy);
+    float baseRot = -24f + tx * 34f - ty * 22f;
+    tmpMat.setRotate(baseRot, cx, cy);
     baseGrad.setLocalMatrix(tmpMat);
     fillP.setShader(baseGrad);
     fillP.setAlpha(alpha);
     c.drawCircle(cx, cy, orbR, fillP);
 
+    // 2. Sharp brushed-metal specular sheen band sweeping across surface with tilt
+    float sheenShift = (tx * 0.82f + ty * 0.52f) * orbR * 1.48f;
+    LinearGradient bandGrad = new LinearGradient(
+        cx - orbR * 1.35f + sheenShift, cy - orbR * 1.15f,
+        cx + orbR * 1.35f + sheenShift, cy + orbR * 1.15f,
+        METAL_ORB_SHEEN_COLORS, METAL_ORB_SHEEN_POS, Shader.TileMode.CLAMP
+    );
+    float sheenRot = -32f + tx * 24f - ty * 16f;
+    tmpMat.setRotate(sheenRot, cx, cy);
+    bandGrad.setLocalMatrix(tmpMat);
+    bandP.setShader(bandGrad);
+    bandP.setAlpha(alpha);
+    c.drawCircle(cx, cy, orbR, bandP);
+
+    // 3. Convex spherical specular hotspot tracking the light angle
+    float hotX = cx + tx * orbR * 0.52f - orbR * 0.14f;
+    float hotY = cy + ty * orbR * 0.52f - orbR * 0.20f;
     sheenP.setShader(new RadialGradient(
-        tmpRf.left + orbR * 0.68f, tmpRf.top + orbR * 0.56f,
-        Math.max(1f, orbR * 1.15f),
-        new int[]{0x6493C5FD, 0x2260A5FA, 0x00000000},
-        new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP
+        hotX, hotY, Math.max(1f, orbR * 0.98f),
+        METAL_ORB_HOTSPOT_COLORS, METAL_ORB_HOTSPOT_POS, Shader.TileMode.CLAMP
     ));
     sheenP.setAlpha(alpha);
     c.drawCircle(cx, cy, orbR, sheenP);
 
+    // 4. Tactile press specular flash
     if (pressAnim > 0.01f) {
-      pressP.setColor(0xFFFFFFFF);
-      pressP.setAlpha(Math.round(60 * pressAnim * (alpha / 255f)));
+      pressP.setColor(0xFFBFDBFE);
+      pressP.setAlpha(Math.round(72f * pressAnim * (alpha / 255f)));
       c.drawCircle(cx, cy, orbR, pressP);
     }
 
-    rimP.setShader(new LinearGradient(
-        tmpRf.left, tmpRf.top, tmpRf.right, tmpRf.bottom,
-        new int[]{0x99BFDBFE, 0x403B82F6, 0x551E3A8A}, null, Shader.TileMode.CLAMP
-    ));
+    // 5. Metallic bevel rim highlight orbiting around the edge with phone tilt
+    float rimAngle = (float) Math.toDegrees(Math.atan2(ty - 0.35f, tx - 0.35f));
+    SweepGradient rimGrad = new SweepGradient(cx, cy, METAL_ORB_RIM_COLORS, null);
+    tmpMat.setRotate(rimAngle, cx, cy);
+    rimGrad.setLocalMatrix(tmpMat);
+    rimP.setShader(rimGrad);
     rimP.setAlpha(alpha);
-    c.drawCircle(cx, cy, orbR, rimP);
+    c.drawCircle(cx, cy, orbR - rimP.getStrokeWidth() * 0.45f, rimP);
   }
 
   private static void drawWhiteDrawableInPlace(Canvas c, Drawable d, int alpha) {
@@ -404,7 +603,7 @@ public class DrgEffects {
       lastRecordCircleDrawMs = SystemClock.uptimeMillis();
     }
     int alpha = Math.round(255f * rcAlpha * Math.max(0f, 1f - seekProg * 4f));
-    drawGeminiOrbShape(c, cx, cy, rad, alpha, 0f, rcRf, rcMat, rcFillP, rcSheenP, rcPressP, rcRimP);
+    drawMetallicBlueOrb(c, cx, cy, rad, alpha, 0f, 0.35f, rcRf, rcMat, rcFillP, rcBandP, rcSheenP, rcPressP, rcRimP);
     Drawable activeMode = isVid ? (camD != null ? camD : micD) : micD;
     if (sendProg < 0.99f) {
       drawWhiteDrawableInPlace(c, activeMode, Math.round(alpha * (1f - sendProg)));
@@ -418,6 +617,7 @@ public class DrgEffects {
     private final ViewGroup enterView;
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint orbFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint orbBandPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint orbSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint orbRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint orbPressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -426,22 +626,53 @@ public class DrgEffects {
     private final Matrix mat = new Matrix();
     private final Matrix orbMat = new Matrix();
     private final int[] myLoc = new int[2], boxLoc = new int[2], btnLoc = new int[2];
+    private final List<View> tmpViews = new ArrayList<>(64);
+    private final WeakHashMap<View, Float> pressMap = new WeakHashMap<>();
     private SweepGradient grad;
     private float lastCx = -1, lastCy = -1;
-    private float pressAnim = 0f;
     private EditText cachedEt;
     private View cachedBox;
+    private boolean sensorAcquired = false;
 
     InputGlowOverlay(Context ctx, ViewGroup enterView) {
       super(ctx);
       this.enterView = enterView;
       rimPaint.setStyle(Paint.Style.STROKE);
-      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(2.4f));
+      rimPaint.setStrokeWidth(AndroidUtilities.dpf2(2.3f));
       orbFillPaint.setStyle(Paint.Style.FILL);
+      orbBandPaint.setStyle(Paint.Style.FILL);
       orbSheenPaint.setStyle(Paint.Style.FILL);
       orbRimPaint.setStyle(Paint.Style.STROKE);
-      orbRimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.05f));
+      orbRimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.15f));
       orbPressPaint.setStyle(Paint.Style.FILL);
+    }
+
+    private void updateSensorBinding(boolean active) {
+      if (active && !sensorAcquired) {
+        sensorAcquired = true;
+        acquireTiltSensor(getContext());
+      } else if (!active && sensorAcquired) {
+        sensorAcquired = false;
+        releaseTiltSensor();
+      }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+      super.onAttachedToWindow();
+      updateSensorBinding(getWindowVisibility() == VISIBLE);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+      updateSensorBinding(false);
+      super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+      super.onWindowVisibilityChanged(visibility);
+      updateSensorBinding(visibility == VISIBLE && isAttachedToWindow());
     }
 
     @Override
@@ -476,9 +707,10 @@ public class DrgEffects {
       if (cachedEt != null && cachedEt.isAttachedToWindow() && cachedBox != null && cachedBox.isAttachedToWindow()) return;
       cachedEt = null;
       cachedBox = null;
-      List<View> all = new ArrayList<>();
-      collectViews(enterView, all);
-      for (View v : all) {
+      tmpViews.clear();
+      collectViews(enterView, tmpViews);
+      for (int i = 0; i < tmpViews.size(); i++) {
+        View v = tmpViews.get(i);
         if (v instanceof EditText && v.getVisibility() == View.VISIBLE) {
           cachedEt = (EditText) v;
           break;
@@ -500,14 +732,25 @@ public class DrgEffects {
       cachedBox = best;
     }
 
-    private View findRightActionButton(float boxRight, float boxBottom, float boxH) {
-      List<View> all = new ArrayList<>();
-      collectViews(enterView, all);
+    private float updatePressAnim(View v) {
+      Float prev = pressMap.get(v);
+      float p = (prev != null) ? prev : 0f;
+      if (v != null && v.isPressed()) {
+        p = Math.min(1f, p + 0.35f);
+      } else {
+        p = Math.max(0f, p - 0.16f);
+      }
+      if (v != null) pressMap.put(v, p);
+      return p;
+    }
+
+    private View findRightActionButton(List<View> all, float boxRight, float boxBottom, float boxH) {
       float zoneLeft = boxRight - Math.max(boxH, AndroidUtilities.dp(52)) - AndroidUtilities.dp(6);
       float zoneTop = boxBottom - Math.max(boxH, AndroidUtilities.dp(54)) - AndroidUtilities.dp(6);
       View best = null;
       float bestRight = -1f;
-      for (View v : all) {
+      for (int i = 0; i < all.size(); i++) {
+        View v = all.get(i);
         if (v == this || v == enterView || v == cachedBox) continue;
         if (!isEffectivelyVisible(v, enterView)) continue;
         int vw = v.getWidth(), vh = v.getHeight();
@@ -551,6 +794,8 @@ public class DrgEffects {
       }
 
       long now = SystemClock.uptimeMillis();
+      stepTiltSmoothing(now);
+
       float ins = AndroidUtilities.dpf2(1.0f);
       rf.set(x + ins, y + ins, x + bw - ins, y + bh - ins);
       float rad = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f) : Math.min(AndroidUtilities.dpf2(23f), rf.height() * 0.5f);
@@ -563,48 +808,120 @@ public class DrgEffects {
 
       boolean focused = cachedEt.hasFocus() || (cachedEt.getText() != null && cachedEt.getText().length() > 0);
       boolean dark = Theme.isCurrentThemeDark();
-      float deg = ((now % 4500L) / 4500f) * 360f;
+      float deg = ((now % 4800L) / 4800f) * 360f + smoothTiltX * 42f - smoothTiltY * 26f;
       mat.setRotate(deg, cx, cy);
       grad.setLocalMatrix(mat);
 
       rimPaint.setShader(grad);
-      rimPaint.setAlpha(focused ? (dark ? 230 : 210) : (dark ? 130 : 95));
+      rimPaint.setAlpha(focused ? (dark ? 230 : 210) : (dark ? 140 : 105));
       c.drawRoundRect(rf, rad, rad, rimPaint);
 
       boolean rcDrawing = (now - lastRecordCircleDrawMs) < 35L;
+      boolean recordingAudio = false;
+      try { recordingAudio = MediaController.getInstance().isRecordingAudio(); } catch (Throwable ignored) {}
+      boolean micBusy = rcDrawing || recordingAudio || (now - lastMicMs) < 400L;
+
+      tmpViews.clear();
+      collectViews(enterView, tmpViews);
+
+      View rightBtn = null;
+      float mainOrbCx = -1000f, mainOrbCy = -1000f;
+      float mainBaseR = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f - AndroidUtilities.dpf2(2.2f)) : AndroidUtilities.dp(20);
+
+      // 1. Primary right button (voice / video / send)
       if (!rcDrawing) {
-        View targetBtn = findRightActionButton(x + bw, y + bh, bh);
-        if (targetBtn != null) {
-          float btnScale = Math.min(1f, Math.min(targetBtn.getScaleX(), targetBtn.getScaleY()));
-          float btnAlpha = Math.min(1f, targetBtn.getAlpha());
-          float baseR = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f - AndroidUtilities.dpf2(2.2f)) : AndroidUtilities.dp(20);
-          float orbR = baseR * btnScale;
-          float orbCx = (bh <= AndroidUtilities.dp(56)) ? (rf.right - rf.height() * 0.5f) : (rf.right - AndroidUtilities.dp(22));
-          float orbCy = (bh <= AndroidUtilities.dp(56)) ? rf.centerY() : (rf.bottom - AndroidUtilities.dp(22));
+        rightBtn = findRightActionButton(tmpViews, x + bw, y + bh, bh);
+        if (rightBtn != null) {
+          float btnScale = getEffectiveScale(rightBtn, enterView);
+          float btnAlpha = getEffectiveAlpha(rightBtn, enterView);
+          float pAnim = updatePressAnim(rightBtn);
+          float orbR = mainBaseR * btnScale * (1f - 0.055f * pAnim);
+          mainOrbCx = (bh <= AndroidUtilities.dp(56)) ? (rf.right - rf.height() * 0.5f) : (rf.right - AndroidUtilities.dp(22));
+          mainOrbCy = (bh <= AndroidUtilities.dp(56)) ? rf.centerY() : (rf.bottom - AndroidUtilities.dp(22));
 
           if (orbR > AndroidUtilities.dp(6) && btnAlpha > 0.04f) {
-            boolean pressed = targetBtn.isPressed();
-            if (pressed) pressAnim = Math.min(1f, pressAnim + 0.35f);
-            else pressAnim = Math.max(0f, pressAnim - 0.16f);
-
             int aInt = Math.round(255f * btnAlpha);
-            drawGeminiOrbShape(c, orbCx, orbCy, orbR, aInt, pressAnim, orbRf, orbMat, orbFillPaint, orbSheenPaint, orbPressPaint, orbRimPaint);
+            drawMetallicBlueOrb(c, mainOrbCx, mainOrbCy, orbR, aInt, pAnim, 0.5f,
+                orbRf, orbMat, orbFillPaint, orbBandPaint, orbSheenPaint, orbPressPaint, orbRimPaint);
 
             boolean hasText = cachedEt.getText() != null && cachedEt.getText().length() > 0;
             if (hasText) {
-              drawSendArrowFallback(c, getContext(), orbCx, orbCy, aInt);
-            } else if (!drawCenteredIcons(c, targetBtn, enterView, orbCx, orbCy, btnAlpha)) {
-              drawMicFallback(c, orbCx, orbCy, aInt);
+              drawSendArrowFallback(c, getContext(), mainOrbCx, mainOrbCy, aInt);
+            } else if (!drawCenteredIcons(c, rightBtn, enterView, mainOrbCx, mainOrbCy, btnAlpha, orbR)) {
+              drawMicFallback(c, mainOrbCx, mainOrbCy, aInt);
             }
           }
         }
       }
 
-      postInvalidateDelayed(33L);
+      // 2. Secondary chat input bar buttons (emoji/keyboard, attach/files, notify bell, schedule, gift, etc.)
+      if (!micBusy && getEffectiveAlpha(cachedEt, enterView) > 0.05f) {
+        float rowTop = rf.bottom - AndroidUtilities.dp(50);
+        float rowBot = rf.bottom + AndroidUtilities.dp(3);
+        float minBtnSz = AndroidUtilities.dp(30);
+        float maxBtnSz = AndroidUtilities.dp(58);
+        float maxDiff = AndroidUtilities.dp(12);
+        float minDistFromMain = AndroidUtilities.dp(24);
+        float secCapR = Math.min(AndroidUtilities.dpf2(18.0f), Math.max(AndroidUtilities.dp(13), mainBaseR - AndroidUtilities.dpf2(1.2f)));
+
+        for (int i = 0; i < tmpViews.size(); i++) {
+          View v = tmpViews.get(i);
+          if (!(v instanceof ImageView)) continue;
+          if (v == this || v == enterView || v == cachedBox || v == rightBtn) continue;
+          if (rightBtn != null && isDescendantOf(v, rightBtn)) continue;
+          if (!v.isClickable() && !v.hasOnClickListeners()) continue;
+
+          float effAlpha = getEffectiveAlpha(v, enterView);
+          float effScale = getEffectiveScale(v, enterView);
+          if (effAlpha < 0.05f || effScale < 0.08f) continue;
+
+          int vw = v.getWidth(), vh = v.getHeight();
+          if (vw < minBtnSz || vh < minBtnSz || vw > maxBtnSz || vh > maxBtnSz) continue;
+          if (Math.abs(vw - vh) > maxDiff) continue;
+
+          ImageView iv = (ImageView) v;
+          Drawable icon = null;
+          if (iv instanceof ChatActivityEnterViewAnimatedIconView) {
+            try {
+              if (((ChatActivityEnterViewAnimatedIconView) iv).isFormatMode()) {
+                icon = iv.getContext().getResources().getDrawable(R.drawable.msg_edit);
+              }
+            } catch (Throwable ignored) {}
+          }
+          if (icon == null) icon = extractIconDrawable(iv.getDrawable());
+          if (icon == null) continue;
+
+          v.getLocationInWindow(btnLoc);
+          float vx = btnLoc[0] - myLoc[0];
+          float vy = btnLoc[1] - myLoc[1];
+          float vCx = vx + vw * 0.5f;
+          float vCy = vy + vh * 0.5f;
+
+          if (vCx < rf.left - AndroidUtilities.dp(2) || vCx > rf.right + AndroidUtilities.dp(2)) continue;
+          if (vCy < rowTop || vCy > rowBot) continue;
+          if (mainOrbCx > -500f && Math.hypot(vCx - mainOrbCx, vCy - mainOrbCy) < minDistFromMain) continue;
+
+          float btnCy = (bh <= AndroidUtilities.dp(56) && Math.abs(vCy - rf.centerY()) < AndroidUtilities.dp(5))
+              ? rf.centerY() : vCy;
+          float pAnim = updatePressAnim(v);
+          float baseR = Math.min(secCapR, Math.min(vw, vh) * 0.5f - AndroidUtilities.dpf2(3.0f));
+          float orbR = baseR * effScale * (1f - 0.055f * pAnim);
+          if (orbR <= AndroidUtilities.dp(5)) continue;
+
+          int aInt = Math.round(255f * effAlpha);
+          float normX = (bw > 0) ? ((vCx - x) / (float) bw - 0.5f) : 0f;
+          drawMetallicBlueOrb(c, vCx, btnCy, orbR, aInt, pAnim, normX,
+              orbRf, orbMat, orbFillPaint, orbBandPaint, orbSheenPaint, orbPressPaint, orbRimPaint);
+
+          drawSingleIconWhite(c, icon, vCx, btnCy, effScale * (1f - 0.04f * pAnim), orbR * 1.60f, aInt);
+        }
+      }
+
+      postInvalidateDelayed(16L);
     }
   }
 
-  // ===== 3. CRISP DARK-BLUE PERIMETER LINE (NO TAB/ACCOUNT-SWITCH FALSE TRIGGERS) =====
+  // ===== 3. CRISP DARK-BLUE PERIMETER LINE (ONLY REAL AUDIBLE NOTIFICATIONS) =====
 
   private static boolean checkAccountSwitchSuppressed() {
     long now = SystemClock.uptimeMillis();
@@ -679,62 +996,62 @@ public class DrgEffects {
     return true;
   }
 
-  public static void onUpdates(int a, ArrayList<TLRPC.Update> ups) {
-    if (ups == null || ups.isEmpty() || !DrgPluginManager.startupUiReady) return;
-    if (checkAccountSwitchSuppressed()) return;
-    if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
-    if (ups.size() > 12) return;
-    try {
-      boolean shouldFlash = false;
-      for (int i = 0; i < ups.size(); i++) {
-        TLRPC.Update u = ups.get(i);
-        if (u == null) continue;
-        String cn = u.getClass().getSimpleName();
-        if (cn.contains("updateNewMessage") || cn.contains("updateNewChannelMessage")) {
-          Object mo = u.getClass().getField("message").get(u);
-          if (mo instanceof TLRPC.Message) {
-            TLRPC.Message m = (TLRPC.Message) mo;
-            if (!(m instanceof TLRPC.TL_messageService) && !m.out && markMsgSeen(a, m.id)) {
-              shouldFlash = true;
-            }
-          }
-        }
-      }
-      if (shouldFlash) triggerEdgeGlow(0);
-    } catch (Throwable ignored) {}
-  }
+  // Kept as safe no-ops for backwards compatibility; edge glow now triggers ONLY on real audible notifications.
+  public static void onUpdates(int a, ArrayList<TLRPC.Update> ups) {}
+  public static void onInterfaceMessages(int a, ArrayList<MessageObject> msgs) {}
+  public static void onNotification(int a) {}
 
-  public static void onInterfaceMessages(int a, ArrayList<MessageObject> msgs) {
-    if (msgs == null || msgs.isEmpty() || !DrgPluginManager.startupUiReady) return;
-    if (checkAccountSwitchSuppressed()) return;
-    if (!DrgPluginManager.inChatScreen || a != UserConfig.selectedAccount) return;
-    try {
-      int nowSec = 0;
-      try { nowSec = ConnectionsManager.getInstance(a).getCurrentTime(); } catch (Throwable ignored) {}
-      if (nowSec <= 0) nowSec = (int) (System.currentTimeMillis() / 1000L);
-      boolean shouldFlash = false;
-      for (int i = 0; i < msgs.size(); i++) {
-        MessageObject mo = msgs.get(i);
-        if (mo == null || mo.isOut() || mo.isSending() || mo.messageOwner == null) continue;
-        if (mo.messageOwner instanceof TLRPC.TL_messageService) continue;
-        if (mo.getDialogId() == DrgPluginManager.lastDialogId && Math.abs(nowSec - mo.messageOwner.date) <= 20) {
-          if (markMsgSeen(a, mo.getId())) {
-            shouldFlash = true;
-          }
-        }
-      }
-      if (shouldFlash) triggerEdgeGlow(0);
-    } catch (Throwable ignored) {}
-  }
-
-  public static void onNotification(int a) {
+  /**
+   * Called from NotificationsController.showOrUpdateNotification ONLY when Telegram
+   * has verified that the dialog/channel/DM is NOT muted, the message is NOT silent,
+   * and an actual notification sound is configured and enabled.
+   */
+  public static void onAudibleNotification(int a, long dialogId, long topicId, MessageObject mo) {
     if (!DrgPluginManager.startupUiReady) return;
     if (checkAccountSwitchSuppressed()) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
-    long now = SystemClock.uptimeMillis();
-    if (now - lastMsgGlowMs < 1500L) return;
-    lastMsgGlowMs = now;
-    triggerEdgeGlow(0);
+    try {
+      if (mo != null) {
+        if (mo.isOut() || mo.isSending()) return;
+        if (mo.messageOwner != null && (mo.messageOwner.silent || mo.messageOwner instanceof TLRPC.TL_messageService)) return;
+      }
+      if (dialogId != 0 && MessagesController.getInstance(a).isDialogMuted(dialogId, topicId)) return;
+      int mid = (mo != null) ? mo.getId() : 0;
+      if (!markMsgSeen(a, mid)) return;
+      triggerEdgeGlow(0);
+    } catch (Throwable ignored) {}
+  }
+
+  /**
+   * Called from NotificationsController.processNewMessages when a message arrives
+   * inside the currently opened chat and playInChatSound() is invoked.
+   * Only fires if in-chat sound is enabled, chat/channel/DM notifications are NOT muted,
+   * sound is enabled for the dialog, and the message itself is NOT silent.
+   */
+  public static void onInChatNotification(int a, long dialogId, long topicId, boolean isChannel, MessageObject mo, boolean inChatSoundEnabled, int notifyOverride) {
+    if (!inChatSoundEnabled || !DrgPluginManager.startupUiReady) return;
+    if (checkAccountSwitchSuppressed()) return;
+    if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
+    try {
+      if (mo == null || mo.isOut() || mo.isSending() || mo.messageOwner == null) return;
+      if (mo.messageOwner.silent || mo.messageOwner instanceof TLRPC.TL_messageService) return;
+      if (notifyOverride == 2) return;
+      NotificationsController nc = NotificationsController.getInstance(a);
+      if (notifyOverride == -1 && !nc.isGlobalNotificationsEnabled(dialogId, isChannel, mo.isReactionPush, mo.isStoryReactionPush)) {
+        return;
+      }
+      if (MessagesController.getInstance(a).isDialogMuted(dialogId, topicId)) return;
+      SharedPreferences prefs = MessagesController.getNotificationsSettings(a);
+      if (prefs != null) {
+        if (!prefs.getBoolean("sound_enabled_" + NotificationsController.getSharedPrefKey(dialogId, topicId), true)) return;
+        String soundKey = isChannel ? "ChannelSoundPath" : (DialogObject.isChatDialog(dialogId) ? "GroupSoundPath" : "GlobalSoundPath");
+        String sp = prefs.getString("sound_path_" + NotificationsController.getSharedPrefKey(dialogId, topicId), null);
+        if (sp == null) sp = prefs.getString(soundKey, "Default");
+        if ("NoSound".equalsIgnoreCase(sp)) return;
+      }
+      if (!markMsgSeen(a, mo.getId())) return;
+      triggerEdgeGlow(0);
+    } catch (Throwable ignored) {}
   }
 
   public static void triggerEdgeGlow(final int mode) {
@@ -924,7 +1241,7 @@ public class DrgEffects {
             if (b.width() <= pad * 2 || b.height() <= pad * 2) return;
             rf.set(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
             p.setShader(new LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
-                new int[]{0x481D4ED8, 0x362563EB, 0x261E3A8A}, null, Shader.TileMode.CLAMP));
+                new int[]{0x480C266E, 0x36153E9E, 0x2606133B}, null, Shader.TileMode.CLAMP));
             c.drawRoundRect(rf, AndroidUtilities.dp(12), AndroidUtilities.dp(12), p);
           }
           @Override public void setAlpha(int a) { p.setAlpha(a); }
