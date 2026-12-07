@@ -16,55 +16,22 @@ import java.lang.ref.WeakReference;
 import java.util.*;
 
 public class DrgStyle {
-  private static volatile Typeface tfRegular, tfMedium, tfBold;
-  private static volatile boolean fontsLoaded = false;
-
-  private static synchronized void ensureFonts() {
-    if (fontsLoaded) return;
-    fontsLoaded = true;
-    Context c = ApplicationLoader.applicationContext;
-    if (c == null) return;
-    tfRegular = loadAssetFont(c, "fonts/drg_gs_regular.ttf");
-    tfMedium = loadAssetFont(c, "fonts/drg_gs_medium.ttf");
-    tfBold = loadAssetFont(c, "fonts/drg_gs_bold.ttf");
-  }
-
-  private static Typeface loadAssetFont(Context c, String path) {
-    try {
-      return Typeface.createFromAsset(c.getAssets(), path);
-    } catch (Throwable ignored) {
-      return null;
-    }
-  }
-
   public static Typeface fontRegular() {
-    ensureFonts();
-    return tfRegular != null ? tfRegular : Typeface.DEFAULT;
+    return Typeface.DEFAULT;
   }
 
   public static Typeface fontMedium() {
-    ensureFonts();
-    if (tfMedium != null) return tfMedium;
-    if (tfBold != null) return tfBold;
     try { return AndroidUtilities.getTypeface("fonts/rmedium.ttf"); } catch (Throwable ignored) {}
     return Typeface.DEFAULT_BOLD;
   }
 
   public static Typeface fontBold() {
-    ensureFonts();
-    if (tfBold != null) return tfBold;
-    if (tfMedium != null) return tfMedium;
     try { return AndroidUtilities.bold(); } catch (Throwable ignored) {}
+    try { return AndroidUtilities.getTypeface("fonts/rmedium.ttf"); } catch (Throwable ignored) {}
     return Typeface.DEFAULT_BOLD;
   }
 
   public static Typeface resolveTypeface(String assetPath) {
-    if (assetPath == null) return null;
-    ensureFonts();
-    String l = assetPath.toLowerCase(Locale.US);
-    if (l.contains("rbold") || l.contains("bold")) return tfBold != null ? tfBold : tfMedium;
-    if (l.contains("rmedium") || l.contains("medium")) return tfMedium != null ? tfMedium : tfBold;
-    if (l.contains("rregular") || l.contains("regular")) return tfRegular;
     return null;
   }
 

@@ -55,8 +55,7 @@ def install_google_sans():
           with open(fp, "wb") as f: f.write(loaded["500"])
         elif fn == "rbold.ttf" and "700" in loaded:
           with open(fp, "wb") as f: f.write(loaded["700"])
-  print("[DrgFont] Google Sans installed:", {k: len(v) for k, v in loaded.items()})
-install_google_sans()
+# Original Telegram fonts preserved (Google Sans disabled)
 
 wav_src = next((f for f in os.listdir(".") if f.lower().endswith((".wav", ".mp3", ".m4a", ".ogg"))), None)
 for a_dir in ["TMessagesProj/assets", "TMessagesProj/src/main/assets", "TMessagesProj_AppStandalone/assets", "TMessagesProj_AppStandalone/src/main/assets", "TMessagesProj/src/main/res/raw"]:
@@ -297,10 +296,16 @@ def patch_apk_mime():
   with open(p, "w", encoding="utf-8") as f: f.write("".join(out))
 patch_apk_mime()
 
-# Google Sans global font hooks
-patch("messenger/AndroidUtilities.java", r"(public\s+static\s+Typeface\s+getTypeface\s*\(\s*String\s+(\w+)\s*\)\s*\{)", r"\1 Typeface _drgTf = org.telegram.messenger.DrgStyle.resolveTypeface(\2); if (_drgTf != null) return _drgTf;", 1)
-patch("ui/ActionBar/SimpleTextView.java", r"(textPaint\s*=\s*new\s+TextPaint\s*\(\s*Paint\.ANTI_ALIAS_FLAG\s*\)\s*;)", r"\1 textPaint.setTypeface(org.telegram.messenger.DrgStyle.fontRegular());", 1)
-patch("ui/ActionBar/Theme.java", r"(chat_msgTextPaint\s*=\s*new\s+TextPaint\s*\(\s*Paint\.ANTI_ALIAS_FLAG\s*\)\s*;)", r"\1 chat_msgTextPaint.setTypeface(org.telegram.messenger.DrgStyle.fontRegular());", 1)
+# Original Telegram fonts preserved (no Google Sans hooks)
+
+# Disable smooth transitions ("view_animations") by default; users can still enable them in Power Saving / Chat Settings
+va_cnt = 0
+for r, _, fs in os.walk(J):
+  for fn in fs:
+    if fn.endswith(".java"):
+      rel_va = os.path.relpath(os.path.join(r, fn), J).replace("\\", "/")
+      va_cnt += patch(rel_va, r'getBoolean\s*\(\s*"view_animations"\s*,\s*true\s*\)', 'getBoolean("view_animations", false)', 0)
+print("[DrgAnim] view_animations default=false patched:", va_cnt)
 
 # Keep animated emojis in chat list & messages looping continuously
 for rel_anim in ["ui/Components/AnimatedEmojiDrawable.java", "ui/Cells/DialogCell.java"]:

@@ -16,6 +16,8 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.SystemClock;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.*;
 import android.widget.*;
 import org.telegram.tgnet.TLRPC;
@@ -70,11 +72,20 @@ public class DrgEffects {
   };
   private static final PorterDuffColorFilter WHITE_ICON_FILTER =
       new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN);
+  private static final ColorMatrixColorFilter WHITE_SOLID_FILTER =
+      new ColorMatrixColorFilter(new float[]{
+          0f, 0f, 0f, 0f, 255f,
+          0f, 0f, 0f, 0f, 255f,
+          0f, 0f, 0f, 0f, 255f,
+          0f, 0f, 0f, 2.5f, 0f
+      });
 
   private static volatile float micLevel = 0f;
   private static volatile long lastMicMs = 0L;
   private static volatile long lastRecordCircleDrawMs = 0L;
   private static volatile long lastSendButtonDrawMs = 0L;
+  private static volatile float lastSendButtonVis = 0f;
+  private static volatile WeakReference<InputGlowOverlay> activeInputOverlay = new WeakReference<>(null);
   private static volatile long lastMsgGlowMs = 0L;
   private static volatile long lastOutTriggerMs = 0L;
   private static volatile long lastVoiceWakeMs = 0L;
@@ -166,6 +177,7 @@ public class DrgEffects {
   private static final Paint rcPressP = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final Paint whiteLayerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final Paint whiteDirectPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+  private static final Paint whiteBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
   private static final Matrix orbShaderMat = new Matrix();
   private static final LinearGradient GEMINI_BASE_SHADER = new LinearGradient(
       -1f, 0f, 1f, 0f, GEMINI_BASE_COLORS, GEMINI_BASE_POS, Shader.TileMode.CLAMP);
@@ -183,8 +195,9 @@ public class DrgEffects {
     rcCyanP.setStyle(Paint.Style.FILL);
     rcIndigoP.setStyle(Paint.Style.FILL);
     rcPressP.setStyle(Paint.Style.FILL);
-    whiteLayerPaint.setColorFilter(WHITE_ICON_FILTER);
+    whiteLayerPaint.setColorFilter(WHITE_SOLID_FILTER);
     whiteDirectPaint.setColorFilter(WHITE_ICON_FILTER);
+    whiteBitmapPaint.setColorFilter(WHITE_SOLID_FILTER);
   }
 
   // ===== 1. REAL-TIME MIC AMPLITUDE FEED -> PULSING PERIMETER CONTOURS =====
@@ -458,12 +471,12 @@ public class DrgEffects {
     } else if (icon instanceof BitmapDrawable) {
       Bitmap bmp = ((BitmapDrawable) icon).getBitmap();
       if (bmp != null && !bmp.isRecycled()) {
-        whiteDirectPaint.setAlpha(clampedAlpha);
+        whiteBitmapPaint.setAlpha(clampedAlpha);
         int sc = c.save();
         c.translate(orbCx, orbCy);
         if (Math.abs(totalScale - 1f) > 0.005f) c.scale(totalScale, totalScale);
         c.translate(-drawB.exactCenterX(), -drawB.exactCenterY());
-        c.drawBitmap(bmp, null, drawB, whiteDirectPaint);
+        c.drawBitmap(bmp, null, drawB, whiteBitmapPaint);
         c.restoreToCount(sc);
       }
     } else {
@@ -763,8 +776,17 @@ public class DrgEffects {
    */
   public static void drawSendButtonOrb(Canvas c, RectF rect, float radius, View hostView) {
     if (c == null || rect == null || rect.width() <= 1f || rect.height() <= 1f) return;
-    if (hostView != null && hostView.getVisibility() == View.VISIBLE && hostView.getAlpha() > 0.02f) {
-      lastSendButtonDrawMs = SystemClock.uptimeMillis();
+    float sVis = 0f;
+    if (hostView != null && hostView.getVisibility() == View.VISIBLE) {
+      sVis = hostView.getAlpha() * Math.min(hostView.getScaleX(), hostView.getScaleY());
+    }
+    lastSendButtonVis = sVis;
+    lastSendButtonDrawMs = SystemClock.uptimeMillis();
+    if (sVis < 0.99f) {
+      InputGlowOverlay ov = activeInputOverlay.get();
+      if (ov != null && ov.isAttachedToWindow()) {
+        ov.triggerTransitionBoost(280L);
+      }
     }
     float cx = rect.centerX();
     float cy = rect.centerY();
@@ -780,7 +802,11 @@ public class DrgEffects {
     c.restoreToCount(sc);
 
     if (hostView != null && hostView.isAttachedToWindow() && hostView.getVisibility() == View.VISIBLE && hostView.getAlpha() > 0.01f) {
-      hostView.postInvalidateDelayed(32L);
+      if (sVis < 0.99f) {
+        hostView.postInvalidateOnAnimation();
+      } else {
+        hostView.postInvalidateDelayed(32L);
+      }
     }
   }
 
@@ -830,6 +856,9 @@ public class DrgEffects {
     private SweepGradient grad;
     private float lastCx = -1, lastCy = -1;
     private EditText cachedEt;
+    private EditText watchedEt;
+    private boolean lastEtEmpty = true;
+    private long transitionBoostUntilMs = 0L;
     private View cachedBox;
     private View cachedRecordPanel;
     private View cachedRecordedAudioPanel;
@@ -837,6 +866,18 @@ public class DrgEffects {
     private long lastViewScanMs = 0L;
     private int lastChildCount = -1;
     private boolean sensorAcquired = false;
+
+    private final TextWatcher etWatcher = new TextWatcher() {
+      @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+      @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+      @Override public void afterTextChanged(Editable s) {
+        boolean nowEmpty = (s == null || s.length() == 0);
+        if (nowEmpty != lastEtEmpty) {
+          lastEtEmpty = nowEmpty;
+          triggerTransitionBoost(380L);
+        }
+      }
+    };
 
     InputGlowOverlay(Context ctx, ViewGroup enterView) {
       super(ctx);
@@ -848,6 +889,12 @@ public class DrgEffects {
       orbCyanPaint.setStyle(Paint.Style.FILL);
       orbIndigoPaint.setStyle(Paint.Style.FILL);
       orbPressPaint.setStyle(Paint.Style.FILL);
+    }
+
+    void triggerTransitionBoost(long durationMs) {
+      long until = SystemClock.uptimeMillis() + durationMs;
+      if (until > transitionBoostUntilMs) transitionBoostUntilMs = until;
+      invalidate();
     }
 
     private void updateSensorBinding(boolean active) {
@@ -863,11 +910,19 @@ public class DrgEffects {
     @Override
     protected void onAttachedToWindow() {
       super.onAttachedToWindow();
+      activeInputOverlay = new WeakReference<>(this);
       updateSensorBinding(getWindowVisibility() == VISIBLE);
     }
 
     @Override
     protected void onDetachedFromWindow() {
+      if (watchedEt != null) {
+        try { watchedEt.removeTextChangedListener(etWatcher); } catch (Throwable ignored) {}
+        watchedEt = null;
+      }
+      if (activeInputOverlay.get() == this) {
+        activeInputOverlay = new WeakReference<>(null);
+      }
       updateSensorBinding(false);
       super.onDetachedFromWindow();
     }
@@ -962,6 +1017,14 @@ public class DrgEffects {
         cur = p;
       }
       cachedBox = best;
+      if (watchedEt != cachedEt) {
+        if (watchedEt != null) {
+          try { watchedEt.removeTextChangedListener(etWatcher); } catch (Throwable ignored) {}
+        }
+        watchedEt = cachedEt;
+        lastEtEmpty = (watchedEt.getText() == null || watchedEt.getText().length() == 0);
+        try { watchedEt.addTextChangedListener(etWatcher); } catch (Throwable ignored) {}
+      }
     }
 
     private void resolveRecordPanels(long now) {
@@ -1005,6 +1068,16 @@ public class DrgEffects {
       return false;
     }
 
+    private boolean isInsideSendButton(View v) {
+      View cur = v;
+      while (cur != null && cur != enterView) {
+        if (cur instanceof ChatActivityEnterView.SendButton) return true;
+        ViewParent p = cur.getParent();
+        cur = (p instanceof View) ? (View) p : null;
+      }
+      return false;
+    }
+
     private float getButtonSeed(View v) {
       if (v == null) return 2.31f;
       Float s = btnSeedMap.get(v);
@@ -1028,14 +1101,16 @@ public class DrgEffects {
       return p;
     }
 
-    private boolean isAnySendButtonVisible(List<View> all) {
+    private float getMaxSendButtonVis(List<View> all) {
+      float maxV = 0f;
       for (int i = 0; i < all.size(); i++) {
         View v = all.get(i);
-        if (v instanceof ChatActivityEnterView.SendButton && v.getParent() != null && getEffectiveAlpha(v, enterView) > 0.01f) {
-          return true;
+        if (v instanceof ChatActivityEnterView.SendButton && v.getParent() != null) {
+          float vis = getEffectiveAlpha(v, enterView) * getEffectiveScale(v, enterView);
+          if (vis > maxV) maxV = vis;
         }
       }
-      return false;
+      return maxV;
     }
 
     private View findRightActionButton(List<View> all, float boxRight, float boxBottom, float boxH) {
@@ -1047,7 +1122,7 @@ public class DrgEffects {
         View v = all.get(i);
         if (v == this || v == enterView || v == cachedBox || v.getParent() == null) continue;
         if (isInsideRecordPanel(v)) continue;
-        if (v instanceof ChatActivityEnterView.SendButton) continue;
+        if (isInsideSendButton(v)) continue;
         if (!isEffectivelyVisible(v, enterView)) continue;
         int vw = v.getWidth(), vh = v.getHeight();
         if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(64) || vh > AndroidUtilities.dp(64)) continue;
@@ -1127,17 +1202,23 @@ public class DrgEffects {
       float mainOrbCy = (bh <= AndroidUtilities.dp(56)) ? rf.centerY() : (rf.bottom - AndroidUtilities.dp(22));
       float mainBaseR = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f - AndroidUtilities.dpf2(1.8f)) : AndroidUtilities.dp(20);
 
+      float sendVis = getMaxSendButtonVis(tmpViews);
+      boolean anyTransition = (now < transitionBoostUntilMs) || (sendVis > 0.01f && sendVis < 0.99f);
+
       // 1. Primary right button (voice / video); SendButton & edit doneButton render their Gemini orb natively inside SendButton.onDraw
-      boolean sendBtnActive = isAnySendButtonVisible(tmpViews) || (now - lastSendButtonDrawMs) < 60L;
-      if (!rcDrawing && !sendBtnActive) {
+      boolean sendBtnDominant = (sendVis >= 0.42f) || ((now - lastSendButtonDrawMs) < 50L && lastSendButtonVis >= 0.42f);
+      if (!rcDrawing && !sendBtnDominant) {
         rightBtn = findRightActionButton(tmpViews, x + bw, y + bh, bh);
         if (rightBtn != null) {
           float btnScale = getEffectiveScale(rightBtn, enterView);
           float btnAlpha = getEffectiveAlpha(rightBtn, enterView);
           float pAnim = updatePressAnim(rightBtn);
+          if ((btnScale > 0.01f && btnScale < 0.99f) || (btnAlpha > 0.01f && btnAlpha < 0.99f) || pAnim > 0.01f) {
+            anyTransition = true;
+          }
           float orbR = mainBaseR * btnScale * (1f - 0.055f * pAnim);
 
-          if (orbR > AndroidUtilities.dp(4) && btnAlpha > 0.008f) {
+          if (orbR > AndroidUtilities.dpf2(1.5f) && btnAlpha > 0.008f) {
             int aInt = Math.round(255f * btnAlpha);
             drawGeminiTiltOrb(c, mainOrbCx, mainOrbCy, orbR, aInt, pAnim, 6.41f,
                 orbFillPaint, orbAuroraPaint, orbCyanPaint, orbIndigoPaint, orbPressPaint);
@@ -1150,7 +1231,7 @@ public class DrgEffects {
       }
 
       // 2. Secondary chat input bar buttons (emoji/keyboard, attach/files, notify bell, schedule, gift, etc.)
-      // Rendered immediately on frame 0 without micBusy delay so classic icons never flash on record release/cancel.
+      // Rendered immediately on frame 0 without micBusy delay so classic icons never flash on record release/cancel or text clear.
       if (getEffectiveAlpha(cachedEt, enterView) > 0.01f) {
         float rowTop = rf.bottom - AndroidUtilities.dp(50);
         float rowBot = rf.bottom + AndroidUtilities.dp(3);
@@ -1165,7 +1246,7 @@ public class DrgEffects {
           if (!(v instanceof ImageView)) continue;
           if (v == this || v == enterView || v == cachedBox || v == rightBtn || v.getParent() == null) continue;
           if (rightBtn != null && isDescendantOf(v, rightBtn)) continue;
-          if (isInsideRecordPanel(v)) continue;
+          if (isInsideRecordPanel(v) || isInsideSendButton(v)) continue;
           if (!v.isClickable() && !v.hasOnClickListeners()) continue;
 
           float effAlpha = getEffectiveAlpha(v, enterView);
@@ -1201,9 +1282,12 @@ public class DrgEffects {
           float btnCy = (bh <= AndroidUtilities.dp(56) && Math.abs(vCy - rf.centerY()) < AndroidUtilities.dp(5))
               ? rf.centerY() : vCy;
           float pAnim = updatePressAnim(v);
+          if ((effScale > 0.01f && effScale < 0.99f) || (effAlpha > 0.01f && effAlpha < 0.99f) || pAnim > 0.01f) {
+            anyTransition = true;
+          }
           float baseR = Math.min(secCapR, Math.min(vw, vh) * 0.5f - AndroidUtilities.dpf2(3.0f));
           float orbR = baseR * effScale * (1f - 0.055f * pAnim);
-          if (orbR <= AndroidUtilities.dp(3)) continue;
+          if (orbR <= AndroidUtilities.dpf2(1.5f)) continue;
 
           int aInt = Math.round(255f * effAlpha);
           drawGeminiTiltOrb(c, vCx, btnCy, orbR, aInt, pAnim, getButtonSeed(v),
@@ -1213,7 +1297,11 @@ public class DrgEffects {
         }
       }
 
-      postInvalidateDelayed(32L);
+      if (anyTransition) {
+        postInvalidateOnAnimation();
+      } else {
+        postInvalidateDelayed(32L);
+      }
     }
   }
 
