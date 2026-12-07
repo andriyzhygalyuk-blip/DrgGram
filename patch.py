@@ -7,6 +7,13 @@ if os.path.exists("gradle.properties"):
   with open("gradle.properties", "r", encoding="utf-8") as f: gp = f.read()
   gp = re.sub(r"APP_VERSION_CODE\s*=\s*\d+", f"APP_VERSION_CODE={new_vc}", gp)
   with open("gradle.properties", "w", encoding="utf-8") as f: f.write(gp)
+for _du in ["TMessagesProj/src/main/java/org/telegram/messenger/DrgUpdate.java", "DrgUpdate.java"]:
+  if os.path.exists(_du):
+    with open(_du, "r", encoding="utf-8") as f: _ds = f.read()
+    _ds2 = re.sub(r"(public\s+static\s+final\s+int\s+CURRENT_BUILD_NO\s*=\s*)\d+\s*;", rf"\g<1>{run_no};", _ds)
+    if _ds2 != _ds:
+      with open(_du, "w", encoding="utf-8") as f: f.write(_ds2)
+print("[DrgUpdate] stamped CURRENT_BUILD_NO =", run_no)
 
 def install_google_sans():
   def fetch_bytes(url, ua="Mozilla/4.0"):
@@ -573,10 +580,215 @@ patch("ui/ProfileActivity.java", r"(public\s+void\s+onBecomeFullyVisible\s*\(\s*
 patch("ui/SettingsActivity.java", r"(return\s+fragmentView\s*;)", r"org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L); \1", 0)
 patch("ui/SettingsActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L);", 0)
 patch("ui/SettingsActivity.java", r"(public\s+void\s+onBecomeFullyVisible\s*\(\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L);", 0)
-patch("ui/LaunchActivity.java", r"(super\.onCreate\s*\([^)]*\)\s*;)", r'\1 if (org.telegram.messenger.DrgCrash.checkAndShowOnLaunch(this)) { finish(); return; } org.telegram.messenger.DrgCrash.stage("launch_onCreate");', 1)
+patch("ui/LaunchActivity.java", r"(super\.onCreate\s*\([^)]*\)\s*;)", r'\1 if (org.telegram.messenger.DrgCrash.checkAndShowOnLaunch(this)) { finish(); return; } org.telegram.messenger.DrgCrash.stage("launch_onCreate"); org.telegram.messenger.DrgAccessGuard.checkOfflineNow(this);', 1)
 patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onResume\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("launch_onResume"); org.telegram.messenger.DrgPluginManager.onLaunchResume(this); org.telegram.messenger.DrgPluginManager.H.postDelayed(() -> org.telegram.messenger.DrgTdata.syncImportedUserIfNeeded(org.telegram.messenger.UserConfig.selectedAccount), 2500L);', 0)
+patch("ui/LaunchActivity.java", r"(public\s+void\s+checkAppUpdate\s*\(\s*boolean\s+(\w+)\s*,\s*Browser\.Progress\s+(\w+)\s*\)\s*\{)", r"\1 if (\3 != null) { \3.end(); } org.telegram.messenger.DrgUpdate.checkOnLaunch(this, \2); if (true) return;", 1)
 patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onActivityResult\s*\(\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*int\s+(\w+)\s*,\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*int\s+(\w+)\s*,\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*Intent\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgTdata.onActivityResult(this, \2, \3, \4)) return;", 0)
 patch("ui/LaunchActivity.java", r"((?:public|private|protected)\s+void\s+switchToAccount\s*\(\s*(?:final\s+)?int\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgPluginManager.onSwitchAccount(\2);", 0)
+
+def patch_drg_update_layout():
+  ul_path = "TMessagesProj_AppStandalone/src/main/java/org/telegram/ui/Components/UpdateLayout.java"
+  if not os.path.exists(ul_path):
+    print("[DrgUpdate] UpdateLayout.java not found")
+    return
+  ul_code = '''package org.telegram.ui.Components;
+
+import static org.telegram.messenger.AndroidUtilities.dp;
+
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.app.Activity;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+import androidx.annotation.NonNull;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.DrgUpdate;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.IUpdateLayout;
+
+public class UpdateLayout extends IUpdateLayout {
+
+    private FrameLayout updateLayout;
+    private RadialProgress2 updateLayoutIcon;
+    private AnimatedTextView updateTextView;
+    private AnimatedTextView.AnimatedTextDrawable updateSizeTextView;
+
+    private final Activity activity;
+    private final ViewGroup sideMenuContainer;
+
+    public UpdateLayout(Activity activity, ViewGroup sideMenuContainer) {
+        super(activity, sideMenuContainer);
+        this.activity = activity;
+        this.sideMenuContainer = sideMenuContainer;
+    }
+
+    @Override
+    public void updateFileProgress(Object[] args) {
+        if (updateTextView == null) return;
+        if (DrgUpdate.hasUpdate() && DrgUpdate.isDownloading()) {
+            float loadProgress = DrgUpdate.getProgress();
+            updateLayoutIcon.setProgress(loadProgress, true);
+            updateTextView.setText(LocaleController.formatString(R.string.AppUpdateDownloading, (int) (loadProgress * 100)));
+        }
+    }
+
+    @Override
+    public void createUpdateUI(int currentAccount) {
+        if (sideMenuContainer == null || updateLayout != null) {
+            return;
+        }
+        updateLayout = new FrameLayout(activity);
+        updateLayout.setVisibility(View.INVISIBLE);
+        updateLayout.setTranslationY(dp(44));
+        updateLayout.setBackground(Theme.getSelectorDrawable(0x40ffffff, false));
+        sideMenuContainer.addView(updateLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 44, Gravity.LEFT | Gravity.BOTTOM));
+        updateLayout.setOnClickListener(v -> {
+            if (!DrgUpdate.hasUpdate()) {
+                return;
+            }
+            if (DrgUpdate.isReadyToInstall()) {
+                DrgUpdate.installDownloadedApk(activity);
+            } else if (DrgUpdate.isDownloading()) {
+                DrgUpdate.cancelDownload();
+                updateAppUpdateViews(currentAccount, true);
+            } else {
+                DrgUpdate.startDownload(activity);
+                updateAppUpdateViews(currentAccount, true);
+            }
+        });
+
+        updateTextView = new AnimatedTextView(activity, true, true, true) {
+            @Override
+            protected void onDraw(Canvas canvas) {
+                updateSizeTextView.setBounds(0, 0, getMeasuredWidth() - dp(20), getMeasuredHeight());
+                updateSizeTextView.draw(canvas);
+
+                canvas.save();
+                canvas.translate(dp(15), 0);
+                super.onDraw(canvas);
+                canvas.translate((getMeasuredWidth() - width()) / 2f - dp(30), dp(11));
+                updateLayoutIcon.draw(canvas);
+                canvas.restore();
+            }
+
+            @Override
+            protected boolean verifyDrawable(@NonNull Drawable who) {
+                return super.verifyDrawable(who) || who == updateSizeTextView;
+            }
+        };
+        updateTextView.setTextSize(dp(15));
+        updateTextView.setTypeface(AndroidUtilities.bold());
+        updateTextView.setTextColor(0xffffffff);
+        updateTextView.setGravity(Gravity.CENTER);
+        updateLayout.addView(updateTextView, LayoutHelper.createFrameMatchParent());
+        updateTextView.setText(LocaleController.getString(R.string.AppUpdate), false);
+
+        updateLayoutIcon = new RadialProgress2(updateTextView);
+        updateLayoutIcon.setColors(0xffffffff, 0xffffffff, Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButton));
+        updateLayoutIcon.setProgressRect(0, 0, dp(22), dp(22));
+        updateLayoutIcon.setCircleRadius(dp(11));
+        updateLayoutIcon.setAsMini();
+
+        updateSizeTextView = new AnimatedTextView.AnimatedTextDrawable(true, true, true);
+        updateSizeTextView.setCallback(updateTextView);
+        updateSizeTextView.setTextSize(dp(14));
+        updateSizeTextView.setTypeface(AndroidUtilities.bold());
+        updateSizeTextView.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        updateSizeTextView.setTextColor(0xccffffff);
+    }
+
+    @Override
+    public void updateAppUpdateViews(int currentAccount, boolean animated) {
+        if (sideMenuContainer == null) {
+            return;
+        }
+        if (DrgUpdate.hasUpdate()) {
+            createUpdateUI(currentAccount);
+            boolean showSize;
+            if (DrgUpdate.isReadyToInstall()) {
+                updateLayoutIcon.setIcon(MediaActionDrawable.ICON_UPDATE, true, animated);
+                setUpdateText(LocaleController.getString(R.string.AppUpdateNow), animated);
+                showSize = false;
+            } else if (DrgUpdate.isDownloading()) {
+                updateLayoutIcon.setIcon(MediaActionDrawable.ICON_CANCEL, true, animated);
+                float p = DrgUpdate.getProgress();
+                updateLayoutIcon.setProgress(p, animated);
+                setUpdateText(LocaleController.formatString(R.string.AppUpdateDownloading, (int) (p * 100)), animated);
+                showSize = false;
+            } else {
+                updateLayoutIcon.setIcon(MediaActionDrawable.ICON_DOWNLOAD, true, animated);
+                setUpdateText(LocaleController.getString(R.string.AppUpdate), animated);
+                showSize = true;
+            }
+            long sz = DrgUpdate.getApkSize();
+            updateSizeTextView.setText((showSize && sz > 0) ? AndroidUtilities.formatFileSize(sz) : null, animated);
+            if (updateLayout.getTag() != null) {
+                return;
+            }
+            updateLayout.setVisibility(View.VISIBLE);
+            updateLayout.setTag(1);
+            sideMenuContainer.requestLayout();
+            if (animated) {
+                updateLayout.animate().translationY(0).setInterpolator(CubicBezierInterpolator.EASE_OUT).setListener(null).setDuration(140).start();
+            } else {
+                updateLayout.setTranslationY(0);
+            }
+        } else {
+            if (updateLayout == null || updateLayout.getTag() == null) {
+                return;
+            }
+            updateLayout.setTag(null);
+            if (animated) {
+                updateLayout.animate().translationY(dp(44)).setInterpolator(CubicBezierInterpolator.EASE_OUT).setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        if (updateLayout.getTag() == null) {
+                            updateLayout.setVisibility(View.INVISIBLE);
+                            sideMenuContainer.requestLayout();
+                        }
+                    }
+                }).setDuration(140).start();
+            } else {
+                updateLayout.setTranslationY(dp(44));
+                updateLayout.setVisibility(View.INVISIBLE);
+                sideMenuContainer.requestLayout();
+            }
+        }
+    }
+
+    private void setUpdateText(String text, boolean animate) {
+        updateTextView.setText(text, animate);
+    }
+}
+'''
+  with open(ul_path, "w", encoding="utf-8") as f:
+    f.write(ul_code)
+  print("[DrgUpdate] UpdateLayout.java patched OK")
+patch_drg_update_layout()
+
+# Slightly faster UI transitions (~25-30% snappier navigation, sheets & popups)
+anim_log = {}
+anim_log["abl_dur"] = patch("ui/ActionBar/ActionBarLayout.java", r"float\s+duration\s*=\s*preview\s*&&\s*open\s*\?\s*190\.0f\s*:\s*150\.0f\s*;", "float duration = preview && open ? 135.0f : 108.0f;", 0)
+anim_log["abl_200"] = patch("ui/ActionBar/ActionBarLayout.java", r"\.setDuration\s*\(\s*200\s*\)", ".setDuration(145)", 0)
+anim_log["abl_150"] = patch("ui/ActionBar/ActionBarLayout.java", r"\.setDuration\s*\(\s*150\s*\)", ".setDuration(110)", 0)
+anim_log["abl_back1"] = patch("ui/ActionBar/ActionBarLayout.java", r"newBackTransitions\s*\(\s*\)\s*\?\s*380\s*:\s*50", "newBackTransitions() ? 250 : 40", 0)
+anim_log["abl_back2"] = patch("ui/ActionBar/ActionBarLayout.java", r"newBackTransitions\s*\(\s*\)\s*\?\s*320\s*:\s*120", "newBackTransitions() ? 220 : 85", 0)
+anim_log["bs_250"] = patch("ui/ActionBar/BottomSheet.java", r"currentSheetAnimation\.setDuration\s*\(\s*250\s*\)", "currentSheetAnimation.setDuration(175)", 0)
+anim_log["bs_200"] = patch("ui/ActionBar/BottomSheet.java", r"currentSheetAnimation\.setDuration\s*\(\s*200\s*\)", "currentSheetAnimation.setDuration(145)", 0)
+anim_log["bs_320"] = patch("ui/ActionBar/BottomSheet.java", r"(?:dimAnimator|animator)\.setDuration\s*\(\s*320\s*\)", lambda m: m.group(0).replace("320", "225"), 0)
+anim_log["bs_220"] = patch("ui/ActionBar/BottomSheet.java", r"animator\.setDuration\s*\(\s*220\s*\)", "animator.setDuration(160)", 0)
+anim_log["bs_call"] = patch("ui/ActionBar/BottomSheet.java", r"cellType\s*==\s*Builder\.CELL_TYPE_CALL\s*\?\s*330\s*:\s*180", "cellType == Builder.CELL_TYPE_CALL ? 240 : 130", 0)
+anim_log["pop_150"] = patch("ui/ActionBar/ActionBarPopupWindow.java", r"150\s*\+\s*16\s*\*\s*visibleCount", "105 + 10 * visibleCount", 0)
+anim_log["pop_180"] = patch("ui/ActionBar/ActionBarPopupWindow.java", r"animatorSet\.setDuration\s*\(\s*180\s*\)", "animatorSet.setDuration(125)", 0)
+print("[DrgAnim] snappier UI transitions:", anim_log)
 patch("ui/Components/ChatActivityEnterView.java", r"(public\s+boolean\s+processSendingText\s*\(\s*)(?:final\s+)?(CharSequence\s+(\w+)[^)]*\)\s*\{)", r"\1\2 \3 = org.telegram.messenger.DrgPluginManager.processOutgoingWithTiming(currentAccount, \3); org.telegram.messenger.DrgEffects.triggerEdgeGlow(1);")
 patch("messenger/MessagesStorage.java", r"(?m)(^\s*(?:@[A-Za-z0-9_.]+(?:\([^)]*\))?\s+)*(?:(?:public|private|protected)\s+)?(?:final\s+)?(?:synchronized\s+)?void\s+putMessages\s*\(\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*TLRPC\.messages_Messages\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgPluginManager.onMessagesObserved(currentAccount, \2);", 0)
 patch("messenger/MessagesStorage.java", r"(?m)(^\s*(?:@[A-Za-z0-9_.]+(?:\([^)]*\))?\s+)*(?:(?:public|private|protected)\s+)?(?:final\s+)?(?:synchronized\s+)?void\s+putMessages(?:Internal)?\s*\(\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*(?:ArrayList|List)<TLRPC\.Message>\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgPluginManager.onMessagesListObserved(currentAccount, \2);", 0)

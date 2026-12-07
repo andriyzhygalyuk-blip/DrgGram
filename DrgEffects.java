@@ -293,7 +293,7 @@ public class DrgEffects {
     while (cur != null) {
       if (cur.getVisibility() != View.VISIBLE) return 0f;
       a *= cur.getAlpha();
-      if (a < 0.04f) return 0f;
+      if (a < 0.008f) return 0f;
       if (cur == stopAt) break;
       ViewParent p = cur.getParent();
       cur = (p instanceof View) ? (View) p : null;
@@ -307,7 +307,7 @@ public class DrgEffects {
     while (cur != null) {
       sx *= cur.getScaleX();
       sy *= cur.getScaleY();
-      if (sx < 0.04f || sy < 0.04f) return 0f;
+      if (sx < 0.008f || sy < 0.008f) return 0f;
       if (cur == stopAt) break;
       ViewParent p = cur.getParent();
       cur = (p instanceof View) ? (View) p : null;
@@ -316,7 +316,7 @@ public class DrgEffects {
   }
 
   private static boolean isEffectivelyVisible(View v, View stopAt) {
-    return getEffectiveAlpha(v, stopAt) >= 0.04f && getEffectiveScale(v, stopAt) >= 0.04f;
+    return getEffectiveAlpha(v, stopAt) >= 0.008f && getEffectiveScale(v, stopAt) >= 0.008f;
   }
 
   private static void attachOverlaysNow(View chatRoot) {
@@ -548,30 +548,36 @@ public class DrgEffects {
 
   /**
    * Renders a borderless Gemini Live style circular aurora orb: deep obsidian void
-   * seamlessly dissolving into velvety cobalt, radiant sky-cyan, and indigo-blue waves
-   * that breathe organically and flow in real time with phone tilt and voice level.
+   * seamlessly dissolving into velvety cobalt, radiant sky-cyan, and indigo-blue smoke waves
+   * that flow uniquely on each button and glide in real time with phone tilt and voice level.
    */
   private static void drawGeminiTiltOrb(
-      Canvas c, float cx, float cy, float orbR, int alpha, float pressAnim, float parallaxX,
+      Canvas c, float cx, float cy, float orbR, int alpha, float pressAnim, float btnSeed,
       Paint fillP, Paint auroraP, Paint cyanP, Paint indigoP, Paint pressP) {
     if (orbR <= 1f || alpha <= 1) return;
 
     long now = SystemClock.uptimeMillis();
     stepTiltSmoothing(now);
 
-    float t1 = ((now % 4200L) / 4200f) * 6.2831853f + parallaxX * 1.75f;
-    float t2 = ((now % 6700L) / 6700f) * 6.2831853f - parallaxX * 1.25f;
-    float t3 = ((now % 3100L) / 3100f) * 6.2831853f + parallaxX * 2.10f;
+    // Per-button organic variation so each button's smoke flows with its own tempo, swirl & angle
+    float speedMul = 0.84f + 0.34f * (float) (0.5 + 0.5 * Math.sin(btnSeed * 1.93f));
+    float swirlDir = (Math.sin(btnSeed * 3.17f) >= 0.0) ? 1.0f : -1.0f;
+    float angleBias = (float) Math.sin(btnSeed * 2.41f) * 0.48f;
+    float sec = (now * 0.001f) * speedMul;
+
+    float t1 = sec * 1.48f * swirlDir + btnSeed * 1.73f;
+    float t2 = sec * 0.94f * (-swirlDir) + btnSeed * 2.89f;
+    float t3 = sec * 2.02f + btnSeed * 1.19f;
     float breath = (float) Math.sin(t3);
     float voiceBoost = (now - lastMicMs < 380L) ? Math.min(1f, micLevel * 1.2f) : 0f;
 
-    float waveX = (float) (Math.sin(t1) * 0.24 + Math.cos(t2) * 0.14);
-    float waveY = (float) (Math.cos(t1) * 0.16 + Math.sin(t2) * 0.12);
-    float dirX = smoothTiltX * 0.95f + waveX;
-    float dirY = smoothTiltY * 0.90f + 0.38f + waveY;
+    float waveX = (float) (Math.sin(t1) * 0.28 + Math.cos(t2) * 0.16);
+    float waveY = (float) (Math.cos(t1) * 0.20 + Math.sin(t2) * 0.14);
+    float dirX = smoothTiltX * 0.96f + waveX;
+    float dirY = smoothTiltY * 0.90f + 0.36f + waveY;
 
     float mag = (float) Math.hypot(dirX, dirY);
-    float angle = (mag > 0.001f) ? (float) Math.atan2(dirY, dirX) : 1.5707963f;
+    float angle = ((mag > 0.001f) ? (float) Math.atan2(dirY, dirX) : 1.5707963f) + angleBias * 0.65f;
     float ux = (float) Math.cos(angle);
     float uy = (float) Math.sin(angle);
     float strength = Math.max(0.38f, Math.min(1.0f, mag * 0.85f));
@@ -587,18 +593,21 @@ public class DrgEffects {
     c.drawCircle(cx, cy, orbR, fillP);
 
     // 2. Primary fluid Gemini cobalt aurora cloud pooled along the tilted hemisphere
+    float aurAngle = angle + (float) Math.sin(t1 * 0.7f) * 0.24f * swirlDir;
     float aurDist = orbR * (0.48f * strength);
     float aurRad = Math.max(1f, orbR * (1.16f + breath * 0.12f + voiceBoost * 0.22f + pressAnim * 0.15f));
     auroraP.setShader(new RadialGradient(
-        cx + ux * aurDist, cy + uy * aurDist, aurRad,
+        cx + (float) Math.cos(aurAngle) * aurDist,
+        cy + (float) Math.sin(aurAngle) * aurDist,
+        aurRad,
         GEMINI_AURORA_COLORS, GEMINI_AURORA_POS, Shader.TileMode.CLAMP
     ));
     auroraP.setAlpha(alpha);
     c.drawCircle(cx, cy, orbR, auroraP);
 
-    // 3. Soft radiant sky-cyan Gemini energy crest undulating along the glowing arc
-    float crestAngle = angle + (float) Math.sin(t2) * 0.58f + smoothTiltX * 0.25f;
-    float crestDist = orbR * (0.64f + 0.08f * breath);
+    // 3. Soft radiant sky-cyan Gemini smoke crest undulating along the glowing arc
+    float crestAngle = angle + ((float) Math.sin(t2) * 0.68f + angleBias * 0.45f) * swirlDir + smoothTiltX * 0.24f;
+    float crestDist = orbR * (0.62f + 0.10f * breath);
     float crestRad = Math.max(1f, orbR * (0.94f + breath * 0.12f + voiceBoost * 0.26f + pressAnim * 0.14f));
     cyanP.setShader(new RadialGradient(
         cx + (float) Math.cos(crestAngle) * crestDist,
@@ -609,9 +618,9 @@ public class DrgEffects {
     cyanP.setAlpha(alpha);
     c.drawCircle(cx, cy, orbR, cyanP);
 
-    // 4. Counter-drifting indigo-blue voice ripple for organic living Gemini Live depth
-    float indAngle = angle - 0.85f + (float) Math.cos(t1) * 0.52f;
-    float indDist = orbR * (0.58f - 0.06f * breath);
+    // 4. Counter-drifting indigo-blue smoke ripple for organic living Gemini Live depth
+    float indAngle = angle + (-0.90f * swirlDir) + (float) Math.cos(t1) * 0.58f;
+    float indDist = orbR * (0.58f - 0.07f * breath);
     float indRad = Math.max(1f, orbR * (0.88f - breath * 0.08f + voiceBoost * 0.18f));
     indigoP.setShader(new RadialGradient(
         cx + (float) Math.cos(indAngle) * indDist,
@@ -646,11 +655,11 @@ public class DrgEffects {
 
   public static void drawRecordOrbOnCanvas(Canvas c, float rcAlpha, float cx, float cy, float rad, float sendProg, float seekProg, boolean isVid, Drawable micD, Drawable camD, Drawable sndD) {
     if (c == null || rcAlpha < 0.04f || rad <= AndroidUtilities.dp(3) || seekProg >= 0.25f) return;
-    if (rad > AndroidUtilities.dp(24)) {
+    if (rad > AndroidUtilities.dp(20)) {
       lastRecordCircleDrawMs = SystemClock.uptimeMillis();
     }
     int alpha = Math.round(255f * rcAlpha * Math.max(0f, 1f - seekProg * 4f));
-    drawGeminiTiltOrb(c, cx, cy, rad, alpha, 0f, 0.35f, rcFillP, rcAuroraP, rcCyanP, rcIndigoP, rcPressP);
+    drawGeminiTiltOrb(c, cx, cy, rad, alpha, 0f, 5.27f, rcFillP, rcAuroraP, rcCyanP, rcIndigoP, rcPressP);
     Drawable activeMode = isVid ? (camD != null ? camD : micD) : micD;
     if (sendProg < 0.99f) {
       drawWhiteDrawableInPlace(c, activeMode, Math.round(alpha * (1f - sendProg)));
@@ -673,10 +682,15 @@ public class DrgEffects {
     private final int[] myLoc = new int[2], boxLoc = new int[2], btnLoc = new int[2];
     private final List<View> tmpViews = new ArrayList<>(64);
     private final WeakHashMap<View, Float> pressMap = new WeakHashMap<>();
+    private final WeakHashMap<View, Float> btnSeedMap = new WeakHashMap<>();
+    private float nextBtnSeed = 1.17f;
     private SweepGradient grad;
     private float lastCx = -1, lastCy = -1;
     private EditText cachedEt;
     private View cachedBox;
+    private View cachedRecordPanel;
+    private View cachedRecordedAudioPanel;
+    private boolean recordPanelsResolved = false;
     private boolean sensorAcquired = false;
 
     InputGlowOverlay(Context ctx, ViewGroup enterView) {
@@ -776,6 +790,54 @@ public class DrgEffects {
       cachedBox = best;
     }
 
+    private void resolveRecordPanels() {
+      if (recordPanelsResolved || enterView == null) return;
+      recordPanelsResolved = true;
+      Class<?> cls = enterView.getClass();
+      while (cls != null && cls != Object.class) {
+        if (cachedRecordPanel == null) {
+          try {
+            java.lang.reflect.Field f = cls.getDeclaredField("recordPanel");
+            f.setAccessible(true);
+            Object val = f.get(enterView);
+            if (val instanceof View) cachedRecordPanel = (View) val;
+          } catch (Throwable ignored) {}
+        }
+        if (cachedRecordedAudioPanel == null) {
+          try {
+            java.lang.reflect.Field f = cls.getDeclaredField("recordedAudioPanel");
+            f.setAccessible(true);
+            Object val = f.get(enterView);
+            if (val instanceof View) cachedRecordedAudioPanel = (View) val;
+          } catch (Throwable ignored) {}
+        }
+        if (cachedRecordPanel != null && cachedRecordedAudioPanel != null) break;
+        cls = cls.getSuperclass();
+      }
+    }
+
+    private boolean isInsideRecordPanel(View v) {
+      if (v == null) return false;
+      if (cachedRecordPanel == null || cachedRecordedAudioPanel == null) {
+        recordPanelsResolved = false;
+        resolveRecordPanels();
+      }
+      if (cachedRecordPanel != null && isDescendantOf(v, cachedRecordPanel)) return true;
+      if (cachedRecordedAudioPanel != null && isDescendantOf(v, cachedRecordedAudioPanel)) return true;
+      return false;
+    }
+
+    private float getButtonSeed(View v) {
+      if (v == null) return 2.31f;
+      Float s = btnSeedMap.get(v);
+      if (s == null) {
+        s = nextBtnSeed;
+        nextBtnSeed += 2.618034f;
+        btnSeedMap.put(v, s);
+      }
+      return s;
+    }
+
     private float updatePressAnim(View v) {
       Float prev = pressMap.get(v);
       float p = (prev != null) ? prev : 0f;
@@ -796,6 +858,7 @@ public class DrgEffects {
       for (int i = 0; i < all.size(); i++) {
         View v = all.get(i);
         if (v == this || v == enterView || v == cachedBox) continue;
+        if (isInsideRecordPanel(v)) continue;
         if (!isEffectivelyVisible(v, enterView)) continue;
         int vw = v.getWidth(), vh = v.getHeight();
         if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(64) || vh > AndroidUtilities.dp(64)) continue;
@@ -860,10 +923,7 @@ public class DrgEffects {
       rimPaint.setAlpha(focused ? (dark ? 230 : 210) : (dark ? 140 : 105));
       c.drawRoundRect(rf, rad, rad, rimPaint);
 
-      boolean rcDrawing = (now - lastRecordCircleDrawMs) < 35L;
-      boolean recordingAudio = false;
-      try { recordingAudio = MediaController.getInstance().isRecordingAudio(); } catch (Throwable ignored) {}
-      boolean micBusy = rcDrawing || recordingAudio || (now - lastMicMs) < 400L;
+      boolean rcDrawing = (now - lastRecordCircleDrawMs) < 20L;
 
       tmpViews.clear();
       collectViews(enterView, tmpViews);
@@ -883,9 +943,9 @@ public class DrgEffects {
           mainOrbCx = (bh <= AndroidUtilities.dp(56)) ? (rf.right - rf.height() * 0.5f) : (rf.right - AndroidUtilities.dp(22));
           mainOrbCy = (bh <= AndroidUtilities.dp(56)) ? rf.centerY() : (rf.bottom - AndroidUtilities.dp(22));
 
-          if (orbR > AndroidUtilities.dp(6) && btnAlpha > 0.04f) {
+          if (orbR > AndroidUtilities.dp(4) && btnAlpha > 0.01f) {
             int aInt = Math.round(255f * btnAlpha);
-            drawGeminiTiltOrb(c, mainOrbCx, mainOrbCy, orbR, aInt, pAnim, 0.5f,
+            drawGeminiTiltOrb(c, mainOrbCx, mainOrbCy, orbR, aInt, pAnim, getButtonSeed(rightBtn),
                 orbFillPaint, orbAuroraPaint, orbCyanPaint, orbIndigoPaint, orbPressPaint);
 
             boolean hasText = cachedEt.getText() != null && cachedEt.getText().length() > 0;
@@ -899,7 +959,8 @@ public class DrgEffects {
       }
 
       // 2. Secondary chat input bar buttons (emoji/keyboard, attach/files, notify bell, schedule, gift, etc.)
-      if (!micBusy && getEffectiveAlpha(cachedEt, enterView) > 0.05f) {
+      // Rendered immediately on frame 0 without micBusy delay so classic icons never flash on record release/cancel.
+      if (getEffectiveAlpha(cachedEt, enterView) > 0.01f) {
         float rowTop = rf.bottom - AndroidUtilities.dp(50);
         float rowBot = rf.bottom + AndroidUtilities.dp(3);
         float minBtnSz = AndroidUtilities.dp(30);
@@ -913,11 +974,12 @@ public class DrgEffects {
           if (!(v instanceof ImageView)) continue;
           if (v == this || v == enterView || v == cachedBox || v == rightBtn) continue;
           if (rightBtn != null && isDescendantOf(v, rightBtn)) continue;
+          if (isInsideRecordPanel(v)) continue;
           if (!v.isClickable() && !v.hasOnClickListeners()) continue;
 
           float effAlpha = getEffectiveAlpha(v, enterView);
           float effScale = getEffectiveScale(v, enterView);
-          if (effAlpha < 0.05f || effScale < 0.08f) continue;
+          if (effAlpha < 0.01f || effScale < 0.02f) continue;
 
           int vw = v.getWidth(), vh = v.getHeight();
           if (vw < minBtnSz || vh < minBtnSz || vw > maxBtnSz || vh > maxBtnSz) continue;
@@ -950,11 +1012,10 @@ public class DrgEffects {
           float pAnim = updatePressAnim(v);
           float baseR = Math.min(secCapR, Math.min(vw, vh) * 0.5f - AndroidUtilities.dpf2(3.0f));
           float orbR = baseR * effScale * (1f - 0.055f * pAnim);
-          if (orbR <= AndroidUtilities.dp(5)) continue;
+          if (orbR <= AndroidUtilities.dp(3)) continue;
 
           int aInt = Math.round(255f * effAlpha);
-          float normX = (bw > 0) ? ((vCx - x) / (float) bw - 0.5f) : 0f;
-          drawGeminiTiltOrb(c, vCx, btnCy, orbR, aInt, pAnim, normX,
+          drawGeminiTiltOrb(c, vCx, btnCy, orbR, aInt, pAnim, getButtonSeed(v),
               orbFillPaint, orbAuroraPaint, orbCyanPaint, orbIndigoPaint, orbPressPaint);
 
           drawSingleIconWhite(c, icon, vCx, btnCy, effScale * (1f - 0.04f * pAnim), orbR * 1.60f, aInt);
