@@ -26,32 +26,27 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Native in-app GitHub Releases updater for DrgGram.
- * Scans andriyzhygalyuk-blip/DrgGram releases for the highest build number strictly greater
- * than the installed build whose title or tag contains "ProReady", then drives Telegram's
- * native UpdateLayout bottom bar to download and install the APK directly from GitHub.
+ * Scans andriyzhygalyuk-blip/DrgGram releases for any non-draft release whose title, tag,
+ * or APK asset filename contains "ProReady", then drives Telegram's native UpdateLayout
+ * bottom bar to download and install that APK directly from GitHub.
  */
 public class DrgUpdate {
   // Stamped automatically by patch.py from GitHub Actions RUN_NO
-  public static final int CURRENT_BUILD_NO = 285;
+  public static final int CURRENT_BUILD_NO = 286;
 
   private static final String RELEASES_API =
       "https://api.github.com/repos/andriyzhygalyuk-blip/DrgGram/releases?per_page=30";
-  private static final long CHECK_COOLDOWN_MS = 180_000L;
-  private static final Pattern TAG_DOT_NUM = Pattern.compile("\\.(\\d+)$");
-  private static final Pattern BUILD_NUM_PAT = Pattern.compile("(?i)\\bbuild\\s*#?\\s*(\\d+)\\b");
-  private static final Pattern TRAIL_NUM_PAT = Pattern.compile("(\\d+)$");
+  private static final long CHECK_COOLDOWN_MS = 20_000L;
 
   private static final AtomicBoolean checking = new AtomicBoolean(false);
   private static final AtomicBoolean downloading = new AtomicBoolean(false);
   private static final AtomicBoolean cancelRequested = new AtomicBoolean(false);
 
   private static volatile long lastSuccessCheckMs = 0L;
-  private static volatile int targetBuildNo = 0;
+  private static volatile long targetRelId = 0L;
   private static volatile String targetTitle = "";
   private static volatile String targetApkUrl = "";
   private static volatile long targetApkSize = 0L;
@@ -71,7 +66,7 @@ public class DrgUpdate {
   }
 
   public static boolean hasUpdate() {
-    return targetBuildNo > getCurrentBuildNo() && targetApkUrl != null && !targetApkUrl.isEmpty();
+    return targetRelId > 0L && targetApkUrl != null && !targetApkUrl.isEmpty();
   }
 
   public static boolean isDownloading() {
@@ -86,10 +81,6 @@ public class DrgUpdate {
     return targetApkSize;
   }
 
-  public static int getTargetBuildNo() {
-    return targetBuildNo;
-  }
-
   public static String getTargetTitle() {
     return targetTitle;
   }
@@ -102,10 +93,10 @@ public class DrgUpdate {
     return dir;
   }
 
-  private static File getTargetApkFile(int buildNo) {
+  private static File getTargetApkFile(long relId) {
     File dir = getUpdateCacheDir();
-    if (dir == null || buildNo <= 0) return null;
-    return new File(dir, "DrgGram_update_" + buildNo + ".apk");
+    if (dir == null || relId <= 0L) return null;
+    return new File(dir, "DrgGram_update_" + relId + ".apk");
   }
 
   private static boolean isValidApkFile(File f, long expectedSize) {
@@ -124,16 +115,16 @@ public class DrgUpdate {
 
   public static boolean isReadyToInstall() {
     if (!hasUpdate() || downloading.get()) return false;
-    return isValidApkFile(getTargetApkFile(targetBuildNo), targetApkSize);
+    return isValidApkFile(getTargetApkFile(targetRelId), targetApkSize);
   }
 
-  private static void cleanupOldApks(int keepBuildNo) {
+  private static void cleanupOldApks(long keepRelId) {
     try {
       File dir = getUpdateCacheDir();
       if (dir == null) return;
       File[] files = dir.listFiles();
       if (files == null) return;
-      String keepName = (keepBuildNo > 0) ? ("DrgGram_update_" + keepBuildNo + ".apk") : "";
+      String keepName = (keepRelId > 0L) ? ("DrgGram_update_" + keepRelId + ".apk") : "";
       for (File f : files) {
         String n = f.getName();
         if (n.startsWith("DrgGram_update_") && !n.equals(keepName)) {
@@ -145,44 +136,18 @@ public class DrgUpdate {
     } catch (Throwable ignored) {}
   }
 
-  private static int extractBuildNo(String tag, String name) {
-    if (tag != null) {
-      Matcher m = TAG_DOT_NUM.matcher(tag.trim());
-      if (m.find()) {
-        try { return Integer.parseInt(m.group(1)); } catch (Throwable ignored) {}
-      }
-    }
-    if (name != null) {
-      Matcher m = BUILD_NUM_PAT.matcher(name);
-      if (m.find()) {
-        try { return Integer.parseInt(m.group(1)); } catch (Throwable ignored) {}
-      }
-    }
-    if (tag != null) {
-      Matcher m = BUILD_NUM_PAT.matcher(tag);
-      if (m.find()) {
-        try { return Integer.parseInt(m.group(1)); } catch (Throwable ignored) {}
-      }
-      Matcher m2 = TRAIL_NUM_PAT.matcher(tag.trim());
-      if (m2.find()) {
-        try { return Integer.parseInt(m2.group(1)); } catch (Throwable ignored) {}
-      }
-    }
-    return 0;
-  }
-
-  private static boolean isProReadyRelease(String tag, String name) {
-    if (name != null && name.toLowerCase(Locale.US).contains("proready")) return true;
-    if (tag != null && tag.toLowerCase(Locale.US).contains("proready")) return true;
-    return false;
+  private static boolean hasProReadyWord(String s) {
+    return s != null && s.toLowerCase(Locale.US).contains("proready");
   }
 
   private static void notifyUiUpdateAvailable() {
-    AndroidUtilities.runOnUIThread(() -> {
+    Runnable r = () -> {
       try {
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.appUpdateAvailable);
       } catch (Throwable ignored) {}
-    });
+    };
+    AndroidUtilities.runOnUIThread(r);
+    AndroidUtilities.runOnUIThread(r, 900L);
   }
 
   private static void notifyUiProgress() {
@@ -204,14 +169,11 @@ public class DrgUpdate {
     new Thread(() -> {
       HttpURLConnection con = null;
       try {
-        final int curBuild = getCurrentBuildNo();
-        cleanupOldApks(targetBuildNo > curBuild ? targetBuildNo : 0);
-
         con = (HttpURLConnection) new URL(RELEASES_API).openConnection();
         con.setConnectTimeout(9000);
         con.setReadTimeout(10000);
         con.setInstanceFollowRedirects(true);
-        con.setRequestProperty("User-Agent", "DrgGram-Updater/" + curBuild);
+        con.setRequestProperty("User-Agent", "DrgGram-Updater/" + getCurrentBuildNo());
         con.setRequestProperty("Accept", "application/vnd.github+json");
 
         int code = con.getResponseCode();
@@ -224,25 +186,25 @@ public class DrgUpdate {
         }
 
         JSONArray arr = new JSONArray(sb.toString());
-        int bestBuild = 0;
-        String bestTitle = "";
-        String bestUrl = "";
-        long bestSize = 0L;
+        long chosenRelId = 0L;
+        String chosenTitle = "";
+        String chosenUrl = "";
+        long chosenSize = 0L;
 
+        // GitHub returns releases newest-first; pick the first non-draft release marked with ProReady
         for (int i = 0; i < arr.length(); i++) {
           JSONObject rel = arr.optJSONObject(i);
           if (rel == null || rel.optBoolean("draft", false)) continue;
+          long rid = rel.optLong("id", 0L);
           String tag = rel.optString("tag_name", "");
           String name = rel.optString("name", "");
-          if (!isProReadyRelease(tag, name)) continue;
-
-          int bno = extractBuildNo(tag, name);
-          if (bno <= curBuild || bno <= bestBuild) continue;
+          boolean relMatched = hasProReadyWord(name) || hasProReadyWord(tag);
 
           JSONArray assets = rel.optJSONArray("assets");
           if (assets == null) continue;
-          String chosenUrl = "";
-          long chosenSize = 0L;
+
+          String apkUrl = "";
+          long apkSize = 0L;
           for (int j = 0; j < assets.length(); j++) {
             JSONObject a = assets.optJSONObject(j);
             if (a == null) continue;
@@ -251,39 +213,43 @@ public class DrgUpdate {
             long sz = a.optLong("size", 0L);
             if (dl.isEmpty() || sz < 1_000_000L) continue;
             if (!aname.toLowerCase(Locale.US).endsWith(".apk")) continue;
-            chosenUrl = dl;
-            chosenSize = sz;
-            if ("DrgGram.apk".equalsIgnoreCase(aname)) break;
+            boolean assetMatched = hasProReadyWord(aname);
+            if (!relMatched && !assetMatched) continue;
+            apkUrl = dl;
+            apkSize = sz;
+            if (assetMatched || "DrgGram.apk".equalsIgnoreCase(aname)) break;
           }
-          if (!chosenUrl.isEmpty()) {
-            bestBuild = bno;
-            bestTitle = name.isEmpty() ? tag : name;
-            bestUrl = chosenUrl;
-            bestSize = chosenSize;
+
+          if (!apkUrl.isEmpty() && rid > 0L) {
+            chosenRelId = rid;
+            chosenTitle = name.isEmpty() ? tag : name;
+            chosenUrl = apkUrl;
+            chosenSize = apkSize;
+            break;
           }
         }
 
         lastSuccessCheckMs = SystemClock.uptimeMillis();
-        if (bestBuild > curBuild) {
-          boolean changed = (bestBuild != targetBuildNo) || !bestUrl.equals(targetApkUrl);
+        if (chosenRelId > 0L) {
+          boolean changed = (chosenRelId != targetRelId) || !chosenUrl.equals(targetApkUrl);
           if (changed && downloading.get()) {
             cancelRequested.set(true);
           }
-          targetBuildNo = bestBuild;
-          targetTitle = bestTitle;
-          targetApkUrl = bestUrl;
-          targetApkSize = bestSize;
-          cleanupOldApks(bestBuild);
+          targetRelId = chosenRelId;
+          targetTitle = chosenTitle;
+          targetApkUrl = chosenUrl;
+          targetApkSize = chosenSize;
+          cleanupOldApks(chosenRelId);
           notifyUiUpdateAvailable();
         } else {
-          if (targetBuildNo != 0) {
-            targetBuildNo = 0;
+          if (targetRelId != 0L) {
+            targetRelId = 0L;
             targetTitle = "";
             targetApkUrl = "";
             targetApkSize = 0L;
             notifyUiUpdateAvailable();
           }
-          cleanupOldApks(0);
+          cleanupOldApks(0L);
         }
       } catch (Throwable ignored) {
       } finally {
@@ -306,13 +272,13 @@ public class DrgUpdate {
     downloadProgress = 0f;
     notifyUiProgress();
 
-    final int buildNo = targetBuildNo;
+    final long relId = targetRelId;
     final String urlStr = targetApkUrl;
     final long expectedSize = targetApkSize;
 
     new Thread(() -> {
       HttpURLConnection con = null;
-      File finalApk = getTargetApkFile(buildNo);
+      File finalApk = getTargetApkFile(relId);
       File partFile = (finalApk != null) ? new File(finalApk.getParentFile(), finalApk.getName() + ".part") : null;
       boolean ok = false;
       try {
@@ -406,7 +372,7 @@ public class DrgUpdate {
     try {
       Activity act = (activity != null && !activity.isFinishing()) ? activity : LaunchActivity.instance;
       if (act == null || act.isFinishing()) return;
-      File apk = getTargetApkFile(targetBuildNo);
+      File apk = getTargetApkFile(targetRelId);
       if (!isValidApkFile(apk, targetApkSize)) {
         if (apk != null && apk.exists()) apk.delete();
         notifyUiUpdateAvailable();

@@ -315,27 +315,43 @@ public class DrgAccessGuard {
       FrameLayout root = new FrameLayout(act);
       root.setClickable(true);
       root.setFocusable(true);
-      root.setBackground(new Drawable() {
-        private final Paint bgP = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint glowP = new Paint(Paint.ANTI_ALIAS_FLAG);
-        @Override
-        public void draw(Canvas c) {
-          android.graphics.Rect b = getBounds();
-          int w = b.width(), h = b.height();
-          if (w <= 0 || h <= 0) return;
-          bgP.setColor(0xFF05070E);
-          c.drawRect(b, bgP);
-          glowP.setShader(new RadialGradient(
-              w * 0.5f, h * 0.42f, Math.max(w, h) * 0.55f,
-              new int[]{0x44193B94, 0x220B1B4A, 0x0005070E},
-              new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP
-          ));
-          c.drawRect(b, glowP);
+
+      View geminiBg = new View(act) {
+        private boolean sensorOn = false;
+        private void syncSensor(boolean active) {
+          if (active && !sensorOn) {
+            sensorOn = true;
+            DrgEffects.acquireExternalTilt(getContext());
+          } else if (!active && sensorOn) {
+            sensorOn = false;
+            DrgEffects.releaseExternalTilt();
+          }
         }
-        @Override public void setAlpha(int a) {}
-        @Override public void setColorFilter(android.graphics.ColorFilter cf) {}
-        @Override public int getOpacity() { return android.graphics.PixelFormat.OPAQUE; }
-      });
+        @Override
+        protected void onAttachedToWindow() {
+          super.onAttachedToWindow();
+          syncSensor(getWindowVisibility() == VISIBLE);
+        }
+        @Override
+        protected void onDetachedFromWindow() {
+          syncSensor(false);
+          super.onDetachedFromWindow();
+        }
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+          super.onWindowVisibilityChanged(visibility);
+          syncSensor(visibility == VISIBLE && isAttachedToWindow());
+        }
+        @Override
+        protected void onDraw(Canvas c) {
+          DrgEffects.drawGeminiBackdrop(c, getWidth(), getHeight());
+          if (isAttachedToWindow()) {
+            postInvalidateDelayed(16L);
+          }
+        }
+      };
+      root.addView(geminiBg, new FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
       LinearLayout col = new LinearLayout(act);
       col.setOrientation(LinearLayout.VERTICAL);
@@ -347,19 +363,18 @@ public class DrgAccessGuard {
       logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
       int logoSz = AndroidUtilities.dp(136);
       LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(logoSz, logoSz);
-      logoLp.bottomMargin = AndroidUtilities.dp(22);
+      logoLp.bottomMargin = AndroidUtilities.dp(18);
       col.addView(logo, logoLp);
 
-      TextView brandTv = new TextView(act);
-      brandTv.setText("DrgGram");
-      brandTv.setTextColor(0xB8FFFFFF);
-      brandTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f);
-      brandTv.setTypeface(DrgStyle.fontMedium());
-      brandTv.setGravity(Gravity.CENTER);
-      LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+      Drawable shimmerBrand = DrgStyle.makeShimmerLogoDrawable(28f, true);
+      ImageView brandIv = new ImageView(act);
+      brandIv.setImageDrawable(shimmerBrand);
+      brandIv.setScaleType(ImageView.ScaleType.CENTER);
+      int brandW = Math.max(AndroidUtilities.dp(160), shimmerBrand.getIntrinsicWidth() + AndroidUtilities.dp(16));
+      int brandH = Math.max(AndroidUtilities.dp(38), shimmerBrand.getIntrinsicHeight() + AndroidUtilities.dp(8));
+      LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(brandW, brandH);
       brandLp.bottomMargin = AndroidUtilities.dp(14);
-      col.addView(brandTv, brandLp);
+      col.addView(brandIv, brandLp);
 
       TextView titleTv = new TextView(act);
       titleTv.setText(getLocalizedBannedTitle());
@@ -367,6 +382,7 @@ public class DrgAccessGuard {
       titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 25f);
       titleTv.setTypeface(DrgStyle.fontBold());
       titleTv.setGravity(Gravity.CENTER);
+      titleTv.setShadowLayer(AndroidUtilities.dpf2(6f), 0f, AndroidUtilities.dpf2(2f), 0xAA02040B);
       col.addView(titleTv, new LinearLayout.LayoutParams(
           ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -379,8 +395,8 @@ public class DrgAccessGuard {
         win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         if (Build.VERSION.SDK_INT >= 21) {
           win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-          win.setStatusBarColor(0xFF05070E);
-          win.setNavigationBarColor(0xFF05070E);
+          win.setStatusBarColor(0xFF02040B);
+          win.setNavigationBarColor(0xFF02040B);
         }
       }
       dlg.show();

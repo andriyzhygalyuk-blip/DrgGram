@@ -648,6 +648,7 @@ public class UpdateLayout extends IUpdateLayout {
         updateLayout = new FrameLayout(activity);
         updateLayout.setVisibility(View.INVISIBLE);
         updateLayout.setTranslationY(dp(44));
+        updateLayout.setPadding(sideMenuContainer.getPaddingLeft(), sideMenuContainer.getPaddingTop(), sideMenuContainer.getPaddingRight(), sideMenuContainer.getPaddingBottom());
         updateLayout.setBackground(Theme.getSelectorDrawable(0x40ffffff, false));
         sideMenuContainer.addView(updateLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 44, Gravity.LEFT | Gravity.BOTTOM));
         updateLayout.setOnClickListener(v -> {
@@ -736,6 +737,7 @@ public class UpdateLayout extends IUpdateLayout {
             updateLayout.setVisibility(View.VISIBLE);
             updateLayout.setTag(1);
             sideMenuContainer.requestLayout();
+            androidx.core.view.ViewCompat.requestApplyInsets(sideMenuContainer);
             if (animated) {
                 updateLayout.animate().translationY(0).setInterpolator(CubicBezierInterpolator.EASE_OUT).setListener(null).setDuration(140).start();
             } else {
@@ -753,6 +755,7 @@ public class UpdateLayout extends IUpdateLayout {
                         if (updateLayout.getTag() == null) {
                             updateLayout.setVisibility(View.INVISIBLE);
                             sideMenuContainer.requestLayout();
+                            androidx.core.view.ViewCompat.requestApplyInsets(sideMenuContainer);
                         }
                     }
                 }).setDuration(140).start();
@@ -760,6 +763,7 @@ public class UpdateLayout extends IUpdateLayout {
                 updateLayout.setTranslationY(dp(44));
                 updateLayout.setVisibility(View.INVISIBLE);
                 sideMenuContainer.requestLayout();
+                androidx.core.view.ViewCompat.requestApplyInsets(sideMenuContainer);
             }
         }
     }
