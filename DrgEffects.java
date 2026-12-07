@@ -1167,20 +1167,34 @@ public class DrgEffects {
     }
   }
 
-  // ===== 3. CRISP DARK-BLUE PERIMETER LINE (ONLY REAL AUDIBLE NOTIFICATIONS) =====
+  // ===== 3. CRISP DARK-BLUE PERIMETER LINE (RELIABLE REAL NOTIFICATIONS) =====
 
   private static boolean checkAccountSwitchSuppressed() {
     long now = SystemClock.uptimeMillis();
     int cur = UserConfig.selectedAccount;
+    if (lastTrackedAcc < 0) {
+      lastTrackedAcc = cur;
+      return false;
+    }
     if (lastTrackedAcc != cur) {
       lastTrackedAcc = cur;
-      suppressGlowUntilMs = now + 2600L;
+      suppressGlowUntilMs = now + 1800L;
       return true;
     }
     return now < suppressGlowUntilMs;
   }
 
   public static ViewGroup getLiveDecorRoot() {
+    try {
+      LaunchActivity la = LaunchActivity.instance;
+      if (la != null && !la.isFinishing() && la.getWindow() != null) {
+        View d = la.getWindow().getDecorView();
+        if (d instanceof ViewGroup && d.isAttachedToWindow()) {
+          DrgPluginManager.currentRootView = d;
+          return (ViewGroup) d;
+        }
+      }
+    } catch (Throwable ignored) {}
     try {
       BaseFragment f = LaunchActivity.getLastFragment();
       if (f != null && f.getParentActivity() != null && f.getParentActivity().getWindow() != null) {
@@ -1225,14 +1239,14 @@ public class DrgEffects {
   private static boolean markMsgSeen(int a, int mid) {
     long now = SystemClock.uptimeMillis();
     if (mid <= 0) {
-      if (now - lastMsgGlowMs < 1500L) return false;
+      if (now - lastMsgGlowMs < 450L) return false;
       lastMsgGlowMs = now;
       return true;
     }
     String key = a + "_" + mid;
     synchronized (seenMsgKeys) {
       if (seenMsgKeys.contains(key)) return false;
-      if (seenMsgKeys.size() > 64) {
+      if (seenMsgKeys.size() > 96) {
         Iterator<String> it = seenMsgKeys.iterator();
         if (it.hasNext()) { it.next(); it.remove(); }
       }
@@ -1242,18 +1256,33 @@ public class DrgEffects {
     return true;
   }
 
-  // Kept as safe no-ops for backwards compatibility; edge glow now triggers ONLY on real audible notifications.
+  // Kept as safe no-ops for backwards compatibility; edge glow triggers from NotificationsController hooks.
   public static void onUpdates(int a, ArrayList<TLRPC.Update> ups) {}
   public static void onInterfaceMessages(int a, ArrayList<MessageObject> msgs) {}
   public static void onNotification(int a) {}
 
   /**
-   * Called from NotificationsController.showOrUpdateNotification ONLY when Telegram
-   * has verified that the dialog/channel/DM is NOT muted, the message is NOT silent,
-   * and an actual notification sound is configured and enabled.
+   * Called immediately from NotificationsController.processNewMessages when Telegram
+   * confirms an incoming message has notifications enabled (value == true, not muted).
+   * Fires instantly without waiting for showOrUpdateNotification or being blocked by smart throttle.
+   */
+  public static void onIncomingNotification(int a, long dialogId, long topicId, MessageObject mo) {
+    if (checkAccountSwitchSuppressed()) return;
+    if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
+    try {
+      if (mo == null || mo.isOut() || mo.isSending()) return;
+      if (mo.messageOwner != null && (mo.messageOwner.silent || mo.messageOwner instanceof TLRPC.TL_messageService)) return;
+      if (dialogId != 0 && MessagesController.getInstance(a).isDialogMuted(dialogId, topicId)) return;
+      if (!markMsgSeen(a, mo.getId())) return;
+      triggerEdgeGlow(0);
+    } catch (Throwable ignored) {}
+  }
+
+  /**
+   * Called from NotificationsController.showOrUpdateNotification as a secondary net
+   * (e.g. FCM pushes) when notifications are not disabled and the message is not silent.
    */
   public static void onAudibleNotification(int a, long dialogId, long topicId, MessageObject mo) {
-    if (!DrgPluginManager.startupUiReady) return;
     if (checkAccountSwitchSuppressed()) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
     try {
@@ -1270,12 +1299,9 @@ public class DrgEffects {
 
   /**
    * Called from NotificationsController.processNewMessages when a message arrives
-   * inside the currently opened chat and playInChatSound() is invoked.
-   * Only fires if in-chat sound is enabled, chat/channel/DM notifications are NOT muted,
-   * sound is enabled for the dialog, and the message itself is NOT silent.
+   * inside the currently opened chat. Fires for unmuted, non-silent messages even if in-chat sound is muted.
    */
   public static void onInChatNotification(int a, long dialogId, long topicId, boolean isChannel, MessageObject mo, boolean inChatSoundEnabled, int notifyOverride) {
-    if (!inChatSoundEnabled || !DrgPluginManager.startupUiReady) return;
     if (checkAccountSwitchSuppressed()) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
     try {
@@ -1287,14 +1313,6 @@ public class DrgEffects {
         return;
       }
       if (MessagesController.getInstance(a).isDialogMuted(dialogId, topicId)) return;
-      SharedPreferences prefs = MessagesController.getNotificationsSettings(a);
-      if (prefs != null) {
-        if (!prefs.getBoolean("sound_enabled_" + NotificationsController.getSharedPrefKey(dialogId, topicId), true)) return;
-        String soundKey = isChannel ? "ChannelSoundPath" : (DialogObject.isChatDialog(dialogId) ? "GroupSoundPath" : "GlobalSoundPath");
-        String sp = prefs.getString("sound_path_" + NotificationsController.getSharedPrefKey(dialogId, topicId), null);
-        if (sp == null) sp = prefs.getString(soundKey, "Default");
-        if ("NoSound".equalsIgnoreCase(sp)) return;
-      }
       if (!markMsgSeen(a, mo.getId())) return;
       triggerEdgeGlow(0);
     } catch (Throwable ignored) {}
