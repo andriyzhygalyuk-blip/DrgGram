@@ -11,6 +11,7 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class DrgExtra {
   public static final int FOLDER_PRIVATE = 0;
@@ -23,9 +24,20 @@ public class DrgExtra {
   private static final Set<String> restrictedMsgKeys = Collections.synchronizedSet(new HashSet<>());
   @SuppressWarnings("unchecked")
   private static final Set<String>[] ttlCache = new Set[100];
+  private static final SharedPreferences[] spCache = new SharedPreferences[100];
+  private static final byte[] bypassCache = new byte[100]; // 0=unset, 1=false, 2=true
+  private static final ConcurrentHashMap<Class<?>, ConcurrentHashMap<String, Object>> fieldCache = new ConcurrentHashMap<>();
+  private static final Object MISSING_FIELD = new Object();
   private static final Random RND = new Random();
 
   private static SharedPreferences sp(int a) {
+    if (a >= 0 && a < 100) {
+      SharedPreferences cached = spCache[a];
+      if (cached != null) return cached;
+      SharedPreferences created = ApplicationLoader.applicationContext.getSharedPreferences("drg_acc_" + a, 0);
+      spCache[a] = created;
+      return created;
+    }
     return ApplicationLoader.applicationContext.getSharedPreferences("drg_acc_" + a, 0);
   }
 
@@ -37,9 +49,16 @@ public class DrgExtra {
 
   public static boolean isBypassProtect(int a) {
     try {
-      if (ApplicationLoader.applicationContext == null) return true;
       int acc = (a >= 0 && a < 100) ? a : UserConfig.selectedAccount;
-      return sp(acc).getBoolean("bypass_protect", true);
+      if (acc >= 0 && acc < 100) {
+        byte c = bypassCache[acc];
+        if (c != 0) return c == 2;
+        if (ApplicationLoader.applicationContext == null) return true;
+        boolean v = sp(acc).getBoolean("bypass_protect", true);
+        bypassCache[acc] = (byte) (v ? 2 : 1);
+        return v;
+      }
+      return true;
     } catch (Throwable ignored) {
       return true;
     }
@@ -47,8 +66,11 @@ public class DrgExtra {
 
   public static void setBypassProtect(int a, boolean on) {
     try {
-      if (ApplicationLoader.applicationContext != null && a >= 0 && a < 100) {
-        sp(a).edit().putBoolean("bypass_protect", on).apply();
+      if (a >= 0 && a < 100) {
+        bypassCache[a] = (byte) (on ? 2 : 1);
+        if (ApplicationLoader.applicationContext != null) {
+          sp(a).edit().putBoolean("bypass_protect", on).apply();
+        }
       }
     } catch (Throwable ignored) {}
   }
@@ -219,9 +241,10 @@ public class DrgExtra {
       long did = resolveMsgDid(a, m);
       if (did == 0) return;
 
-      rawMsgCache.put(msgCacheKey(a, did, m.id), m);
+      String mk = msgCacheKey(a, did, m.id);
+      rawMsgCache.put(mk, m);
       if (getBoolField(m, "noforwards")) {
-        restrictedMsgKeys.add(msgCacheKey(a, did, m.id));
+        restrictedMsgKeys.add(mk);
       }
 
       if (!m.out && m.media != null && DrgPluginManager.isAntiDelWatched(a, did)) {
@@ -799,14 +822,27 @@ public class DrgExtra {
   }
 
   private static Field findField(Class<?> cls, String name) {
-    while (cls != null && cls != Object.class) {
+    if (cls == null || name == null) return null;
+    ConcurrentHashMap<String, Object> byName = fieldCache.get(cls);
+    if (byName != null) {
+      Object cached = byName.get(name);
+      if (cached != null) return (cached == MISSING_FIELD) ? null : (Field) cached;
+    } else {
+      byName = new ConcurrentHashMap<>();
+      ConcurrentHashMap<String, Object> prev = fieldCache.putIfAbsent(cls, byName);
+      if (prev != null) byName = prev;
+    }
+    Class<?> cur = cls;
+    while (cur != null && cur != Object.class) {
       try {
-        Field f = cls.getDeclaredField(name);
+        Field f = cur.getDeclaredField(name);
         f.setAccessible(true);
+        byName.put(name, f);
         return f;
       } catch (Throwable ignored) {}
-      cls = cls.getSuperclass();
+      cur = cur.getSuperclass();
     }
+    byName.put(name, MISSING_FIELD);
     return null;
   }
 

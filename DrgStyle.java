@@ -190,7 +190,7 @@ public class DrgStyle {
         if (cb instanceof View) {
           View v = (View) cb;
           cbViewRef = new WeakReference<>(v);
-          if (!centerAlign && now - lastAlignMs > 200L) {
+          if (!centerAlign && (lastAlignMs == 0L || now - lastAlignMs > 1500L)) {
             lastAlignMs = now;
             alignLogoToPanelLeft(v);
           }

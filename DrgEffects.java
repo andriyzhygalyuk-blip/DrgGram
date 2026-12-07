@@ -4,6 +4,7 @@ import android.annotation.TargetApi;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.*;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -128,7 +129,7 @@ public class DrgEffects {
           tiltSensor = tiltSm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         }
         if (tiltSensor != null) {
-          tiltSm.registerListener(tiltListener, tiltSensor, SensorManager.SENSOR_DELAY_GAME);
+          tiltSm.registerListener(tiltListener, tiltSensor, SensorManager.SENSOR_DELAY_UI);
         }
       } catch (Throwable ignored) {}
     }
@@ -146,11 +147,11 @@ public class DrgEffects {
   }
 
   private static void stepTiltSmoothing(long now) {
-    if (now - lastTiltStepMs < 12L) return;
+    if (now - lastTiltStepMs < 16L) return;
     lastTiltStepMs = now;
     if (tiltHasReading) {
-      smoothTiltX += (targetTiltX - smoothTiltX) * 0.20f;
-      smoothTiltY += (targetTiltY - smoothTiltY) * 0.20f;
+      smoothTiltX += (targetTiltX - smoothTiltX) * 0.24f;
+      smoothTiltY += (targetTiltY - smoothTiltY) * 0.24f;
     } else {
       float p = (now % 5200L) / 5200f;
       smoothTiltX = (float) Math.sin(p * Math.PI * 2.0) * 0.35f;
@@ -165,6 +166,17 @@ public class DrgEffects {
   private static final Paint rcPressP = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final Paint whiteLayerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final Paint whiteDirectPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+  private static final Matrix orbShaderMat = new Matrix();
+  private static final LinearGradient GEMINI_BASE_SHADER = new LinearGradient(
+      -1f, 0f, 1f, 0f, GEMINI_BASE_COLORS, GEMINI_BASE_POS, Shader.TileMode.CLAMP);
+  private static final RadialGradient GEMINI_AURORA_SHADER = new RadialGradient(
+      0f, 0f, 1f, GEMINI_AURORA_COLORS, GEMINI_AURORA_POS, Shader.TileMode.CLAMP);
+  private static final RadialGradient GEMINI_CYAN_SHADER = new RadialGradient(
+      0f, 0f, 1f, GEMINI_CYAN_COLORS, GEMINI_CYAN_POS, Shader.TileMode.CLAMP);
+  private static final RadialGradient GEMINI_INDIGO_SHADER = new RadialGradient(
+      0f, 0f, 1f, GEMINI_INDIGO_COLORS, GEMINI_INDIGO_POS, Shader.TileMode.CLAMP);
+  private static final RadialGradient GEMINI_PRESS_SHADER = new RadialGradient(
+      0f, 0f, 1f, GEMINI_PRESS_COLORS, GEMINI_PRESS_POS, Shader.TileMode.CLAMP);
   static {
     rcFillP.setStyle(Paint.Style.FILL);
     rcAuroraP.setStyle(Paint.Style.FILL);
@@ -391,6 +403,7 @@ public class DrgEffects {
 
   private static Drawable extractIconDrawable(Drawable d) {
     if (d == null) return null;
+    if (d instanceof RLottieDrawable || d instanceof BitmapDrawable) return d;
     if (d.getClass().getSimpleName().contains("CombinedDrawable")) {
       try {
         Method gm = d.getClass().getMethod("getIcon");
@@ -415,15 +428,17 @@ public class DrgEffects {
 
   private static boolean drawSingleIconWhite(Canvas c, Drawable icon, float orbCx, float orbCy, float scale, float maxIconSize, int alphaInt) {
     if (icon == null || alphaInt <= 1) return false;
-    Rect oldB = new Rect(icon.getBounds());
+    Rect drawB = icon.getBounds();
+    int oldL = 0, oldT = 0, oldR = 0, oldBtm = 0;
     boolean tempBounds = false;
-    if (oldB.width() <= 0 || oldB.height() <= 0) {
+    if (drawB.width() <= 0 || drawB.height() <= 0) {
+      oldL = drawB.left; oldT = drawB.top; oldR = drawB.right; oldBtm = drawB.bottom;
       int iw = icon.getIntrinsicWidth() > 0 ? icon.getIntrinsicWidth() : AndroidUtilities.dp(24);
       int ih = icon.getIntrinsicHeight() > 0 ? icon.getIntrinsicHeight() : AndroidUtilities.dp(24);
       icon.setBounds(0, 0, iw, ih);
+      drawB = icon.getBounds();
       tempBounds = true;
     }
-    Rect drawB = icon.getBounds();
     float fitScale = 1f;
     float maxDim = Math.max(drawB.width(), drawB.height());
     if (maxIconSize > 0f && maxDim > maxIconSize) {
@@ -433,41 +448,35 @@ public class DrgEffects {
     int clampedAlpha = Math.max(0, Math.min(255, alphaInt));
 
     if (icon instanceof RLottieDrawable) {
-      // Bypass semi-transparent glass_defaultIcon filter on RLottieDrawable's internal Paint
       whiteDirectPaint.setAlpha(clampedAlpha);
       int sc = c.save();
       c.translate(orbCx, orbCy);
-      if (Math.abs(totalScale - 1f) > 0.005f) {
-        c.scale(totalScale, totalScale);
-      }
+      if (Math.abs(totalScale - 1f) > 0.005f) c.scale(totalScale, totalScale);
       c.translate(-drawB.exactCenterX(), -drawB.exactCenterY());
       ((RLottieDrawable) icon).draw(c, whiteDirectPaint);
       c.restoreToCount(sc);
-    } else {
-      // Force CrossOutDrawable (notify bell) to use pure opaque Color.WHITE instead of semi-transparent glass_defaultIcon
-      if (icon instanceof CrossOutDrawable) {
-        ((CrossOutDrawable) icon).setColorKey(-1);
+    } else if (icon instanceof BitmapDrawable) {
+      Bitmap bmp = ((BitmapDrawable) icon).getBitmap();
+      if (bmp != null && !bmp.isRecycled()) {
+        whiteDirectPaint.setAlpha(clampedAlpha);
+        int sc = c.save();
+        c.translate(orbCx, orbCy);
+        if (Math.abs(totalScale - 1f) > 0.005f) c.scale(totalScale, totalScale);
+        c.translate(-drawB.exactCenterX(), -drawB.exactCenterY());
+        c.drawBitmap(bmp, null, drawB, whiteDirectPaint);
+        c.restoreToCount(sc);
       }
-      ColorFilter prevCf = (Build.VERSION.SDK_INT >= 21) ? icon.getColorFilter() : null;
-      int prevA = icon.getAlpha();
-      icon.setColorFilter(WHITE_ICON_FILTER);
-      icon.setAlpha(255);
-
+    } else {
       float halfLayer = Math.max(AndroidUtilities.dp(22), maxDim * totalScale * 0.65f + AndroidUtilities.dp(4));
       int sc = saveWhiteLayer(c, orbCx, orbCy, halfLayer, clampedAlpha);
       c.translate(orbCx, orbCy);
-      if (Math.abs(totalScale - 1f) > 0.005f) {
-        c.scale(totalScale, totalScale);
-      }
+      if (Math.abs(totalScale - 1f) > 0.005f) c.scale(totalScale, totalScale);
       c.translate(-drawB.exactCenterX(), -drawB.exactCenterY());
       icon.draw(c);
       c.restoreToCount(sc);
-
-      icon.setAlpha(prevA);
-      icon.setColorFilter(prevCf);
     }
 
-    if (tempBounds) icon.setBounds(oldB);
+    if (tempBounds) icon.setBounds(oldL, oldT, oldR, oldBtm);
     return true;
   }
 
@@ -561,7 +570,6 @@ public class DrgEffects {
     long now = SystemClock.uptimeMillis();
     stepTiltSmoothing(now);
 
-    // Per-button organic variation so each button's smoke flows with its own tempo, swirl & angle
     float speedMul = 0.84f + 0.34f * (float) (0.5 + 0.5 * Math.sin(btnSeed * 1.93f));
     float swirlDir = (Math.sin(btnSeed * 3.17f) >= 0.0) ? 1.0f : -1.0f;
     float angleBias = (float) Math.sin(btnSeed * 2.41f) * 0.48f;
@@ -580,67 +588,71 @@ public class DrgEffects {
 
     float mag = (float) Math.hypot(dirX, dirY);
     float angle = ((mag > 0.001f) ? (float) Math.atan2(dirY, dirX) : 1.5707963f) + angleBias * 0.65f;
-    float ux = (float) Math.cos(angle);
-    float uy = (float) Math.sin(angle);
     float strength = Math.max(0.38f, Math.min(1.0f, mag * 0.85f));
 
-    // 1. Deep obsidian void smoothly melting into rich Gemini sapphire/cobalt blue
+    // 1. Deep obsidian void smoothly melting into rich Gemini sapphire/cobalt blue (immutable SkShader)
     float span = orbR * 1.08f;
-    fillP.setShader(new LinearGradient(
-        cx - ux * span, cy - uy * span,
-        cx + ux * span, cy + uy * span,
-        GEMINI_BASE_COLORS, GEMINI_BASE_POS, Shader.TileMode.CLAMP
-    ));
+    if (fillP.getShader() != GEMINI_BASE_SHADER) fillP.setShader(GEMINI_BASE_SHADER);
     fillP.setAlpha(alpha);
-    c.drawCircle(cx, cy, orbR, fillP);
+    int sc = c.save();
+    c.translate(cx, cy);
+    c.rotate(angle * 57.29578f);
+    c.scale(span, span);
+    c.drawCircle(0f, 0f, orbR / span, fillP);
+    c.restoreToCount(sc);
 
     // 2. Primary fluid Gemini cobalt aurora cloud pooled along the tilted hemisphere
     float aurAngle = angle + (float) Math.sin(t1 * 0.7f) * 0.24f * swirlDir;
     float aurDist = orbR * (0.48f * strength);
     float aurRad = Math.max(1f, orbR * (1.16f + breath * 0.12f + voiceBoost * 0.22f + pressAnim * 0.15f));
-    auroraP.setShader(new RadialGradient(
-        cx + (float) Math.cos(aurAngle) * aurDist,
-        cy + (float) Math.sin(aurAngle) * aurDist,
-        aurRad,
-        GEMINI_AURORA_COLORS, GEMINI_AURORA_POS, Shader.TileMode.CLAMP
-    ));
+    float aurDx = (float) Math.cos(aurAngle) * aurDist;
+    float aurDy = (float) Math.sin(aurAngle) * aurDist;
+    if (auroraP.getShader() != GEMINI_AURORA_SHADER) auroraP.setShader(GEMINI_AURORA_SHADER);
     auroraP.setAlpha(alpha);
-    c.drawCircle(cx, cy, orbR, auroraP);
+    sc = c.save();
+    c.translate(cx + aurDx, cy + aurDy);
+    c.scale(aurRad, aurRad);
+    c.drawCircle(-aurDx / aurRad, -aurDy / aurRad, orbR / aurRad, auroraP);
+    c.restoreToCount(sc);
 
     // 3. Soft radiant sky-cyan Gemini smoke crest undulating along the glowing arc
     float crestAngle = angle + ((float) Math.sin(t2) * 0.68f + angleBias * 0.45f) * swirlDir + smoothTiltX * 0.24f;
     float crestDist = orbR * (0.62f + 0.10f * breath);
     float crestRad = Math.max(1f, orbR * (0.94f + breath * 0.12f + voiceBoost * 0.26f + pressAnim * 0.14f));
-    cyanP.setShader(new RadialGradient(
-        cx + (float) Math.cos(crestAngle) * crestDist,
-        cy + (float) Math.sin(crestAngle) * crestDist,
-        crestRad,
-        GEMINI_CYAN_COLORS, GEMINI_CYAN_POS, Shader.TileMode.CLAMP
-    ));
+    float crestDx = (float) Math.cos(crestAngle) * crestDist;
+    float crestDy = (float) Math.sin(crestAngle) * crestDist;
+    if (cyanP.getShader() != GEMINI_CYAN_SHADER) cyanP.setShader(GEMINI_CYAN_SHADER);
     cyanP.setAlpha(alpha);
-    c.drawCircle(cx, cy, orbR, cyanP);
+    sc = c.save();
+    c.translate(cx + crestDx, cy + crestDy);
+    c.scale(crestRad, crestRad);
+    c.drawCircle(-crestDx / crestRad, -crestDy / crestRad, orbR / crestRad, cyanP);
+    c.restoreToCount(sc);
 
     // 4. Counter-drifting indigo-blue smoke ripple for organic living Gemini Live depth
     float indAngle = angle + (-0.90f * swirlDir) + (float) Math.cos(t1) * 0.58f;
     float indDist = orbR * (0.58f - 0.07f * breath);
     float indRad = Math.max(1f, orbR * (0.88f - breath * 0.08f + voiceBoost * 0.18f));
-    indigoP.setShader(new RadialGradient(
-        cx + (float) Math.cos(indAngle) * indDist,
-        cy + (float) Math.sin(indAngle) * indDist,
-        indRad,
-        GEMINI_INDIGO_COLORS, GEMINI_INDIGO_POS, Shader.TileMode.CLAMP
-    ));
+    float indDx = (float) Math.cos(indAngle) * indDist;
+    float indDy = (float) Math.sin(indAngle) * indDist;
+    if (indigoP.getShader() != GEMINI_INDIGO_SHADER) indigoP.setShader(GEMINI_INDIGO_SHADER);
     indigoP.setAlpha(alpha);
-    c.drawCircle(cx, cy, orbR, indigoP);
+    sc = c.save();
+    c.translate(cx + indDx, cy + indDy);
+    c.scale(indRad, indRad);
+    c.drawCircle(-indDx / indRad, -indDy / indRad, orbR / indRad, indigoP);
+    c.restoreToCount(sc);
 
     // 5. Silky tactile energy bloom on press (no harsh flash, no button contour)
     if (pressAnim > 0.01f) {
-      pressP.setShader(new RadialGradient(
-          cx, cy, Math.max(1f, orbR * 1.15f),
-          GEMINI_PRESS_COLORS, GEMINI_PRESS_POS, Shader.TileMode.CLAMP
-      ));
+      float prRad = Math.max(1f, orbR * 1.15f);
+      if (pressP.getShader() != GEMINI_PRESS_SHADER) pressP.setShader(GEMINI_PRESS_SHADER);
       pressP.setAlpha(Math.round(alpha * pressAnim));
-      c.drawCircle(cx, cy, orbR, pressP);
+      sc = c.save();
+      c.translate(cx, cy);
+      c.scale(prRad, prRad);
+      c.drawCircle(0f, 0f, orbR / prRad, pressP);
+      c.restoreToCount(sc);
     }
   }
 
@@ -664,10 +676,18 @@ public class DrgEffects {
   private static final int[] GEMINI_BG_INDIGO_COLORS = {
       0x781B2C7A, 0x420D1A52, 0x0001030A
   };
+  private static final LinearGradient GEMINI_BG_BASE_SHADER = new LinearGradient(
+      -1f, 0f, 1f, 0f, GEMINI_BG_BASE_COLORS, GEMINI_BASE_POS, Shader.TileMode.CLAMP);
+  private static final RadialGradient GEMINI_BG_AURORA_SHADER = new RadialGradient(
+      0f, 0f, 1f, GEMINI_BG_AURORA_COLORS, GEMINI_AURORA_POS, Shader.TileMode.CLAMP);
+  private static final RadialGradient GEMINI_BG_CREST_SHADER = new RadialGradient(
+      0f, 0f, 1f, GEMINI_BG_CREST_COLORS, GEMINI_CYAN_POS, Shader.TileMode.CLAMP);
+  private static final RadialGradient GEMINI_BG_INDIGO_SHADER = new RadialGradient(
+      0f, 0f, 1f, GEMINI_BG_INDIGO_COLORS, GEMINI_INDIGO_POS, Shader.TileMode.CLAMP);
   private static final Path sendClipPath = new Path();
 
   /**
-   * Renders a deep dark-navy tilt-reactive Gemini smoke backdrop for full-screen overlays.
+   * Renders a deep dark-navy tilt-reactive Gemini smoke backdrop for full-screen overlays (zero allocation).
    */
   public static void drawGeminiBackdrop(Canvas c, int w, int h) {
     if (c == null || w <= 0 || h <= 0) return;
@@ -691,53 +711,48 @@ public class DrgEffects {
 
     float mag = (float) Math.hypot(dirX, dirY);
     float angle = (mag > 0.001f) ? (float) Math.atan2(dirY, dirX) : 1.5707963f;
-    float ux = (float) Math.cos(angle);
-    float uy = (float) Math.sin(angle);
     float strength = Math.max(0.40f, Math.min(1.0f, mag * 0.85f));
 
     // 1. Deep obsidian void smoothly melting into dark midnight navy
     float span = Math.max(w, h) * 0.78f;
-    rcFillP.setShader(new LinearGradient(
-        cx - ux * span, cy - uy * span,
-        cx + ux * span, cy + uy * span,
-        GEMINI_BG_BASE_COLORS, GEMINI_BASE_POS, Shader.TileMode.CLAMP
-    ));
+    orbShaderMat.setScale(span, span);
+    orbShaderMat.postRotate(angle * 57.29578f);
+    orbShaderMat.postTranslate(cx, cy);
+    GEMINI_BG_BASE_SHADER.setLocalMatrix(orbShaderMat);
+    rcFillP.setShader(GEMINI_BG_BASE_SHADER);
     rcFillP.setAlpha(255);
     c.drawRect(0, 0, w, h, rcFillP);
 
     // 2. Deep sapphire aurora smoke plume
     float aurAngle = angle + (float) Math.sin(t1 * 0.7f) * 0.24f;
     float aurDist = R * (0.45f * strength);
-    rcAuroraP.setShader(new RadialGradient(
-        cx + (float) Math.cos(aurAngle) * aurDist,
-        cy + (float) Math.sin(aurAngle) * aurDist,
-        Math.max(1f, R * (1.18f + breath * 0.12f)),
-        GEMINI_BG_AURORA_COLORS, GEMINI_AURORA_POS, Shader.TileMode.CLAMP
-    ));
+    float aurRad = Math.max(1f, R * (1.18f + breath * 0.12f));
+    orbShaderMat.setScale(aurRad, aurRad);
+    orbShaderMat.postTranslate(cx + (float) Math.cos(aurAngle) * aurDist, cy + (float) Math.sin(aurAngle) * aurDist);
+    GEMINI_BG_AURORA_SHADER.setLocalMatrix(orbShaderMat);
+    rcAuroraP.setShader(GEMINI_BG_AURORA_SHADER);
     rcAuroraP.setAlpha(220);
     c.drawRect(0, 0, w, h, rcAuroraP);
 
     // 3. Subtle dark royal-cobalt Gemini smoke crest
     float crestAngle = angle + (float) Math.sin(t2) * 0.62f + smoothTiltX * 0.25f;
     float crestDist = R * (0.60f + 0.08f * breath);
-    rcCyanP.setShader(new RadialGradient(
-        cx + (float) Math.cos(crestAngle) * crestDist,
-        cy + (float) Math.sin(crestAngle) * crestDist,
-        Math.max(1f, R * (0.98f + breath * 0.12f)),
-        GEMINI_BG_CREST_COLORS, GEMINI_CYAN_POS, Shader.TileMode.CLAMP
-    ));
+    float crestRad = Math.max(1f, R * (0.98f + breath * 0.12f));
+    orbShaderMat.setScale(crestRad, crestRad);
+    orbShaderMat.postTranslate(cx + (float) Math.cos(crestAngle) * crestDist, cy + (float) Math.sin(crestAngle) * crestDist);
+    GEMINI_BG_CREST_SHADER.setLocalMatrix(orbShaderMat);
+    rcCyanP.setShader(GEMINI_BG_CREST_SHADER);
     rcCyanP.setAlpha(185);
     c.drawRect(0, 0, w, h, rcCyanP);
 
     // 4. Deep midnight-indigo counter-drifting ripple
     float indAngle = angle - 0.88f + (float) Math.cos(t1) * 0.55f;
     float indDist = R * (0.55f - 0.07f * breath);
-    rcIndigoP.setShader(new RadialGradient(
-        cx + (float) Math.cos(indAngle) * indDist,
-        cy + (float) Math.sin(indAngle) * indDist,
-        Math.max(1f, R * (0.92f - breath * 0.08f)),
-        GEMINI_BG_INDIGO_COLORS, GEMINI_INDIGO_POS, Shader.TileMode.CLAMP
-    ));
+    float indRad = Math.max(1f, R * (0.92f - breath * 0.08f));
+    orbShaderMat.setScale(indRad, indRad);
+    orbShaderMat.postTranslate(cx + (float) Math.cos(indAngle) * indDist, cy + (float) Math.sin(indAngle) * indDist);
+    GEMINI_BG_INDIGO_SHADER.setLocalMatrix(orbShaderMat);
+    rcIndigoP.setShader(GEMINI_BG_INDIGO_SHADER);
     rcIndigoP.setAlpha(190);
     c.drawRect(0, 0, w, h, rcIndigoP);
   }
@@ -765,7 +780,7 @@ public class DrgEffects {
     c.restoreToCount(sc);
 
     if (hostView != null && hostView.isAttachedToWindow() && hostView.getVisibility() == View.VISIBLE && hostView.getAlpha() > 0.01f) {
-      hostView.postInvalidateDelayed(16L);
+      hostView.postInvalidateDelayed(32L);
     }
   }
 
@@ -806,7 +821,8 @@ public class DrgEffects {
     private final Paint orbPressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rf = new RectF();
     private final Matrix mat = new Matrix();
-    private final int[] myLoc = new int[2], boxLoc = new int[2], btnLoc = new int[2];
+    private final int[] myLoc = new int[2], btnLoc = new int[2];
+    private final float[] posTmp = new float[2];
     private final List<View> tmpViews = new ArrayList<>(64);
     private final WeakHashMap<View, Float> pressMap = new WeakHashMap<>();
     private final WeakHashMap<View, Float> btnSeedMap = new WeakHashMap<>();
@@ -817,7 +833,9 @@ public class DrgEffects {
     private View cachedBox;
     private View cachedRecordPanel;
     private View cachedRecordedAudioPanel;
-    private boolean recordPanelsResolved = false;
+    private long lastRecordPanelResolveMs = 0L;
+    private long lastViewScanMs = 0L;
+    private int lastChildCount = -1;
     private boolean sensorAcquired = false;
 
     InputGlowOverlay(Context ctx, ViewGroup enterView) {
@@ -888,12 +906,41 @@ public class DrgEffects {
       setMeasuredDimension(w, h);
     }
 
-    private void resolveTarget() {
+    private void getPosRelativeToSelf(View v, float[] out) {
+      float x = 0f, y = 0f;
+      View cur = v;
+      while (cur != null && cur != enterView) {
+        x += cur.getLeft() + cur.getTranslationX();
+        y += cur.getTop() + cur.getTranslationY();
+        ViewParent p = cur.getParent();
+        if (p instanceof View) {
+          View pv = (View) p;
+          x -= pv.getScrollX();
+          y -= pv.getScrollY();
+          cur = pv;
+        } else {
+          cur = null;
+        }
+      }
+      if (cur == enterView) {
+        out[0] = x - getLeft() - getTranslationX();
+        out[1] = y - getTop() - getTranslationY();
+      } else {
+        getLocationInWindow(myLoc);
+        v.getLocationInWindow(btnLoc);
+        out[0] = btnLoc[0] - myLoc[0];
+        out[1] = btnLoc[1] - myLoc[1];
+      }
+    }
+
+    private void resolveTarget(long now) {
       if (cachedEt != null && cachedEt.isAttachedToWindow() && cachedBox != null && cachedBox.isAttachedToWindow()) return;
       cachedEt = null;
       cachedBox = null;
       tmpViews.clear();
       collectViews(enterView, tmpViews);
+      lastViewScanMs = now;
+      lastChildCount = enterView.getChildCount();
       for (int i = 0; i < tmpViews.size(); i++) {
         View v = tmpViews.get(i);
         if (v instanceof EditText && v.getVisibility() == View.VISIBLE) {
@@ -917,9 +964,11 @@ public class DrgEffects {
       cachedBox = best;
     }
 
-    private void resolveRecordPanels() {
-      if (recordPanelsResolved || enterView == null) return;
-      recordPanelsResolved = true;
+    private void resolveRecordPanels(long now) {
+      if (enterView == null) return;
+      if (cachedRecordPanel != null && cachedRecordedAudioPanel != null) return;
+      if (lastRecordPanelResolveMs != 0L && now - lastRecordPanelResolveMs < 2000L) return;
+      lastRecordPanelResolveMs = now;
       if (enterView instanceof ChatActivityEnterView) {
         try {
           View rap = ((ChatActivityEnterView) enterView).recordedAudioPanel;
@@ -951,10 +1000,6 @@ public class DrgEffects {
 
     private boolean isInsideRecordPanel(View v) {
       if (v == null) return false;
-      if (cachedRecordPanel == null || cachedRecordedAudioPanel == null) {
-        recordPanelsResolved = false;
-        resolveRecordPanels();
-      }
       if (cachedRecordPanel != null && isDescendantOf(v, cachedRecordPanel)) return true;
       if (cachedRecordedAudioPanel != null && isDescendantOf(v, cachedRecordedAudioPanel)) return true;
       return false;
@@ -975,9 +1020,9 @@ public class DrgEffects {
       Float prev = pressMap.get(v);
       float p = (prev != null) ? prev : 0f;
       if (v != null && v.isPressed()) {
-        p = Math.min(1f, p + 0.35f);
+        p = Math.min(1f, p + 0.42f);
       } else {
-        p = Math.max(0f, p - 0.16f);
+        p = Math.max(0f, p - 0.22f);
       }
       if (v != null) pressMap.put(v, p);
       return p;
@@ -986,7 +1031,7 @@ public class DrgEffects {
     private boolean isAnySendButtonVisible(List<View> all) {
       for (int i = 0; i < all.size(); i++) {
         View v = all.get(i);
-        if (v instanceof ChatActivityEnterView.SendButton && getEffectiveAlpha(v, enterView) > 0.01f) {
+        if (v instanceof ChatActivityEnterView.SendButton && v.getParent() != null && getEffectiveAlpha(v, enterView) > 0.01f) {
           return true;
         }
       }
@@ -1000,16 +1045,16 @@ public class DrgEffects {
       float bestRight = -1f;
       for (int i = 0; i < all.size(); i++) {
         View v = all.get(i);
-        if (v == this || v == enterView || v == cachedBox) continue;
+        if (v == this || v == enterView || v == cachedBox || v.getParent() == null) continue;
         if (isInsideRecordPanel(v)) continue;
         if (v instanceof ChatActivityEnterView.SendButton) continue;
         if (!isEffectivelyVisible(v, enterView)) continue;
         int vw = v.getWidth(), vh = v.getHeight();
         if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(64) || vh > AndroidUtilities.dp(64)) continue;
         if (Math.abs(vw - vh) > AndroidUtilities.dp(12)) continue;
-        v.getLocationInWindow(btnLoc);
-        float vx = btnLoc[0] - myLoc[0];
-        float vy = btnLoc[1] - myLoc[1];
+        getPosRelativeToSelf(v, posTmp);
+        float vx = posTmp[0];
+        float vy = posTmp[1];
         float vCx = vx + vw * 0.5f;
         float vCy = vy + vh * 0.5f;
         if (vCx >= zoneLeft && vx + vw <= boxRight + AndroidUtilities.dp(10) && vCy >= zoneTop && vCy <= boxBottom + AndroidUtilities.dp(6)) {
@@ -1025,7 +1070,8 @@ public class DrgEffects {
     @Override
     protected void onDraw(Canvas c) {
       if (!isAttachedToWindow()) return;
-      resolveTarget();
+      long now = SystemClock.uptimeMillis();
+      resolveTarget(now);
       if (cachedEt == null || cachedBox == null || !cachedEt.isShown() || !cachedBox.isShown()) {
         postInvalidateDelayed(350L);
         return;
@@ -1035,17 +1081,16 @@ public class DrgEffects {
         postInvalidateDelayed(250L);
         return;
       }
-      getLocationInWindow(myLoc);
-      cachedBox.getLocationInWindow(boxLoc);
-      float x = boxLoc[0] - myLoc[0];
-      float y = boxLoc[1] - myLoc[1];
+      getPosRelativeToSelf(cachedBox, posTmp);
+      float x = posTmp[0];
+      float y = posTmp[1];
       if (y < -AndroidUtilities.dp(10) || y > getHeight()) {
         postInvalidateDelayed(250L);
         return;
       }
 
-      long now = SystemClock.uptimeMillis();
       stepTiltSmoothing(now);
+      resolveRecordPanels(now);
 
       float ins = AndroidUtilities.dpf2(1.0f);
       rf.set(x + ins, y + ins, x + bw - ins, y + bh - ins);
@@ -1067,10 +1112,15 @@ public class DrgEffects {
       rimPaint.setAlpha(focused ? (dark ? 230 : 210) : (dark ? 140 : 105));
       c.drawRoundRect(rf, rad, rad, rimPaint);
 
-      boolean rcDrawing = (now - lastRecordCircleDrawMs) < 20L;
+      boolean rcDrawing = (now - lastRecordCircleDrawMs) < 35L;
 
-      tmpViews.clear();
-      collectViews(enterView, tmpViews);
+      int curChildCount = enterView.getChildCount();
+      if (tmpViews.isEmpty() || curChildCount != lastChildCount || (now - lastViewScanMs) >= 200L) {
+        tmpViews.clear();
+        collectViews(enterView, tmpViews);
+        lastViewScanMs = now;
+        lastChildCount = curChildCount;
+      }
 
       View rightBtn = null;
       float mainOrbCx = (bh <= AndroidUtilities.dp(56)) ? (rf.right - rf.height() * 0.5f) : (rf.right - AndroidUtilities.dp(22));
@@ -1078,7 +1128,7 @@ public class DrgEffects {
       float mainBaseR = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f - AndroidUtilities.dpf2(1.8f)) : AndroidUtilities.dp(20);
 
       // 1. Primary right button (voice / video); SendButton & edit doneButton render their Gemini orb natively inside SendButton.onDraw
-      boolean sendBtnActive = isAnySendButtonVisible(tmpViews) || (now - lastSendButtonDrawMs) < 40L;
+      boolean sendBtnActive = isAnySendButtonVisible(tmpViews) || (now - lastSendButtonDrawMs) < 60L;
       if (!rcDrawing && !sendBtnActive) {
         rightBtn = findRightActionButton(tmpViews, x + bw, y + bh, bh);
         if (rightBtn != null) {
@@ -1113,7 +1163,7 @@ public class DrgEffects {
         for (int i = 0; i < tmpViews.size(); i++) {
           View v = tmpViews.get(i);
           if (!(v instanceof ImageView)) continue;
-          if (v == this || v == enterView || v == cachedBox || v == rightBtn) continue;
+          if (v == this || v == enterView || v == cachedBox || v == rightBtn || v.getParent() == null) continue;
           if (rightBtn != null && isDescendantOf(v, rightBtn)) continue;
           if (isInsideRecordPanel(v)) continue;
           if (!v.isClickable() && !v.hasOnClickListeners()) continue;
@@ -1138,9 +1188,9 @@ public class DrgEffects {
           if (icon == null) icon = extractIconDrawable(iv.getDrawable());
           if (icon == null) continue;
 
-          v.getLocationInWindow(btnLoc);
-          float vx = btnLoc[0] - myLoc[0];
-          float vy = btnLoc[1] - myLoc[1];
+          getPosRelativeToSelf(v, posTmp);
+          float vx = posTmp[0];
+          float vy = posTmp[1];
           float vCx = vx + vw * 0.5f;
           float vCy = vy + vh * 0.5f;
 
@@ -1163,7 +1213,7 @@ public class DrgEffects {
         }
       }
 
-      postInvalidateDelayed(16L);
+      postInvalidateDelayed(32L);
     }
   }
 
