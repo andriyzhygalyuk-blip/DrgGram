@@ -22,6 +22,8 @@ import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ChatActivityEnterViewAnimatedIconView;
+import org.telegram.ui.Components.CrossOutDrawable;
+import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.LaunchActivity;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
@@ -33,26 +35,36 @@ public class DrgEffects {
   public static final int[] DEEP_BLUE_COLORS = {
       0xFF040D29, 0xFF0C266E, 0xFF153E9E, 0xFF0B2261, 0xFF040D29
   };
-  private static final int[] METAL_ORB_BASE_COLORS = {
-      0xFF020718, 0xFF06153B, 0xFF0E2C75, 0xFF1740A3, 0xFF0B215C, 0xFF030A21
+  // Gemini Live volumetric aurora palette: pitch obsidian -> deep sapphire -> Gemini cobalt -> radiant sky-cyan
+  private static final int[] GEMINI_BASE_COLORS = {
+      0xFF02040B, 0xFF040A1A, 0xFF0C2259, 0xFF1C4FC7, 0xFF2F73F5
   };
-  private static final float[] METAL_ORB_BASE_POS = {
-      0.0f, 0.22f, 0.44f, 0.56f, 0.78f, 1.0f
+  private static final float[] GEMINI_BASE_POS = {
+      0.00f, 0.30f, 0.56f, 0.80f, 1.00f
   };
-  private static final int[] METAL_ORB_SHEEN_COLORS = {
-      0x00000000, 0x1A3B82F6, 0x5E60A5FA, 0xB8DBEAFE, 0x523B82F6, 0x00000000
+  private static final int[] GEMINI_AURORA_COLORS = {
+      0xDC458FFF, 0xA82463EB, 0x4810328C, 0x00020714
   };
-  private static final float[] METAL_ORB_SHEEN_POS = {
-      0.0f, 0.34f, 0.46f, 0.50f, 0.56f, 1.0f
+  private static final float[] GEMINI_AURORA_POS = {
+      0.00f, 0.42f, 0.74f, 1.00f
   };
-  private static final int[] METAL_ORB_HOTSPOT_COLORS = {
-      0x5293C5FD, 0x1C2563EB, 0x00000000
+  private static final int[] GEMINI_CYAN_COLORS = {
+      0xD88DD4FF, 0x9E4FA4FF, 0x402568EB, 0x00061742
   };
-  private static final float[] METAL_ORB_HOTSPOT_POS = {
-      0.0f, 0.48f, 1.0f
+  private static final float[] GEMINI_CYAN_POS = {
+      0.00f, 0.38f, 0.72f, 1.00f
   };
-  private static final int[] METAL_ORB_RIM_COLORS = {
-      0xCCBFDBFE, 0x552563EB, 0x26061133, 0x3A1D4ED8, 0xCCBFDBFE
+  private static final int[] GEMINI_INDIGO_COLORS = {
+      0x9C5E7DFF, 0x563554E6, 0x00040C29
+  };
+  private static final float[] GEMINI_INDIGO_POS = {
+      0.00f, 0.50f, 1.00f
+  };
+  private static final int[] GEMINI_PRESS_COLORS = {
+      0x7A9AD8FF, 0x363B82F6, 0x00000000
+  };
+  private static final float[] GEMINI_PRESS_POS = {
+      0.00f, 0.52f, 1.00f
   };
   private static final PorterDuffColorFilter WHITE_ICON_FILTER =
       new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN);
@@ -68,17 +80,17 @@ public class DrgEffects {
   private static volatile WeakReference<EdgeLineView> activeEdgeView = new WeakReference<>(null);
   private static final Set<String> seenMsgKeys = Collections.synchronizedSet(new LinkedHashSet<>());
 
-  // ===== TILT / GYRO METALLIC LIGHT ENGINE =====
+  // ===== TILT / GYRO GEMINI AURORA ENGINE =====
   private static final Object tiltLock = new Object();
   private static SensorManager tiltSm;
   private static Sensor tiltSensor;
   private static boolean tiltUsingGravity = false;
   private static int tiltRefCount = 0;
-  private static volatile float targetTiltX = -0.22f;
-  private static volatile float targetTiltY = -0.25f;
+  private static volatile float targetTiltX = 0.0f;
+  private static volatile float targetTiltY = 0.0f;
   private static volatile boolean tiltHasReading = false;
-  private static float smoothTiltX = -0.22f;
-  private static float smoothTiltY = -0.25f;
+  private static float smoothTiltX = 0.0f;
+  private static float smoothTiltY = 0.0f;
   private static long lastTiltStepMs = 0L;
 
   private static final SensorEventListener tiltListener = new SensorEventListener() {
@@ -87,9 +99,9 @@ public class DrgEffects {
       if (e == null || e.values == null || e.values.length < 3) return;
       float gx = e.values[0];
       float gy = e.values[1];
-      float nx = Math.max(-1f, Math.min(1f, -gx / 5.5f));
-      float ny = Math.max(-1f, Math.min(1f, (gy - 5.2f) / 5.5f));
-      float k = tiltUsingGravity ? 0.32f : 0.16f;
+      float nx = Math.max(-1f, Math.min(1f, -gx / 4.8f));
+      float ny = Math.max(-1f, Math.min(1f, (gy - 5.2f) / 4.8f));
+      float k = tiltUsingGravity ? 0.34f : 0.18f;
       targetTiltX = targetTiltX + (nx - targetTiltX) * k;
       targetTiltY = targetTiltY + (ny - targetTiltY) * k;
       tiltHasReading = true;
@@ -135,8 +147,8 @@ public class DrgEffects {
     if (now - lastTiltStepMs < 12L) return;
     lastTiltStepMs = now;
     if (tiltHasReading) {
-      smoothTiltX += (targetTiltX - smoothTiltX) * 0.18f;
-      smoothTiltY += (targetTiltY - smoothTiltY) * 0.18f;
+      smoothTiltX += (targetTiltX - smoothTiltX) * 0.20f;
+      smoothTiltY += (targetTiltY - smoothTiltY) * 0.20f;
     } else {
       float p = (now % 5200L) / 5200f;
       smoothTiltX = (float) Math.sin(p * Math.PI * 2.0) * 0.35f;
@@ -145,21 +157,20 @@ public class DrgEffects {
   }
 
   private static final Paint rcFillP = new Paint(Paint.ANTI_ALIAS_FLAG);
-  private static final Paint rcBandP = new Paint(Paint.ANTI_ALIAS_FLAG);
-  private static final Paint rcSheenP = new Paint(Paint.ANTI_ALIAS_FLAG);
-  private static final Paint rcRimP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static final Paint rcAuroraP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static final Paint rcCyanP = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private static final Paint rcIndigoP = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final Paint rcPressP = new Paint(Paint.ANTI_ALIAS_FLAG);
   private static final Paint whiteLayerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-  private static final RectF rcRf = new RectF();
-  private static final Matrix rcMat = new Matrix();
+  private static final Paint whiteDirectPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
   static {
     rcFillP.setStyle(Paint.Style.FILL);
-    rcBandP.setStyle(Paint.Style.FILL);
-    rcSheenP.setStyle(Paint.Style.FILL);
-    rcRimP.setStyle(Paint.Style.STROKE);
-    rcRimP.setStrokeWidth(AndroidUtilities.dpf2(1.25f));
+    rcAuroraP.setStyle(Paint.Style.FILL);
+    rcCyanP.setStyle(Paint.Style.FILL);
+    rcIndigoP.setStyle(Paint.Style.FILL);
     rcPressP.setStyle(Paint.Style.FILL);
     whiteLayerPaint.setColorFilter(WHITE_ICON_FILTER);
+    whiteDirectPaint.setColorFilter(WHITE_ICON_FILTER);
   }
 
   // ===== 1. REAL-TIME MIC AMPLITUDE FEED -> PULSING PERIMETER CONTOURS =====
@@ -246,7 +257,7 @@ public class DrgEffects {
     }
   }
 
-  // ===== 2. CHAT INPUT BORDER + TILT-REACTIVE DARK-BLUE METALLIC BUTTONS =====
+  // ===== 2. CHAT INPUT BORDER + GEMINI LIVE TILT-REACTIVE AURORA BUTTONS =====
 
   private static void collectViews(View v, List<View> out) {
     if (v == null) return;
@@ -417,16 +428,42 @@ public class DrgEffects {
       fitScale = maxIconSize / maxDim;
     }
     float totalScale = scale * fitScale;
-    float halfLayer = Math.max(AndroidUtilities.dp(22), maxDim * totalScale * 0.65f + AndroidUtilities.dp(4));
+    int clampedAlpha = Math.max(0, Math.min(255, alphaInt));
 
-    int sc = saveWhiteLayer(c, orbCx, orbCy, halfLayer, alphaInt);
-    c.translate(orbCx, orbCy);
-    if (Math.abs(totalScale - 1f) > 0.005f) {
-      c.scale(totalScale, totalScale);
+    if (icon instanceof RLottieDrawable) {
+      // Bypass semi-transparent glass_defaultIcon filter on RLottieDrawable's internal Paint
+      whiteDirectPaint.setAlpha(clampedAlpha);
+      int sc = c.save();
+      c.translate(orbCx, orbCy);
+      if (Math.abs(totalScale - 1f) > 0.005f) {
+        c.scale(totalScale, totalScale);
+      }
+      c.translate(-drawB.exactCenterX(), -drawB.exactCenterY());
+      ((RLottieDrawable) icon).draw(c, whiteDirectPaint);
+      c.restoreToCount(sc);
+    } else {
+      // Force CrossOutDrawable (notify bell) to use pure opaque Color.WHITE instead of semi-transparent glass_defaultIcon
+      if (icon instanceof CrossOutDrawable) {
+        ((CrossOutDrawable) icon).setColorKey(-1);
+      }
+      ColorFilter prevCf = (Build.VERSION.SDK_INT >= 21) ? icon.getColorFilter() : null;
+      int prevA = icon.getAlpha();
+      icon.setColorFilter(WHITE_ICON_FILTER);
+      icon.setAlpha(255);
+
+      float halfLayer = Math.max(AndroidUtilities.dp(22), maxDim * totalScale * 0.65f + AndroidUtilities.dp(4));
+      int sc = saveWhiteLayer(c, orbCx, orbCy, halfLayer, clampedAlpha);
+      c.translate(orbCx, orbCy);
+      if (Math.abs(totalScale - 1f) > 0.005f) {
+        c.scale(totalScale, totalScale);
+      }
+      c.translate(-drawB.exactCenterX(), -drawB.exactCenterY());
+      icon.draw(c);
+      c.restoreToCount(sc);
+
+      icon.setAlpha(prevA);
+      icon.setColorFilter(prevCf);
     }
-    c.translate(-drawB.exactCenterX(), -drawB.exactCenterY());
-    icon.draw(c);
-    c.restoreToCount(sc);
 
     if (tempBounds) icon.setBounds(oldB);
     return true;
@@ -510,80 +547,90 @@ public class DrgEffects {
   }
 
   /**
-   * Renders a deep dark-blue anodized metallic circular button whose specular sheen,
-   * 3D light hotspot, and bevel rim track phone tilt angle in real time.
-   *
-   * @param parallaxX horizontal normalized position [-0.5..+0.5] so light glides naturally
-   *                  across a row of metallic buttons as you tilt the phone.
+   * Renders a borderless Gemini Live style circular aurora orb: deep obsidian void
+   * seamlessly dissolving into velvety cobalt, radiant sky-cyan, and indigo-blue waves
+   * that breathe organically and flow in real time with phone tilt and voice level.
    */
-  private static void drawMetallicBlueOrb(
+  private static void drawGeminiTiltOrb(
       Canvas c, float cx, float cy, float orbR, int alpha, float pressAnim, float parallaxX,
-      RectF tmpRf, Matrix tmpMat, Paint fillP, Paint bandP, Paint sheenP, Paint pressP, Paint rimP) {
+      Paint fillP, Paint auroraP, Paint cyanP, Paint indigoP, Paint pressP) {
     if (orbR <= 1f || alpha <= 1) return;
-    tmpRf.set(cx - orbR, cy - orbR, cx + orbR, cy + orbR);
 
     long now = SystemClock.uptimeMillis();
     stepTiltSmoothing(now);
-    float idlePhase = (now % 5600L) / 5600f;
-    float idleX = (float) Math.sin(idlePhase * Math.PI * 2.0) * 0.08f;
-    float idleY = (float) Math.cos(idlePhase * Math.PI * 2.0) * 0.06f;
 
-    float tx = Math.max(-1.15f, Math.min(1.15f, smoothTiltX + idleX + parallaxX * 0.22f));
-    float ty = Math.max(-1.15f, Math.min(1.15f, smoothTiltY + idleY));
+    float t1 = ((now % 4200L) / 4200f) * 6.2831853f + parallaxX * 1.75f;
+    float t2 = ((now % 6700L) / 6700f) * 6.2831853f - parallaxX * 1.25f;
+    float t3 = ((now % 3100L) / 3100f) * 6.2831853f + parallaxX * 2.10f;
+    float breath = (float) Math.sin(t3);
+    float voiceBoost = (now - lastMicMs < 380L) ? Math.min(1f, micLevel * 1.2f) : 0f;
 
-    // 1. Deep dark anodized sapphire-blue metallic base gradient tilted with phone angle
-    float baseShift = (tx * 0.62f + ty * 0.38f) * orbR * 0.85f;
-    LinearGradient baseGrad = new LinearGradient(
-        tmpRf.left - orbR * 0.35f + baseShift, tmpRf.top - orbR * 0.25f,
-        tmpRf.right + orbR * 0.35f + baseShift, tmpRf.bottom + orbR * 0.25f,
-        METAL_ORB_BASE_COLORS, METAL_ORB_BASE_POS, Shader.TileMode.CLAMP
-    );
-    float baseRot = -24f + tx * 34f - ty * 22f;
-    tmpMat.setRotate(baseRot, cx, cy);
-    baseGrad.setLocalMatrix(tmpMat);
-    fillP.setShader(baseGrad);
+    float waveX = (float) (Math.sin(t1) * 0.24 + Math.cos(t2) * 0.14);
+    float waveY = (float) (Math.cos(t1) * 0.16 + Math.sin(t2) * 0.12);
+    float dirX = smoothTiltX * 0.95f + waveX;
+    float dirY = smoothTiltY * 0.90f + 0.38f + waveY;
+
+    float mag = (float) Math.hypot(dirX, dirY);
+    float angle = (mag > 0.001f) ? (float) Math.atan2(dirY, dirX) : 1.5707963f;
+    float ux = (float) Math.cos(angle);
+    float uy = (float) Math.sin(angle);
+    float strength = Math.max(0.38f, Math.min(1.0f, mag * 0.85f));
+
+    // 1. Deep obsidian void smoothly melting into rich Gemini sapphire/cobalt blue
+    float span = orbR * 1.08f;
+    fillP.setShader(new LinearGradient(
+        cx - ux * span, cy - uy * span,
+        cx + ux * span, cy + uy * span,
+        GEMINI_BASE_COLORS, GEMINI_BASE_POS, Shader.TileMode.CLAMP
+    ));
     fillP.setAlpha(alpha);
     c.drawCircle(cx, cy, orbR, fillP);
 
-    // 2. Sharp brushed-metal specular sheen band sweeping across surface with tilt
-    float sheenShift = (tx * 0.82f + ty * 0.52f) * orbR * 1.48f;
-    LinearGradient bandGrad = new LinearGradient(
-        cx - orbR * 1.35f + sheenShift, cy - orbR * 1.15f,
-        cx + orbR * 1.35f + sheenShift, cy + orbR * 1.15f,
-        METAL_ORB_SHEEN_COLORS, METAL_ORB_SHEEN_POS, Shader.TileMode.CLAMP
-    );
-    float sheenRot = -32f + tx * 24f - ty * 16f;
-    tmpMat.setRotate(sheenRot, cx, cy);
-    bandGrad.setLocalMatrix(tmpMat);
-    bandP.setShader(bandGrad);
-    bandP.setAlpha(alpha);
-    c.drawCircle(cx, cy, orbR, bandP);
-
-    // 3. Convex spherical specular hotspot tracking the light angle
-    float hotX = cx + tx * orbR * 0.52f - orbR * 0.14f;
-    float hotY = cy + ty * orbR * 0.52f - orbR * 0.20f;
-    sheenP.setShader(new RadialGradient(
-        hotX, hotY, Math.max(1f, orbR * 0.98f),
-        METAL_ORB_HOTSPOT_COLORS, METAL_ORB_HOTSPOT_POS, Shader.TileMode.CLAMP
+    // 2. Primary fluid Gemini cobalt aurora cloud pooled along the tilted hemisphere
+    float aurDist = orbR * (0.48f * strength);
+    float aurRad = Math.max(1f, orbR * (1.16f + breath * 0.12f + voiceBoost * 0.22f + pressAnim * 0.15f));
+    auroraP.setShader(new RadialGradient(
+        cx + ux * aurDist, cy + uy * aurDist, aurRad,
+        GEMINI_AURORA_COLORS, GEMINI_AURORA_POS, Shader.TileMode.CLAMP
     ));
-    sheenP.setAlpha(alpha);
-    c.drawCircle(cx, cy, orbR, sheenP);
+    auroraP.setAlpha(alpha);
+    c.drawCircle(cx, cy, orbR, auroraP);
 
-    // 4. Tactile press specular flash
+    // 3. Soft radiant sky-cyan Gemini energy crest undulating along the glowing arc
+    float crestAngle = angle + (float) Math.sin(t2) * 0.58f + smoothTiltX * 0.25f;
+    float crestDist = orbR * (0.64f + 0.08f * breath);
+    float crestRad = Math.max(1f, orbR * (0.94f + breath * 0.12f + voiceBoost * 0.26f + pressAnim * 0.14f));
+    cyanP.setShader(new RadialGradient(
+        cx + (float) Math.cos(crestAngle) * crestDist,
+        cy + (float) Math.sin(crestAngle) * crestDist,
+        crestRad,
+        GEMINI_CYAN_COLORS, GEMINI_CYAN_POS, Shader.TileMode.CLAMP
+    ));
+    cyanP.setAlpha(alpha);
+    c.drawCircle(cx, cy, orbR, cyanP);
+
+    // 4. Counter-drifting indigo-blue voice ripple for organic living Gemini Live depth
+    float indAngle = angle - 0.85f + (float) Math.cos(t1) * 0.52f;
+    float indDist = orbR * (0.58f - 0.06f * breath);
+    float indRad = Math.max(1f, orbR * (0.88f - breath * 0.08f + voiceBoost * 0.18f));
+    indigoP.setShader(new RadialGradient(
+        cx + (float) Math.cos(indAngle) * indDist,
+        cy + (float) Math.sin(indAngle) * indDist,
+        indRad,
+        GEMINI_INDIGO_COLORS, GEMINI_INDIGO_POS, Shader.TileMode.CLAMP
+    ));
+    indigoP.setAlpha(alpha);
+    c.drawCircle(cx, cy, orbR, indigoP);
+
+    // 5. Silky tactile energy bloom on press (no harsh flash, no button contour)
     if (pressAnim > 0.01f) {
-      pressP.setColor(0xFFBFDBFE);
-      pressP.setAlpha(Math.round(72f * pressAnim * (alpha / 255f)));
+      pressP.setShader(new RadialGradient(
+          cx, cy, Math.max(1f, orbR * 1.15f),
+          GEMINI_PRESS_COLORS, GEMINI_PRESS_POS, Shader.TileMode.CLAMP
+      ));
+      pressP.setAlpha(Math.round(alpha * pressAnim));
       c.drawCircle(cx, cy, orbR, pressP);
     }
-
-    // 5. Metallic bevel rim highlight orbiting around the edge with phone tilt
-    float rimAngle = (float) Math.toDegrees(Math.atan2(ty - 0.35f, tx - 0.35f));
-    SweepGradient rimGrad = new SweepGradient(cx, cy, METAL_ORB_RIM_COLORS, null);
-    tmpMat.setRotate(rimAngle, cx, cy);
-    rimGrad.setLocalMatrix(tmpMat);
-    rimP.setShader(rimGrad);
-    rimP.setAlpha(alpha);
-    c.drawCircle(cx, cy, orbR - rimP.getStrokeWidth() * 0.45f, rimP);
   }
 
   private static void drawWhiteDrawableInPlace(Canvas c, Drawable d, int alpha) {
@@ -603,7 +650,7 @@ public class DrgEffects {
       lastRecordCircleDrawMs = SystemClock.uptimeMillis();
     }
     int alpha = Math.round(255f * rcAlpha * Math.max(0f, 1f - seekProg * 4f));
-    drawMetallicBlueOrb(c, cx, cy, rad, alpha, 0f, 0.35f, rcRf, rcMat, rcFillP, rcBandP, rcSheenP, rcPressP, rcRimP);
+    drawGeminiTiltOrb(c, cx, cy, rad, alpha, 0f, 0.35f, rcFillP, rcAuroraP, rcCyanP, rcIndigoP, rcPressP);
     Drawable activeMode = isVid ? (camD != null ? camD : micD) : micD;
     if (sendProg < 0.99f) {
       drawWhiteDrawableInPlace(c, activeMode, Math.round(alpha * (1f - sendProg)));
@@ -617,14 +664,12 @@ public class DrgEffects {
     private final ViewGroup enterView;
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint orbFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint orbBandPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint orbSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint orbRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint orbAuroraPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint orbCyanPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint orbIndigoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint orbPressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rf = new RectF();
-    private final RectF orbRf = new RectF();
     private final Matrix mat = new Matrix();
-    private final Matrix orbMat = new Matrix();
     private final int[] myLoc = new int[2], boxLoc = new int[2], btnLoc = new int[2];
     private final List<View> tmpViews = new ArrayList<>(64);
     private final WeakHashMap<View, Float> pressMap = new WeakHashMap<>();
@@ -640,10 +685,9 @@ public class DrgEffects {
       rimPaint.setStyle(Paint.Style.STROKE);
       rimPaint.setStrokeWidth(AndroidUtilities.dpf2(2.3f));
       orbFillPaint.setStyle(Paint.Style.FILL);
-      orbBandPaint.setStyle(Paint.Style.FILL);
-      orbSheenPaint.setStyle(Paint.Style.FILL);
-      orbRimPaint.setStyle(Paint.Style.STROKE);
-      orbRimPaint.setStrokeWidth(AndroidUtilities.dpf2(1.15f));
+      orbAuroraPaint.setStyle(Paint.Style.FILL);
+      orbCyanPaint.setStyle(Paint.Style.FILL);
+      orbIndigoPaint.setStyle(Paint.Style.FILL);
       orbPressPaint.setStyle(Paint.Style.FILL);
     }
 
@@ -841,8 +885,8 @@ public class DrgEffects {
 
           if (orbR > AndroidUtilities.dp(6) && btnAlpha > 0.04f) {
             int aInt = Math.round(255f * btnAlpha);
-            drawMetallicBlueOrb(c, mainOrbCx, mainOrbCy, orbR, aInt, pAnim, 0.5f,
-                orbRf, orbMat, orbFillPaint, orbBandPaint, orbSheenPaint, orbPressPaint, orbRimPaint);
+            drawGeminiTiltOrb(c, mainOrbCx, mainOrbCy, orbR, aInt, pAnim, 0.5f,
+                orbFillPaint, orbAuroraPaint, orbCyanPaint, orbIndigoPaint, orbPressPaint);
 
             boolean hasText = cachedEt.getText() != null && cachedEt.getText().length() > 0;
             if (hasText) {
@@ -910,8 +954,8 @@ public class DrgEffects {
 
           int aInt = Math.round(255f * effAlpha);
           float normX = (bw > 0) ? ((vCx - x) / (float) bw - 0.5f) : 0f;
-          drawMetallicBlueOrb(c, vCx, btnCy, orbR, aInt, pAnim, normX,
-              orbRf, orbMat, orbFillPaint, orbBandPaint, orbSheenPaint, orbPressPaint, orbRimPaint);
+          drawGeminiTiltOrb(c, vCx, btnCy, orbR, aInt, pAnim, normX,
+              orbFillPaint, orbAuroraPaint, orbCyanPaint, orbIndigoPaint, orbPressPaint);
 
           drawSingleIconWhite(c, icon, vCx, btnCy, effScale * (1f - 0.04f * pAnim), orbR * 1.60f, aInt);
         }
