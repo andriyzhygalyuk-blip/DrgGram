@@ -21,6 +21,7 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.ChatActivityEnterViewAnimatedIconView;
 import org.telegram.ui.Components.CrossOutDrawable;
 import org.telegram.ui.Components.RLottieDrawable;
@@ -72,6 +73,7 @@ public class DrgEffects {
   private static volatile float micLevel = 0f;
   private static volatile long lastMicMs = 0L;
   private static volatile long lastRecordCircleDrawMs = 0L;
+  private static volatile long lastSendButtonDrawMs = 0L;
   private static volatile long lastMsgGlowMs = 0L;
   private static volatile long lastOutTriggerMs = 0L;
   private static volatile long lastVoiceWakeMs = 0L;
@@ -333,7 +335,7 @@ public class DrgEffects {
       collectViews(rootVg, all);
       ViewGroup enterView = null;
       for (View v : all) {
-        if (v instanceof ViewGroup && isClassOrSuper(v.getClass(), "ChatActivityEnterView")) {
+        if (v instanceof ChatActivityEnterView) {
           enterView = (ViewGroup) v;
           break;
         }
@@ -746,6 +748,9 @@ public class DrgEffects {
    */
   public static void drawSendButtonOrb(Canvas c, RectF rect, float radius, View hostView) {
     if (c == null || rect == null || rect.width() <= 1f || rect.height() <= 1f) return;
+    if (hostView != null && hostView.getVisibility() == View.VISIBLE && hostView.getAlpha() > 0.02f) {
+      lastSendButtonDrawMs = SystemClock.uptimeMillis();
+    }
     float cx = rect.centerX();
     float cy = rect.centerY();
     float orbR = Math.max(rect.width(), rect.height()) * 0.54f;
@@ -915,6 +920,12 @@ public class DrgEffects {
     private void resolveRecordPanels() {
       if (recordPanelsResolved || enterView == null) return;
       recordPanelsResolved = true;
+      if (enterView instanceof ChatActivityEnterView) {
+        try {
+          View rap = ((ChatActivityEnterView) enterView).recordedAudioPanel;
+          if (rap != null) cachedRecordedAudioPanel = rap;
+        } catch (Throwable ignored) {}
+      }
       Class<?> cls = enterView.getClass();
       while (cls != null && cls != Object.class) {
         if (cachedRecordPanel == null) {
@@ -975,7 +986,7 @@ public class DrgEffects {
     private boolean isAnySendButtonVisible(List<View> all) {
       for (int i = 0; i < all.size(); i++) {
         View v = all.get(i);
-        if (v != null && isClassOrSuper(v.getClass(), "SendButton") && getEffectiveAlpha(v, enterView) > 0.02f) {
+        if (v instanceof ChatActivityEnterView.SendButton && getEffectiveAlpha(v, enterView) > 0.01f) {
           return true;
         }
       }
@@ -991,7 +1002,7 @@ public class DrgEffects {
         View v = all.get(i);
         if (v == this || v == enterView || v == cachedBox) continue;
         if (isInsideRecordPanel(v)) continue;
-        if (isClassOrSuper(v.getClass(), "SendButton")) continue;
+        if (v instanceof ChatActivityEnterView.SendButton) continue;
         if (!isEffectivelyVisible(v, enterView)) continue;
         int vw = v.getWidth(), vh = v.getHeight();
         if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(64) || vh > AndroidUtilities.dp(64)) continue;
@@ -1066,8 +1077,8 @@ public class DrgEffects {
       float mainOrbCy = (bh <= AndroidUtilities.dp(56)) ? rf.centerY() : (rf.bottom - AndroidUtilities.dp(22));
       float mainBaseR = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f - AndroidUtilities.dpf2(1.8f)) : AndroidUtilities.dp(20);
 
-      // 1. Primary right button (voice / video); SendButton renders its Gemini orb natively inside SendButton.onDraw
-      boolean sendBtnActive = isAnySendButtonVisible(tmpViews);
+      // 1. Primary right button (voice / video); SendButton & edit doneButton render their Gemini orb natively inside SendButton.onDraw
+      boolean sendBtnActive = isAnySendButtonVisible(tmpViews) || (now - lastSendButtonDrawMs) < 40L;
       if (!rcDrawing && !sendBtnActive) {
         rightBtn = findRightActionButton(tmpViews, x + bw, y + bh, bh);
         if (rightBtn != null) {
