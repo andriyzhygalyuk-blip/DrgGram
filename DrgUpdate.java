@@ -3,6 +3,7 @@ package org.telegram.messenger;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.os.Build;
@@ -26,24 +27,36 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Native in-app GitHub Releases updater for DrgGram.
- * Scans andriyzhygalyuk-blip/DrgGram releases for any non-draft release whose title, tag,
- * or APK asset filename contains "ProReady", then drives Telegram's native UpdateLayout
- * bottom bar to download and install that APK directly from GitHub.
+ * - Scans GitHub Releases immediately on cold launch AND automatically every 5 minutes in the background.
+ * - Picks any non-draft release whose title, tag, or APK asset contains "ProReady" and differs from the
+ *   already-installed build/release, so the button disappears automatically right after updating.
  */
 public class DrgUpdate {
   // Stamped automatically by patch.py from GitHub Actions RUN_NO
-  public static final int CURRENT_BUILD_NO = 286;
+  public static final int CURRENT_BUILD_NO = 288;
 
   private static final String RELEASES_API =
       "https://api.github.com/repos/andriyzhygalyuk-blip/DrgGram/releases?per_page=30";
-  private static final long CHECK_COOLDOWN_MS = 20_000L;
+  private static final String PREF_NAME = "drg_global";
+  private static final String KEY_PENDING_REL = "drg_upd_pending_rel";
+  private static final String KEY_PENDING_TIME = "drg_upd_pending_time";
+  private static final String KEY_INSTALLED_REL = "drg_upd_installed_rel";
+
+  private static final long PERIODIC_INTERVAL_MS = 300_000L; // 5 minutes
+  private static final long RESUME_COOLDOWN_MS = 60_000L;    // 1 minute on resume
+
+  private static final Pattern TAG_DOT_NUM = Pattern.compile("\\.(\\d+)$");
+  private static final Pattern BUILD_NUM_PAT = Pattern.compile("(?i)\\bbuild\\s*#?\\s*(\\d+)\\b");
 
   private static final AtomicBoolean checking = new AtomicBoolean(false);
   private static final AtomicBoolean downloading = new AtomicBoolean(false);
   private static final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+  private static final AtomicBoolean periodicStarted = new AtomicBoolean(false);
 
   private static volatile long lastSuccessCheckMs = 0L;
   private static volatile long targetRelId = 0L;
@@ -51,6 +64,51 @@ public class DrgUpdate {
   private static volatile String targetApkUrl = "";
   private static volatile long targetApkSize = 0L;
   private static volatile float downloadProgress = 0f;
+
+  private static final Runnable periodicRunner = new Runnable() {
+    @Override
+    public void run() {
+      try {
+        checkNow(LaunchActivity.instance, true);
+      } catch (Throwable ignored) {}
+      DrgPluginManager.H.postDelayed(this, PERIODIC_INTERVAL_MS);
+    }
+  };
+
+  private static SharedPreferences prefs() {
+    Context ctx = ApplicationLoader.applicationContext;
+    return (ctx != null) ? ctx.getSharedPreferences(PREF_NAME, 0) : null;
+  }
+
+  private static long getAppLastUpdateTime() {
+    try {
+      Context ctx = ApplicationLoader.applicationContext;
+      if (ctx != null) {
+        PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+        return pi.lastUpdateTime;
+      }
+    } catch (Throwable ignored) {}
+    return 0L;
+  }
+
+  private static void reconcileInstalledRelease() {
+    try {
+      SharedPreferences sp = prefs();
+      if (sp == null) return;
+      long pendingRel = sp.getLong(KEY_PENDING_REL, 0L);
+      long pendingTime = sp.getLong(KEY_PENDING_TIME, 0L);
+      if (pendingRel > 0L && pendingTime > 0L) {
+        long curTime = getAppLastUpdateTime();
+        if (curTime > pendingTime) {
+          sp.edit()
+              .putLong(KEY_INSTALLED_REL, pendingRel)
+              .remove(KEY_PENDING_REL)
+              .remove(KEY_PENDING_TIME)
+              .apply();
+        }
+      }
+    } catch (Throwable ignored) {}
+  }
 
   public static int getCurrentBuildNo() {
     if (CURRENT_BUILD_NO > 1) return CURRENT_BUILD_NO;
@@ -136,8 +194,42 @@ public class DrgUpdate {
     } catch (Throwable ignored) {}
   }
 
+  private static int extractBuildNo(String tag, String name) {
+    if (tag != null) {
+      Matcher m = TAG_DOT_NUM.matcher(tag.trim());
+      if (m.find()) {
+        try { return Integer.parseInt(m.group(1)); } catch (Throwable ignored) {}
+      }
+    }
+    if (name != null) {
+      Matcher m = BUILD_NUM_PAT.matcher(name);
+      if (m.find()) {
+        try { return Integer.parseInt(m.group(1)); } catch (Throwable ignored) {}
+      }
+    }
+    if (tag != null) {
+      Matcher m = BUILD_NUM_PAT.matcher(tag);
+      if (m.find()) {
+        try { return Integer.parseInt(m.group(1)); } catch (Throwable ignored) {}
+      }
+    }
+    return 0;
+  }
+
   private static boolean hasProReadyWord(String s) {
     return s != null && s.toLowerCase(Locale.US).contains("proready");
+  }
+
+  private static boolean isAlreadyInstalledRelease(long rid, int relBuildNo) {
+    int curBuild = getCurrentBuildNo();
+    if (relBuildNo > 0 && curBuild > 0 && relBuildNo == curBuild) {
+      return true;
+    }
+    SharedPreferences sp = prefs();
+    if (sp != null && rid > 0L && sp.getLong(KEY_INSTALLED_REL, 0L) == rid) {
+      return true;
+    }
+    return false;
   }
 
   private static void notifyUiUpdateAvailable() {
@@ -158,17 +250,32 @@ public class DrgUpdate {
     });
   }
 
+  public static void startPeriodicScanner() {
+    if (periodicStarted.compareAndSet(false, true)) {
+      DrgPluginManager.H.removeCallbacks(periodicRunner);
+      DrgPluginManager.H.postDelayed(periodicRunner, PERIODIC_INTERVAL_MS);
+    }
+  }
+
   public static void checkOnLaunch(final Activity activity, final boolean force) {
+    startPeriodicScanner();
+    reconcileInstalledRelease();
+    boolean coldStart = (lastSuccessCheckMs == 0L);
     long now = SystemClock.uptimeMillis();
-    if (!force && lastSuccessCheckMs > 0 && (now - lastSuccessCheckMs) < CHECK_COOLDOWN_MS) {
+    if (!force && !coldStart && (now - lastSuccessCheckMs) < RESUME_COOLDOWN_MS) {
       if (hasUpdate()) notifyUiUpdateAvailable();
       return;
     }
+    checkNow(activity, force || coldStart);
+  }
+
+  private static void checkNow(final Activity activity, final boolean force) {
     if (!checking.compareAndSet(false, true)) return;
 
     new Thread(() -> {
       HttpURLConnection con = null;
       try {
+        reconcileInstalledRelease();
         con = (HttpURLConnection) new URL(RELEASES_API).openConnection();
         con.setConnectTimeout(9000);
         con.setReadTimeout(10000);
@@ -191,7 +298,7 @@ public class DrgUpdate {
         String chosenUrl = "";
         long chosenSize = 0L;
 
-        // GitHub returns releases newest-first; pick the first non-draft release marked with ProReady
+        // GitHub returns newest releases first; pick the newest non-draft release marked with ProReady
         for (int i = 0; i < arr.length(); i++) {
           JSONObject rel = arr.optJSONObject(i);
           if (rel == null || rel.optBoolean("draft", false)) continue;
@@ -221,6 +328,12 @@ public class DrgUpdate {
           }
 
           if (!apkUrl.isEmpty() && rid > 0L) {
+            int relBuildNo = extractBuildNo(tag, name);
+            if (isAlreadyInstalledRelease(rid, relBuildNo)) {
+              // User is already running this ProReady build -> no update needed
+              chosenRelId = 0L;
+              break;
+            }
             chosenRelId = rid;
             chosenTitle = name.isEmpty() ? tag : name;
             chosenUrl = apkUrl;
@@ -382,6 +495,13 @@ public class DrgUpdate {
       if (ApplicationLoader.applicationLoaderInstance != null &&
           !ApplicationLoader.applicationLoaderInstance.checkApkInstallPermissions(act)) {
         return;
+      }
+      SharedPreferences sp = prefs();
+      if (sp != null && targetRelId > 0L) {
+        sp.edit()
+            .putLong(KEY_PENDING_REL, targetRelId)
+            .putLong(KEY_PENDING_TIME, getAppLastUpdateTime())
+            .commit();
       }
       Intent intent = new Intent(Intent.ACTION_VIEW);
       intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);

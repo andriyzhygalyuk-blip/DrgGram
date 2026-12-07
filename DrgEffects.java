@@ -650,8 +650,22 @@ public class DrgEffects {
     releaseTiltSensor();
   }
 
+  private static final int[] GEMINI_BG_BASE_COLORS = {
+      0xFF010207, 0xFF020612, 0xFF050F2B, 0xFF091B4A, 0xFF0E296B
+  };
+  private static final int[] GEMINI_BG_AURORA_COLORS = {
+      0xB012388A, 0x780B2461, 0x3506143A, 0x0001030A
+  };
+  private static final int[] GEMINI_BG_CREST_COLORS = {
+      0x8C1E4ED8, 0x55123494, 0x22081A52, 0x0001040D
+  };
+  private static final int[] GEMINI_BG_INDIGO_COLORS = {
+      0x781B2C7A, 0x420D1A52, 0x0001030A
+  };
+  private static final Path sendClipPath = new Path();
+
   /**
-   * Renders a full-screen tilt-reactive Gemini Live smoke aurora backdrop matching the input buttons.
+   * Renders a deep dark-navy tilt-reactive Gemini smoke backdrop for full-screen overlays.
    */
   public static void drawGeminiBackdrop(Canvas c, int w, int h) {
     if (c == null || w <= 0 || h <= 0) return;
@@ -679,51 +693,75 @@ public class DrgEffects {
     float uy = (float) Math.sin(angle);
     float strength = Math.max(0.40f, Math.min(1.0f, mag * 0.85f));
 
-    // 1. Deep obsidian void smoothly melting into Gemini sapphire/cobalt blue
+    // 1. Deep obsidian void smoothly melting into dark midnight navy
     float span = Math.max(w, h) * 0.78f;
     rcFillP.setShader(new LinearGradient(
         cx - ux * span, cy - uy * span,
         cx + ux * span, cy + uy * span,
-        GEMINI_BASE_COLORS, GEMINI_BASE_POS, Shader.TileMode.CLAMP
+        GEMINI_BG_BASE_COLORS, GEMINI_BASE_POS, Shader.TileMode.CLAMP
     ));
     rcFillP.setAlpha(255);
     c.drawRect(0, 0, w, h, rcFillP);
 
-    // 2. Broad fluid cobalt aurora plume
+    // 2. Deep sapphire aurora smoke plume
     float aurAngle = angle + (float) Math.sin(t1 * 0.7f) * 0.24f;
     float aurDist = R * (0.45f * strength);
     rcAuroraP.setShader(new RadialGradient(
         cx + (float) Math.cos(aurAngle) * aurDist,
         cy + (float) Math.sin(aurAngle) * aurDist,
         Math.max(1f, R * (1.18f + breath * 0.12f)),
-        GEMINI_AURORA_COLORS, GEMINI_AURORA_POS, Shader.TileMode.CLAMP
+        GEMINI_BG_AURORA_COLORS, GEMINI_AURORA_POS, Shader.TileMode.CLAMP
     ));
-    rcAuroraP.setAlpha(235);
+    rcAuroraP.setAlpha(220);
     c.drawRect(0, 0, w, h, rcAuroraP);
 
-    // 3. Radiant sky-cyan Gemini smoke crest
+    // 3. Subtle dark royal-cobalt Gemini smoke crest
     float crestAngle = angle + (float) Math.sin(t2) * 0.62f + smoothTiltX * 0.25f;
     float crestDist = R * (0.60f + 0.08f * breath);
     rcCyanP.setShader(new RadialGradient(
         cx + (float) Math.cos(crestAngle) * crestDist,
         cy + (float) Math.sin(crestAngle) * crestDist,
         Math.max(1f, R * (0.98f + breath * 0.12f)),
-        GEMINI_CYAN_COLORS, GEMINI_CYAN_POS, Shader.TileMode.CLAMP
+        GEMINI_BG_CREST_COLORS, GEMINI_CYAN_POS, Shader.TileMode.CLAMP
     ));
-    rcCyanP.setAlpha(215);
+    rcCyanP.setAlpha(185);
     c.drawRect(0, 0, w, h, rcCyanP);
 
-    // 4. Counter-drifting indigo smoke ripple
+    // 4. Deep midnight-indigo counter-drifting ripple
     float indAngle = angle - 0.88f + (float) Math.cos(t1) * 0.55f;
     float indDist = R * (0.55f - 0.07f * breath);
     rcIndigoP.setShader(new RadialGradient(
         cx + (float) Math.cos(indAngle) * indDist,
         cy + (float) Math.sin(indAngle) * indDist,
         Math.max(1f, R * (0.92f - breath * 0.08f)),
-        GEMINI_INDIGO_COLORS, GEMINI_INDIGO_POS, Shader.TileMode.CLAMP
+        GEMINI_BG_INDIGO_COLORS, GEMINI_INDIGO_POS, Shader.TileMode.CLAMP
     ));
-    rcIndigoP.setAlpha(210);
+    rcIndigoP.setAlpha(190);
     c.drawRect(0, 0, w, h, rcIndigoP);
+  }
+
+  /**
+   * Called directly from ChatActivityEnterView.SendButton.onDraw to render the exact same
+   * animated Gemini Live tilt-reactive smoke orb natively inside the Send button's backgroundRect.
+   */
+  public static void drawSendButtonOrb(Canvas c, RectF rect, float radius, View hostView) {
+    if (c == null || rect == null || rect.width() <= 1f || rect.height() <= 1f) return;
+    float cx = rect.centerX();
+    float cy = rect.centerY();
+    float orbR = Math.max(rect.width(), rect.height()) * 0.54f;
+    float pressAnim = (hostView != null && hostView.isPressed()) ? 0.85f : 0f;
+
+    sendClipPath.reset();
+    sendClipPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
+    int sc = c.save();
+    c.clipPath(sendClipPath);
+    drawGeminiTiltOrb(c, cx, cy, orbR, 255, pressAnim, 7.13f,
+        rcFillP, rcAuroraP, rcCyanP, rcIndigoP, rcPressP);
+    c.restoreToCount(sc);
+
+    if (hostView != null && hostView.isAttachedToWindow() && hostView.getVisibility() == View.VISIBLE && hostView.getAlpha() > 0.01f) {
+      hostView.postInvalidateDelayed(16L);
+    }
   }
 
   private static void drawWhiteDrawableInPlace(Canvas c, Drawable d, int alpha) {
@@ -934,56 +972,43 @@ public class DrgEffects {
       return p;
     }
 
+    private boolean isAnySendButtonVisible(List<View> all) {
+      for (int i = 0; i < all.size(); i++) {
+        View v = all.get(i);
+        if (v != null && isClassOrSuper(v.getClass(), "SendButton") && getEffectiveAlpha(v, enterView) > 0.02f) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     private View findRightActionButton(List<View> all, float boxRight, float boxBottom, float boxH) {
       float zoneLeft = boxRight - Math.max(boxH, AndroidUtilities.dp(52)) - AndroidUtilities.dp(6);
       float zoneTop = boxBottom - Math.max(boxH, AndroidUtilities.dp(54)) - AndroidUtilities.dp(6);
-      View bestSend = null;
-      float bestSendAlpha = 0f;
-      View bestOther = null;
-      float bestOtherRight = -1f;
+      View best = null;
+      float bestRight = -1f;
       for (int i = 0; i < all.size(); i++) {
         View v = all.get(i);
         if (v == this || v == enterView || v == cachedBox) continue;
         if (isInsideRecordPanel(v)) continue;
-        float ea = getEffectiveAlpha(v, enterView);
-        float es = getEffectiveScale(v, enterView);
-        if (ea < 0.008f || es < 0.008f) continue;
-
-        boolean isSend = isClassOrSuper(v.getClass(), "SendButton");
+        if (isClassOrSuper(v.getClass(), "SendButton")) continue;
+        if (!isEffectivelyVisible(v, enterView)) continue;
         int vw = v.getWidth(), vh = v.getHeight();
-        if (isSend) {
-          if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(136) || vh > AndroidUtilities.dp(68)) continue;
-        } else {
-          if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(64) || vh > AndroidUtilities.dp(64)) continue;
-          if (Math.abs(vw - vh) > AndroidUtilities.dp(12)) continue;
-        }
+        if (vw < AndroidUtilities.dp(30) || vh < AndroidUtilities.dp(30) || vw > AndroidUtilities.dp(64) || vh > AndroidUtilities.dp(64)) continue;
+        if (Math.abs(vw - vh) > AndroidUtilities.dp(12)) continue;
         v.getLocationInWindow(btnLoc);
         float vx = btnLoc[0] - myLoc[0];
         float vy = btnLoc[1] - myLoc[1];
-        float vRight = vx + vw;
+        float vCx = vx + vw * 0.5f;
         float vCy = vy + vh * 0.5f;
-        if (vCy < zoneTop || vCy > boxBottom + AndroidUtilities.dp(6)) continue;
-        if (vRight > boxRight + AndroidUtilities.dp(12)) continue;
-
-        if (isSend) {
-          if (vRight >= zoneLeft && ea > bestSendAlpha) {
-            bestSendAlpha = ea;
-            bestSend = v;
-          }
-        } else {
-          float vCx = vx + vw * 0.5f;
-          if (vCx >= zoneLeft) {
-            if (vRight > bestOtherRight || (bestOther != null && vRight == bestOtherRight && vw < bestOther.getWidth())) {
-              bestOtherRight = vRight;
-              bestOther = v;
-            }
+        if (vCx >= zoneLeft && vx + vw <= boxRight + AndroidUtilities.dp(10) && vCy >= zoneTop && vCy <= boxBottom + AndroidUtilities.dp(6)) {
+          if (vx + vw > bestRight || (best != null && vx + vw == bestRight && vw < best.getWidth())) {
+            bestRight = vx + vw;
+            best = v;
           }
         }
       }
-      if (bestSend != null && (bestOther == null || bestSendAlpha >= getEffectiveAlpha(bestOther, enterView) * 0.5f)) {
-        return bestSend;
-      }
-      return bestOther != null ? bestOther : bestSend;
+      return best;
     }
 
     @Override
@@ -1037,35 +1062,26 @@ public class DrgEffects {
       collectViews(enterView, tmpViews);
 
       View rightBtn = null;
-      float mainOrbCx = -1000f, mainOrbCy = -1000f;
-      float mainBaseR = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f - AndroidUtilities.dpf2(0.8f)) : AndroidUtilities.dp(21);
+      float mainOrbCx = (bh <= AndroidUtilities.dp(56)) ? (rf.right - rf.height() * 0.5f) : (rf.right - AndroidUtilities.dp(22));
+      float mainOrbCy = (bh <= AndroidUtilities.dp(56)) ? rf.centerY() : (rf.bottom - AndroidUtilities.dp(22));
+      float mainBaseR = (bh <= AndroidUtilities.dp(56)) ? (rf.height() * 0.5f - AndroidUtilities.dpf2(1.8f)) : AndroidUtilities.dp(20);
 
-      // 1. Primary right button (voice / video / send)
-      if (!rcDrawing) {
+      // 1. Primary right button (voice / video); SendButton renders its Gemini orb natively inside SendButton.onDraw
+      boolean sendBtnActive = isAnySendButtonVisible(tmpViews);
+      if (!rcDrawing && !sendBtnActive) {
         rightBtn = findRightActionButton(tmpViews, x + bw, y + bh, bh);
         if (rightBtn != null) {
-          boolean isSendBtn = isClassOrSuper(rightBtn.getClass(), "SendButton");
           float btnScale = getEffectiveScale(rightBtn, enterView);
           float btnAlpha = getEffectiveAlpha(rightBtn, enterView);
           float pAnim = updatePressAnim(rightBtn);
-          float orbR = mainBaseR * Math.max(btnScale, isSendBtn ? 0.55f : btnScale) * (1f - 0.055f * pAnim);
-          mainOrbCx = (bh <= AndroidUtilities.dp(56)) ? (rf.right - rf.height() * 0.5f) : (rf.right - AndroidUtilities.dp(22));
-          mainOrbCy = (bh <= AndroidUtilities.dp(56)) ? rf.centerY() : (rf.bottom - AndroidUtilities.dp(22));
+          float orbR = mainBaseR * btnScale * (1f - 0.055f * pAnim);
 
           if (orbR > AndroidUtilities.dp(4) && btnAlpha > 0.008f) {
             int aInt = Math.round(255f * btnAlpha);
-            // Keep a consistent seed across mic <-> send swap so the right orb stays visually continuous
             drawGeminiTiltOrb(c, mainOrbCx, mainOrbCy, orbR, aInt, pAnim, 6.41f,
                 orbFillPaint, orbAuroraPaint, orbCyanPaint, orbIndigoPaint, orbPressPaint);
 
-            boolean hasText = cachedEt.getText() != null && cachedEt.getText().length() > 0;
-            if (isSendBtn || hasText) {
-              c.save();
-              c.translate(mainOrbCx, mainOrbCy);
-              if (Math.abs(btnScale - 1f) > 0.01f) c.scale(btnScale, btnScale);
-              drawSendArrowFallback(c, getContext(), 0f, 0f, aInt);
-              c.restore();
-            } else if (!drawCenteredIcons(c, rightBtn, enterView, mainOrbCx, mainOrbCy, btnAlpha, orbR)) {
+            if (!drawCenteredIcons(c, rightBtn, enterView, mainOrbCx, mainOrbCy, btnAlpha, orbR)) {
               drawMicFallback(c, mainOrbCx, mainOrbCy, aInt);
             }
           }

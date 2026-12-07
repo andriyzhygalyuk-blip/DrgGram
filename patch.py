@@ -370,6 +370,27 @@ def patch_record_circle_orb():
   print("[DrgEffects] RecordCircle.onDraw patched OK")
 patch_record_circle_orb()
 
+def patch_send_button_orb():
+  p = J + "ui/Components/ChatActivityEnterView.java"
+  if not os.path.exists(p): return
+  with open(p, "r", encoding="utf-8") as f: s = f.read()
+  if "drawSendButtonOrb(" in s: return
+  m_sb = re.search(r"\bclass\s+SendButton\s+extends\s+View\b[^{]*\{", s)
+  if not m_sb:
+    print("[DrgEffects] SendButton class not found")
+    return
+  sb_end = find_brace_end(s, m_sb.end())
+  sb_body = s[m_sb.end():sb_end]
+  pat = r"canvas\.drawRoundRect\s*\(\s*backgroundRect\s*,\s*dp\s*\(\s*RADIUS\s*\)\s*,\s*dp\s*\(\s*RADIUS\s*\)\s*,\s*backgroundPaint\s*\)\s*;"
+  sb_body2, k = re.subn(pat, "org.telegram.messenger.DrgEffects.drawSendButtonOrb(canvas, backgroundRect, dp(RADIUS), this);", sb_body, count=1)
+  if k == 0:
+    print("[DrgEffects] SendButton backgroundRect draw not found")
+    return
+  with open(p, "w", encoding="utf-8") as f:
+    f.write(s[:m_sb.end()] + sb_body2 + s[sb_end:])
+  print("[DrgEffects] SendButton.onDraw patched OK")
+patch_send_button_orb()
+
 def parse_simple_params(params):
   if "<" in params: return None
   parts = [x.strip() for x in params.split(",") if x.strip()]
