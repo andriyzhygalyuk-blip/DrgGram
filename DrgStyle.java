@@ -97,7 +97,7 @@ public class DrgStyle {
       private float lastSpan = -1f;
       private boolean lastDark = true;
       private boolean animScheduled = false;
-      private long lastAlignMs = 0L;
+      private int lastAlignedRootW = -1;
       private WeakReference<View> cbViewRef = new WeakReference<>(null);
 
       {
@@ -120,15 +120,15 @@ public class DrgStyle {
               invalidateSelf();
               v.invalidate();
               animScheduled = true;
-              DrgPluginManager.H.postDelayed(this, 33L);
+              DrgPluginManager.H.postDelayed(this, 45L);
             } else {
               animScheduled = true;
-              DrgPluginManager.H.postDelayed(this, 250L);
+              DrgPluginManager.H.postDelayed(this, 400L);
             }
           } else {
             invalidateSelf();
             animScheduled = true;
-            DrgPluginManager.H.postDelayed(this, 33L);
+            DrgPluginManager.H.postDelayed(this, 45L);
           }
         }
       };
@@ -152,14 +152,17 @@ public class DrgStyle {
         Rect b = getBounds();
         if (b.width() <= 0 || b.height() <= 0) return;
 
-        long now = SystemClock.uptimeMillis();
         Callback cb = getCallback();
         if (cb instanceof View) {
           View v = (View) cb;
           cbViewRef = new WeakReference<>(v);
-          if (!centerAlign && (lastAlignMs == 0L || now - lastAlignMs > 1500L)) {
-            lastAlignMs = now;
-            alignLogoToPanelLeft(v);
+          if (!centerAlign) {
+            View root = v.getRootView();
+            int rw = (root != null) ? root.getWidth() : 0;
+            if (rw > 0 && rw != lastAlignedRootW) {
+              lastAlignedRootW = rw;
+              alignLogoToPanelLeft(v);
+            }
           }
         }
 
@@ -180,7 +183,7 @@ public class DrgStyle {
 
         if (!animScheduled) {
           animScheduled = true;
-          DrgPluginManager.H.postDelayed(tick, 33L);
+          DrgPluginManager.H.postDelayed(tick, 45L);
         }
       }
 
@@ -564,6 +567,9 @@ public class DrgStyle {
     }
   }
 
+  private static final int[] tmpBadgeLoc = new int[2];
+  private static final int[] tmpRootLoc = new int[2];
+
   private static int findProfileAvatarTop(View v, View ignoreBadge, int[] rootLoc, int rw) {
     if (v == null || v == ignoreBadge || v.getVisibility() != View.VISIBLE || v.getAlpha() < 0.08f) return -1;
     String cn = v.getClass().getSimpleName();
@@ -572,9 +578,8 @@ public class DrgStyle {
     if (rawW <= 0 || rawH <= 0) return -1;
     int w = Math.round(rawW * Math.abs(v.getScaleX()));
     int h = Math.round(rawH * Math.abs(v.getScaleY()));
-    int[] vl = new int[2];
-    v.getLocationInWindow(vl);
-    int l = vl[0] - rootLoc[0], t = vl[1] - rootLoc[1], r = l + w;
+    v.getLocationInWindow(tmpBadgeLoc);
+    int l = tmpBadgeLoc[0] - rootLoc[0], t = tmpBadgeLoc[1] - rootLoc[1], r = l + w;
     if (t > AndroidUtilities.dp(240)) return -1;
     if ((v instanceof BackupImageView || cn.contains("Avatar"))
         && w >= AndroidUtilities.dp(40) && w <= AndroidUtilities.dp(180)
@@ -595,7 +600,7 @@ public class DrgStyle {
 
   private static void layoutProfileBadgeAbovePhoto(ViewGroup root, ProfileBadgeView tv) {
     try {
-      if (root == null || tv == null || !root.isAttachedToWindow() || !tv.isAttachedToWindow()) return;
+      if (root == null || tv == null || !root.isAttachedToWindow() || !tv.isAttachedToWindow() || !root.isShown()) return;
       int rw = root.getWidth(), rh = root.getHeight();
       if (rw <= 0 || rh <= 0) return;
 
@@ -609,13 +614,12 @@ public class DrgStyle {
       }
       if (bw <= 0 || bh <= 0) return;
 
-      int[] rootLoc = new int[2];
-      root.getLocationInWindow(rootLoc);
-      int avTop = findProfileAvatarTop(root, tv, rootLoc, rw);
+      root.getLocationInWindow(tmpRootLoc);
+      int avTop = findProfileAvatarTop(root, tv, tmpRootLoc, rw);
 
-      // Modal sheets on Z Fold start below status bar (rootLoc[1] > 12dp), so local statusBar offset is 0 there
+      // Modal sheets on Z Fold start below status bar (tmpRootLoc[1] > 12dp), so local statusBar offset is 0 there
       int sb = AndroidUtilities.statusBarHeight > 0 ? AndroidUtilities.statusBarHeight : AndroidUtilities.dp(28);
-      int localSb = (rootLoc[1] > AndroidUtilities.dp(12)) ? 0 : sb;
+      int localSb = (tmpRootLoc[1] > AndroidUtilities.dp(12)) ? 0 : sb;
       int minTop = localSb + AndroidUtilities.dp(2);
 
       if (avTop >= minTop + bh + AndroidUtilities.dp(2)) {
@@ -628,7 +632,8 @@ public class DrgStyle {
         if (Math.abs(tv.getTranslationX() - dx) > 1f) tv.setTranslationX(dx);
         if (Math.abs(tv.getTranslationY() - dy) > 1f) tv.setTranslationY(dy);
         tv.setShownSmooth(true);
-        tv.bringToFront();
+        int cc = root.getChildCount();
+        if (cc > 0 && root.getChildAt(cc - 1) != tv) tv.bringToFront();
       } else {
         tv.setShownSmooth(false);
       }
@@ -683,18 +688,26 @@ public class DrgStyle {
         vg.addView(tv, lp);
         vg.post(() -> layoutProfileBadgeAbovePhoto(vg, tv));
         DrgPluginManager.H.postDelayed(() -> layoutProfileBadgeAbovePhoto(vg, tv), 160L);
-        vg.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> vg.post(() -> layoutProfileBadgeAbovePhoto(vg, tv)));
+        vg.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+          if (vg.isShown()) vg.post(() -> layoutProfileBadgeAbovePhoto(vg, tv));
+        });
 
         final ViewTreeObserver vto = vg.getViewTreeObserver();
         if (vto != null && vto.isAlive()) {
           vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            private long lastCheckMs = 0L;
             @Override public boolean onPreDraw() {
               if (!tv.isAttachedToWindow()) {
                 ViewTreeObserver cur = vg.getViewTreeObserver();
                 if (cur != null && cur.isAlive()) cur.removeOnPreDrawListener(this);
                 return true;
               }
-              layoutProfileBadgeAbovePhoto(vg, tv);
+              if (!vg.isShown()) return true;
+              long now = SystemClock.uptimeMillis();
+              if (now - lastCheckMs >= 48L) {
+                lastCheckMs = now;
+                layoutProfileBadgeAbovePhoto(vg, tv);
+              }
               return true;
             }
           });
