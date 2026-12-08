@@ -833,6 +833,39 @@ public class DrgEffects {
     }
   }
 
+  private static final Set<View> directOrbViews = Collections.newSetFromMap(new WeakHashMap<>());
+
+  /**
+   * Called directly from ChatActivityEnterView's botButton.onDraw so the classic gray slash
+   * icon can NEVER appear even for a single millisecond on chat entry or button transitions.
+   */
+  public static boolean drawBotButtonDirect(Canvas c, ImageView iv) {
+    if (c == null || iv == null) return false;
+    directOrbViews.add(iv);
+    int w = iv.getWidth(), h = iv.getHeight();
+    if (w <= 0 || h <= 0) return true;
+    Drawable icon = extractIconDrawable(iv.getDrawable());
+    float cx = w * 0.5f;
+    float cy = h * 0.5f;
+    float pressAnim = iv.isPressed() ? 0.85f : 0f;
+    float orbR = Math.min(AndroidUtilities.dpf2(18.0f), Math.min(w, h) * 0.5f - AndroidUtilities.dpf2(3.0f)) * (1f - 0.055f * pressAnim);
+    if (orbR > AndroidUtilities.dpf2(1.5f)) {
+      drawGeminiTiltOrb(c, cx, cy, orbR, 255, pressAnim, 4.73f,
+          rcFillP, rcAuroraP, rcCyanP, rcIndigoP, rcPressP);
+      if (icon != null) {
+        drawSingleIconWhite(c, icon, cx, cy, 1f - 0.04f * pressAnim, orbR * 1.60f, 255);
+      }
+    }
+    if (iv.isAttachedToWindow() && iv.getVisibility() == View.VISIBLE && iv.getAlpha() > 0.01f) {
+      if (iv.getScaleX() < 0.99f || iv.getAlpha() < 0.99f || iv.isPressed()) {
+        iv.postInvalidateOnAnimation();
+      } else {
+        iv.postInvalidateDelayed(32L);
+      }
+    }
+    return true;
+  }
+
   private static void drawWhiteDrawableInPlace(Canvas c, Drawable d, int alpha) {
     if (d == null || alpha <= 1) return;
     ColorFilter prevCf = (Build.VERSION.SDK_INT >= 21) ? d.getColorFilter() : null;
@@ -1276,7 +1309,7 @@ public class DrgEffects {
           if (!(v instanceof ImageView)) continue;
           if (v == this || v == enterView || v == cachedBox || v == rightBtn || v.getParent() == null) continue;
           if (rightBtn != null && isDescendantOf(v, rightBtn)) continue;
-          if (isInsideRecordPanel(v) || isInsideSendButton(v)) continue;
+          if (isInsideRecordPanel(v) || isInsideSendButton(v) || directOrbViews.contains(v)) continue;
           if (!v.isClickable() && !v.hasOnClickListeners()) continue;
 
           float effAlpha = getEffectiveAlpha(v, enterView);
