@@ -15,7 +15,7 @@ for _du in ["TMessagesProj/src/main/java/org/telegram/messenger/DrgUpdate.java",
       with open(_du, "w", encoding="utf-8") as f: f.write(_ds2)
 print("[DrgUpdate] stamped CURRENT_BUILD_NO =", run_no)
 
-def install_google_sans():
+def install_google_sans_brand():
   def fetch_bytes(url, ua="Mozilla/4.0"):
     try:
       req = urllib.request.Request(url, headers={"User-Agent": ua})
@@ -23,39 +23,25 @@ def install_google_sans():
     except Exception: return None
   def is_valid_ttf(data):
     return data is not None and len(data) > 20000 and data[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true")
-  urls = {}
-  css_data = fetch_bytes("https://fonts.googleapis.com/css?family=Google+Sans:400,500,700&subset=cyrillic,latin", ua="Mozilla/4.0")
+  bold_url = None
+  css_data = fetch_bytes("https://fonts.googleapis.com/css?family=Google+Sans:700&subset=cyrillic,latin", ua="Mozilla/4.0")
   if css_data:
     css = css_data.decode("utf-8", errors="ignore")
     for blk in re.findall(r"@font-face\s*\{[^}]+\}", css, flags=re.S):
       wm = re.search(r"font-weight\s*:\s*(\d+)", blk)
       um = re.search(r"url\((https://[^)'\"]+\.ttf)\)", blk)
-      if wm and um: urls[wm.group(1)] = um.group(1)
-  fallbacks = {
-    "400": [urls.get("400"), "https://raw.githubusercontent.com/hprobotic/Google-Sans-Font/master/GoogleSans-Regular.ttf"],
-    "500": [urls.get("500"), "https://raw.githubusercontent.com/hprobotic/Google-Sans-Font/master/GoogleSans-Medium.ttf"],
-    "700": [urls.get("700"), "https://raw.githubusercontent.com/hprobotic/Google-Sans-Font/master/GoogleSans-Bold.ttf"],
-  }
-  names = {"400": "drg_gs_regular.ttf", "500": "drg_gs_medium.ttf", "700": "drg_gs_bold.ttf"}
-  loaded = {}
-  for w, cand_list in fallbacks.items():
-    for u in cand_list:
-      if not u: continue
-      d = fetch_bytes(u)
-      if is_valid_ttf(d): loaded[w] = d; break
-  if loaded:
+      if wm and um and wm.group(1) == "700": bold_url = um.group(1)
+  data = None
+  for u in [bold_url, "https://raw.githubusercontent.com/hprobotic/Google-Sans-Font/master/GoogleSans-Bold.ttf"]:
+    if not u: continue
+    d = fetch_bytes(u)
+    if is_valid_ttf(d): data = d; break
+  if data:
     for fd in ["TMessagesProj/assets/fonts", "TMessagesProj/src/main/assets/fonts"]:
       os.makedirs(fd, exist_ok=True)
-      for w, data in loaded.items():
-        with open(os.path.join(fd, names[w]), "wb") as f: f.write(data)
-    for root, _, fs in os.walk("TMessagesProj"):
-      for fn in fs:
-        fp = os.path.join(root, fn)
-        if fn == "rmedium.ttf" and "500" in loaded:
-          with open(fp, "wb") as f: f.write(loaded["500"])
-        elif fn == "rbold.ttf" and "700" in loaded:
-          with open(fp, "wb") as f: f.write(loaded["700"])
-# Original Telegram fonts preserved (Google Sans disabled)
+      with open(os.path.join(fd, "drg_gs_bold.ttf"), "wb") as f: f.write(data)
+  print("[DrgFont] Google Sans Bold (brand-only) installed:", len(data) if data else 0)
+install_google_sans_brand()
 
 wav_src = next((f for f in os.listdir(".") if f.lower().endswith((".wav", ".mp3", ".m4a", ".ogg"))), None)
 for a_dir in ["TMessagesProj/assets", "TMessagesProj/src/main/assets", "TMessagesProj_AppStandalone/assets", "TMessagesProj_AppStandalone/src/main/assets", "TMessagesProj/src/main/res/raw"]:
@@ -417,17 +403,14 @@ def patch_actionbar_helpers():
   public static android.graphics.drawable.Drawable drgLogoDrawable() {
     return org.telegram.messenger.DrgStyle.makeShimmerLogoDrawable(21.5f, false);
   }
+  public org.telegram.ui.ActionBar.BaseFragment drgGetParentFragment() {
+    return parentFragment;
+  }
+  public boolean drgIsChatActionBar() {
+    return parentFragment instanceof org.telegram.ui.ChatActivity;
+  }
   public boolean drgIsMainTitleBar() {
     return !(parentFragment instanceof org.telegram.ui.ChatActivity) && !(parentFragment instanceof org.telegram.ui.ProfileActivity);
-  }
-  public static boolean drgMayBeBrand(CharSequence v) {
-    if (v == null) return false;
-    int n = v.length();
-    if (n < 8 || n > 64) return false;
-    char c0 = v.charAt(0);
-    if (c0 == 'T' || c0 == 't' || c0 == '\\u0422' || c0 == '\\u0442') return true;
-    char c1 = v.charAt(1), c2 = v.charAt(2);
-    return c1 == 'T' || c2 == 'T';
   }
   public static CharSequence drgFixTitle(CharSequence v) {
     if (v == null) return null;
@@ -485,7 +468,7 @@ patch_title_methods("ui/Stories/DialogStoriesCell.java", False)
 patch("ui/Stories/DialogStoriesCell.java", r"addView\s*\(\s*telegramLogoView\s*,\s*LayoutHelper\.createFrame\s*\(\s*90\s*,\s*22\s*\)\s*\)\s*;", "addView(telegramLogoView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 26));", 0)
 patch("ui/Stories/DialogStoriesCell.java", r"(telegramLogoView\.setTranslationY\s*\([^;]*?)4\.333f", r"\g<1>2.333f", 0)
 
-patch("ui/ActionBar/SimpleTextView.java", r"(public\s+boolean\s+setText\s*\(\s*CharSequence\s+(\w+)\s*,\s*boolean\s+(\w+)\s*\)\s*\{)", r'\1 if (org.telegram.ui.ActionBar.ActionBar.drgMayBeBrand(\2)) { android.view.ViewParent _p = getParent(); for (int _k = 0; _k < 6 && _p != null; _k++, _p = _p.getParent()) { String _cn = _p.getClass().getSimpleName(); if (_cn.contains("ChatAvatarContainer") || _cn.contains("DialogCell")) break; if (_p instanceof org.telegram.ui.ActionBar.ActionBar) { if (((org.telegram.ui.ActionBar.ActionBar) _p).drgIsMainTitleBar()) \2 = org.telegram.ui.ActionBar.ActionBar.drgFixTitle(\2); break; } if (_cn.contains("DialogStoriesCell")) { \2 = org.telegram.ui.ActionBar.ActionBar.drgFixTitle(\2); break; } } }', 1)
+patch("ui/ActionBar/SimpleTextView.java", r"(public\s+boolean\s+setText\s*\(\s*CharSequence\s+(\w+)\s*,\s*boolean\s+(\w+)\s*\)\s*\{)", r'\1 if (\2 != null) { android.view.ViewParent _p = getParent(); for (int _k = 0; _k < 6 && _p != null; _k++, _p = _p.getParent()) { String _cn = _p.getClass().getSimpleName(); if (_cn.contains("ChatAvatarContainer") || _cn.contains("DialogCell")) break; if (_p instanceof org.telegram.ui.ActionBar.ActionBar) { if (((org.telegram.ui.ActionBar.ActionBar) _p).drgIsMainTitleBar()) \2 = org.telegram.ui.ActionBar.ActionBar.drgFixTitle(\2); break; } if (_cn.contains("DialogStoriesCell")) { \2 = org.telegram.ui.ActionBar.ActionBar.drgFixTitle(\2); break; } } }', 1)
 
 def patch_animated_text_view():
   p = J + "ui/Components/AnimatedTextView.java"
@@ -504,8 +487,8 @@ def patch_animated_text_view():
     call_args = ", ".join(["_drgF"] + [nm for _, nm in parsed[1:]])
     cnt[0] += 1
     if in_drw:
-      return f'{hdr}{params}{tail} /*DrgAtvPatched*/ if (org.telegram.ui.ActionBar.ActionBar.drgMayBeBrand({vname})) {{ android.graphics.drawable.Drawable.Callback _cb = getCallback(); if (_cb instanceof android.view.View) {{ android.view.ViewParent _p = ((android.view.View) _cb).getParent(); String _vcn = _cb.getClass().getSimpleName(); boolean _ok = _vcn.contains("DialogStoriesCell") || _vcn.contains("ActionBar") || _vcn.contains("DialogsActivity"); for (int _k = 0; !_ok && _k < 6 && _p != null; _k++, _p = _p.getParent()) {{ String _cn = _p.getClass().getSimpleName(); if (_cn.contains("ChatAvatarContainer") || _cn.contains("DialogCell")) break; if ((_p instanceof org.telegram.ui.ActionBar.ActionBar && ((org.telegram.ui.ActionBar.ActionBar) _p).drgIsMainTitleBar()) || _cn.contains("DialogStoriesCell")) _ok = true; }} if (_ok) {{ CharSequence _drgF = org.telegram.ui.ActionBar.ActionBar.drgFixTitle({vname}); if (_drgF != {vname}) {{ setText({call_args}); return; }} }} }} }}'
-    return f'{hdr}{params}{tail} /*DrgAtvPatched*/ if (org.telegram.ui.ActionBar.ActionBar.drgMayBeBrand({vname})) {{ android.view.ViewParent _p = getParent(); for (int _k = 0; _k < 6 && _p != null; _k++, _p = _p.getParent()) {{ String _cn = _p.getClass().getSimpleName(); if (_cn.contains("ChatAvatarContainer") || _cn.contains("DialogCell")) break; if ((_p instanceof org.telegram.ui.ActionBar.ActionBar && ((org.telegram.ui.ActionBar.ActionBar) _p).drgIsMainTitleBar()) || _cn.contains("DialogStoriesCell")) {{ CharSequence _drgF = org.telegram.ui.ActionBar.ActionBar.drgFixTitle({vname}); if (_drgF != {vname}) {{ setText({call_args}); return; }} break; }} }} }}'
+      return f'{hdr}{params}{tail} /*DrgAtvPatched*/ if ({vname} != null) {{ android.graphics.drawable.Drawable.Callback _cb = getCallback(); if (_cb instanceof android.view.View) {{ android.view.ViewParent _p = ((android.view.View) _cb).getParent(); String _vcn = _cb.getClass().getSimpleName(); boolean _ok = _vcn.contains("DialogStoriesCell") || _vcn.contains("ActionBar") || _vcn.contains("DialogsActivity"); for (int _k = 0; !_ok && _k < 6 && _p != null; _k++, _p = _p.getParent()) {{ String _cn = _p.getClass().getSimpleName(); if (_cn.contains("ChatAvatarContainer") || _cn.contains("DialogCell")) break; if ((_p instanceof org.telegram.ui.ActionBar.ActionBar && ((org.telegram.ui.ActionBar.ActionBar) _p).drgIsMainTitleBar()) || _cn.contains("DialogStoriesCell")) _ok = true; }} if (_ok) {{ CharSequence _drgF = org.telegram.ui.ActionBar.ActionBar.drgFixTitle({vname}); if (_drgF != {vname}) {{ setText({call_args}); return; }} }} }} }}'
+    return f'{hdr}{params}{tail} /*DrgAtvPatched*/ if ({vname} != null) {{ android.view.ViewParent _p = getParent(); for (int _k = 0; _k < 6 && _p != null; _k++, _p = _p.getParent()) {{ String _cn = _p.getClass().getSimpleName(); if (_cn.contains("ChatAvatarContainer") || _cn.contains("DialogCell")) break; if ((_p instanceof org.telegram.ui.ActionBar.ActionBar && ((org.telegram.ui.ActionBar.ActionBar) _p).drgIsMainTitleBar()) || _cn.contains("DialogStoriesCell")) {{ CharSequence _drgF = org.telegram.ui.ActionBar.ActionBar.drgFixTitle({vname}); if (_drgF != {vname}) {{ setText({call_args}); return; }} break; }} }} }}'
   s2 = re.sub(r"(?m)^([ \t]*(?:@[A-Za-z0-9_.]+(?:\([^)]*\))?\s+)*(?:public|protected)\s+(?:final\s+)?void\s+setText\s*\()([^)]*)(\)\s*\{)", repl, s)
   print(f"[DrgTitle] AnimatedTextView patched={cnt[0]}")
   if s2 != s:
@@ -533,8 +516,8 @@ def patch_locale_controller():
         java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
     );
     private static String drgBrand(String s) {
-        if (s == null || s.length() < 8) return s;
-        if (s.indexOf("elegram") < 0 && s.indexOf("ELEGRAM") < 0 && s.indexOf("\u0435\u043b\u0435\u0433\u0440\u0430\u043c") < 0 && s.indexOf("\u0415\u041b\u0415\u0413\u0420\u0410\u041c") < 0) return s;
+        if (s == null || s.isEmpty()) return s;
+        if (s.indexOf('T') < 0 && s.indexOf('t') < 0 && s.indexOf('\u0422') < 0 && s.indexOf('\u0442') < 0) return s;
         return DRG_BRAND_PAT.matcher(s).replaceAll("DrgGram");
     }
 '''
@@ -597,8 +580,9 @@ nf_inc = patch("messenger/NotificationsController.java", r"(delayedPushMessages\
 nf_aud = patch("messenger/NotificationsController.java", r"(showExtraNotifications\s*\(\s*mBuilder\s*,)", r'if (!notifyDisabled && silent != 1 && (soundPath == null || !soundPath.equalsIgnoreCase("NoSound"))) { org.telegram.messenger.DrgEffects.onAudibleNotification(currentAccount, override_dialog_id, topicId, lastMessageObject); } \1', 1)
 nf_chat = patch("messenger/NotificationsController.java", r"(playInChatSound\s*\(\s*\)\s*;)", r"\1 org.telegram.messenger.DrgEffects.onInChatNotification(currentAccount, dialogId, topicId, isChannel, messageObject, inChatSoundEnabled, getNotifyOverride(preferences, dialogId, topicId));", 1)
 print("[DrgEffects] notif hooks:", {"processNewMessages": nf_inc, "showOrUpdateNotification": nf_aud, "playInChatSound": nf_chat})
-patch("ui/ActionBar/ActionBarMenuItem.java", r"public\s+void\s+toggleSubMenu\s*\(", 'public boolean drgInjected = false; public android.view.View drgSubBtn = null; private void injectDrgMenuIfNeeded() { if (!drgInjected && hasSubMenu()) { drgInjected = true; try { drgSubBtn = addSubItem(999777, org.telegram.messenger.R.drawable.msg_settings, "DrgPlugins"); if (drgSubBtn != null) { drgSubBtn.setOnClickListener(v -> { org.telegram.messenger.DrgPluginManager.openDrgMenu(this, drgSubBtn, popupLayout, popupWindow); }); } } catch (Throwable ignored) {} } if (drgSubBtn != null) { org.telegram.messenger.DrgPluginManager.relocateSubItemToSwipeBack(drgSubBtn, popupLayout); } } public void toggleSubMenu(')
-patch("ui/ActionBar/ActionBarMenuItem.java", r"(public\s+void\s+toggleSubMenu\s*\([^)]*\)\s*\{)", r"\1 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> injectDrgMenuIfNeeded());", 0)
+patch("ui/ActionBar/ActionBarMenuItem.java", r"public\s+void\s+toggleSubMenu\s*\(", 'public boolean drgInjected = false; public android.view.View drgSubBtn = null; private org.telegram.ui.ActionBar.BaseFragment drgOwnerFrag() { return (parentMenu != null && parentMenu.parentActionBar != null) ? parentMenu.parentActionBar.drgGetParentFragment() : null; } private void injectDrgMenuIfNeeded() { org.telegram.ui.ActionBar.BaseFragment _pf = drgOwnerFrag(); if (!drgInjected && hasSubMenu()) { drgInjected = true; try { drgSubBtn = addSubItem(999777, org.telegram.messenger.R.drawable.msg_settings, org.telegram.messenger.DrgPluginManager.getMenuButtonTitle(_pf, this)); if (drgSubBtn != null) { drgSubBtn.setOnClickListener(v -> { org.telegram.messenger.DrgPluginManager.openDrgMenu(this, drgSubBtn, popupLayout, popupWindow, drgOwnerFrag()); }); } } catch (Throwable ignored) {} } if (drgSubBtn != null) { org.telegram.messenger.DrgPluginManager.relocateSubItemToSwipeBack(drgSubBtn, popupLayout, _pf, this); } } public void toggleSubMenu(')
+patch("ui/ActionBar/ActionBarMenuItem.java", r"(\blayoutLazyItems\s*\(\s*\)\s*;)", r"\1 injectDrgMenuIfNeeded();", 0)
+patch("ui/ActionBar/ActionBarMenuItem.java", r"(public\s+void\s+toggleSubMenu\s*\([^)]*\)\s*\{)", r"\1 injectDrgMenuIfNeeded(); new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> injectDrgMenuIfNeeded());", 0)
 patch("ui/Cells/ChatMessageCell.java", r"(public\s+void\s+measureTime\s*\(\s*MessageObject\s+(\w+)\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgPluginManager.onMessageObserved(currentAccount, \2);")
 patch("ui/Cells/ChatMessageCell.java", r"(?m)(^\s*(?:public|protected|private)\s+void\s+setMessageObject\s*\(\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*MessageObject\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgPluginManager.onMessageObserved(currentAccount, \2);", 0)
 patch("ui/Cells/ChatMessageCell.java", r"(currentTimeString\s*=\s*[^;]+;)", r"\1 if (currentMessageObject != null && org.telegram.messenger.DrgPluginManager.isMessageDeleted(currentAccount, currentMessageObject)) { currentTimeString = org.telegram.messenger.DrgPluginManager.prependSvgTrashSpan(currentTimeString); }", 0)
@@ -814,43 +798,20 @@ public class UpdateLayout extends IUpdateLayout {
   print("[DrgUpdate] UpdateLayout.java patched OK")
 patch_drg_update_layout()
 
-# Ultra-snappy UI transitions (~2x faster than official Telegram across navigation, tabs, sheets, popups, photos & AnimatedFloat/FactorAnimator)
+# Slightly faster UI transitions (~25-30% snappier navigation, sheets & popups)
 anim_log = {}
-anim_log["abl_dur"] = patch("ui/ActionBar/ActionBarLayout.java", r"float\s+duration\s*=\s*preview\s*&&\s*open\s*\?\s*190\.0f\s*:\s*150\.0f\s*;", "float duration = preview && open ? 90.0f : 70.0f;", 0)
-anim_log["abl_200"] = patch("ui/ActionBar/ActionBarLayout.java", r"\.setDuration\s*\(\s*200\s*\)", ".setDuration(90)", 0)
-anim_log["abl_180"] = patch("ui/ActionBar/ActionBarLayout.java", r"\.setDuration\s*\(\s*180\s*\)", ".setDuration(85)", 0)
-anim_log["abl_150"] = patch("ui/ActionBar/ActionBarLayout.java", r"\.setDuration\s*\(\s*150\s*\)", ".setDuration(70)", 0)
-anim_log["abl_back1"] = patch("ui/ActionBar/ActionBarLayout.java", r"newBackTransitions\s*\(\s*\)\s*\?\s*380\s*:\s*50", "newBackTransitions() ? 150 : 35", 0)
-anim_log["abl_back2"] = patch("ui/ActionBar/ActionBarLayout.java", r"newBackTransitions\s*\(\s*\)\s*\?\s*320\s*:\s*120", "newBackTransitions() ? 135 : 60", 0)
-anim_log["bs_250"] = patch("ui/ActionBar/BottomSheet.java", r"currentSheetAnimation\.setDuration\s*\(\s*250\s*\)", "currentSheetAnimation.setDuration(115)", 0)
-anim_log["bs_200"] = patch("ui/ActionBar/BottomSheet.java", r"currentSheetAnimation\.setDuration\s*\(\s*200\s*\)", "currentSheetAnimation.setDuration(90)", 0)
-anim_log["bs_320"] = patch("ui/ActionBar/BottomSheet.java", r"(?:dimAnimator|animator)\.setDuration\s*\(\s*320\s*\)", lambda m: m.group(0).replace("320", "140"), 0)
-anim_log["bs_220"] = patch("ui/ActionBar/BottomSheet.java", r"animator\.setDuration\s*\(\s*220\s*\)", "animator.setDuration(100)", 0)
-anim_log["bs_call"] = patch("ui/ActionBar/BottomSheet.java", r"cellType\s*==\s*Builder\.CELL_TYPE_CALL\s*\?\s*330\s*:\s*180", "cellType == Builder.CELL_TYPE_CALL ? 145 : 85", 0)
-anim_log["pop_150"] = patch("ui/ActionBar/ActionBarPopupWindow.java", r"150\s*\+\s*16\s*\*\s*visibleCount", "65 + 4 * visibleCount", 0)
-anim_log["pop_180"] = patch("ui/ActionBar/ActionBarPopupWindow.java", r"animatorSet\.setDuration\s*\(\s*180\s*\)", "animatorSet.setDuration(80)", 0)
-anim_log["vis_150"] = patch("messenger/AndroidUtilities.java", r"(\.setDuration\s*\(\s*)150(\s*\)\s*\.setUpdateListener\s*\(\s*onUpdate\s*\))", r"\g<1>80\2", 0)
-anim_log["pv_250"] = patch("ui/PhotoViewer.java", r"\.setDuration\s*\(\s*250\s*\)", ".setDuration(120)", 0)
-anim_log["pv_200"] = patch("ui/PhotoViewer.java", r"\.setDuration\s*\(\s*200\s*\)", ".setDuration(95)", 0)
-anim_log["pv_320"] = patch("ui/PhotoViewer.java", r"\.setDuration\s*\(\s*320\s*\)", ".setDuration(145)", 0)
-anim_log["af_float"] = patch(
-    "ui/Components/AnimatedFloat.java",
-    r"final\s+float\s+t\s*=\s*MathUtils\.clamp\s*\(\s*\(now\s*-\s*transitionStart\s*-\s*transitionDelay\)\s*/\s*\(float\)\s*transitionDuration\s*,\s*0\s*,\s*1\s*\)\s*;",
-    "final float _drgDur = (transitionDuration > 60 && transitionDuration <= 650) ? (transitionDuration * 0.50f) : (float) transitionDuration; final float t = MathUtils.clamp((now - transitionStart - transitionDelay) / _drgDur, 0, 1);",
-    1
-)
-fa_path = "TMessagesProj/src/main/java/me/vkryl/android/animator/FactorAnimator.java"
-fa_cnt = 0
-if os.path.exists(fa_path):
-  with open(fa_path, "r", encoding="utf-8") as f: _fa_s = f.read()
-  _fa_s2, fa_cnt = re.subn(
-      r"animator\.setDuration\s*\(\s*duration\s*\)\s*;",
-      "animator.setDuration((duration > 60 && duration <= 650) ? Math.max(45L, (long)(duration * 0.50f)) : duration);",
-      _fa_s, count=1
-  )
-  if fa_cnt > 0:
-    with open(fa_path, "w", encoding="utf-8") as f: f.write(_fa_s2)
-anim_log["factor_anim"] = fa_cnt
+anim_log["abl_dur"] = patch("ui/ActionBar/ActionBarLayout.java", r"float\s+duration\s*=\s*preview\s*&&\s*open\s*\?\s*190\.0f\s*:\s*150\.0f\s*;", "float duration = preview && open ? 135.0f : 108.0f;", 0)
+anim_log["abl_200"] = patch("ui/ActionBar/ActionBarLayout.java", r"\.setDuration\s*\(\s*200\s*\)", ".setDuration(145)", 0)
+anim_log["abl_150"] = patch("ui/ActionBar/ActionBarLayout.java", r"\.setDuration\s*\(\s*150\s*\)", ".setDuration(110)", 0)
+anim_log["abl_back1"] = patch("ui/ActionBar/ActionBarLayout.java", r"newBackTransitions\s*\(\s*\)\s*\?\s*380\s*:\s*50", "newBackTransitions() ? 250 : 40", 0)
+anim_log["abl_back2"] = patch("ui/ActionBar/ActionBarLayout.java", r"newBackTransitions\s*\(\s*\)\s*\?\s*320\s*:\s*120", "newBackTransitions() ? 220 : 85", 0)
+anim_log["bs_250"] = patch("ui/ActionBar/BottomSheet.java", r"currentSheetAnimation\.setDuration\s*\(\s*250\s*\)", "currentSheetAnimation.setDuration(175)", 0)
+anim_log["bs_200"] = patch("ui/ActionBar/BottomSheet.java", r"currentSheetAnimation\.setDuration\s*\(\s*200\s*\)", "currentSheetAnimation.setDuration(145)", 0)
+anim_log["bs_320"] = patch("ui/ActionBar/BottomSheet.java", r"(?:dimAnimator|animator)\.setDuration\s*\(\s*320\s*\)", lambda m: m.group(0).replace("320", "225"), 0)
+anim_log["bs_220"] = patch("ui/ActionBar/BottomSheet.java", r"animator\.setDuration\s*\(\s*220\s*\)", "animator.setDuration(160)", 0)
+anim_log["bs_call"] = patch("ui/ActionBar/BottomSheet.java", r"cellType\s*==\s*Builder\.CELL_TYPE_CALL\s*\?\s*330\s*:\s*180", "cellType == Builder.CELL_TYPE_CALL ? 240 : 130", 0)
+anim_log["pop_150"] = patch("ui/ActionBar/ActionBarPopupWindow.java", r"150\s*\+\s*16\s*\*\s*visibleCount", "105 + 10 * visibleCount", 0)
+anim_log["pop_180"] = patch("ui/ActionBar/ActionBarPopupWindow.java", r"animatorSet\.setDuration\s*\(\s*180\s*\)", "animatorSet.setDuration(125)", 0)
 print("[DrgAnim] snappier UI transitions:", anim_log)
 patch("ui/Components/ChatActivityEnterView.java", r"(public\s+boolean\s+processSendingText\s*\(\s*)(?:final\s+)?(CharSequence\s+(\w+)[^)]*\)\s*\{)", r"\1\2 \3 = org.telegram.messenger.DrgPluginManager.processOutgoingWithTiming(currentAccount, \3); org.telegram.messenger.DrgEffects.triggerEdgeGlow(1);")
 patch("ui/Components/ChatActivityEnterView.java", r"(private\s+void\s+updateFieldRight\s*\([^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgEffects.notifyInputBarTransition();", 1)

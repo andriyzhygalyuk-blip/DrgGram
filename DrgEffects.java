@@ -86,10 +86,7 @@ public class DrgEffects {
   private static volatile long lastRecordCircleDrawMs = 0L;
   private static volatile long lastSendButtonDrawMs = 0L;
   private static volatile float lastSendButtonVis = 0f;
-  private static volatile boolean chatListScrolling = false;
   private static volatile WeakReference<InputGlowOverlay> activeInputOverlay = new WeakReference<>(null);
-  private static volatile WeakReference<View> activeSendView = new WeakReference<>(null);
-  private static final Set<View> hookedScrollLists = Collections.newSetFromMap(new WeakHashMap<>());
   private static volatile long lastMsgGlowMs = 0L;
   private static volatile long lastOutTriggerMs = 0L;
   private static volatile long lastVoiceWakeMs = 0L;
@@ -374,35 +371,11 @@ public class DrgEffects {
       List<View> all = new ArrayList<>();
       collectViews(rootVg, all);
       ViewGroup enterView = null;
-      androidx.recyclerview.widget.RecyclerView bestList = null;
       for (View v : all) {
-        if (enterView == null && v instanceof ChatActivityEnterView) {
+        if (v instanceof ChatActivityEnterView) {
           enterView = (ViewGroup) v;
+          break;
         }
-        if (v instanceof androidx.recyclerview.widget.RecyclerView) {
-          if (bestList == null || v.getHeight() > bestList.getHeight()) {
-            bestList = (androidx.recyclerview.widget.RecyclerView) v;
-          }
-        }
-      }
-      if (bestList != null && hookedScrollLists.add(bestList)) {
-        bestList.addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
-          @Override
-          public void onScrollStateChanged(androidx.recyclerview.widget.RecyclerView rv, int newState) {
-            boolean scrolling = (newState != androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE);
-            if (chatListScrolling == scrolling) return;
-            chatListScrolling = scrolling;
-            if (!scrolling) {
-              InputGlowOverlay ov = activeInputOverlay.get();
-              if (ov != null && ov.isAttachedToWindow()) ov.invalidate();
-              View sv = activeSendView.get();
-              if (sv != null && sv.isAttachedToWindow() && sv.getVisibility() == View.VISIBLE) sv.invalidate();
-              for (View dv : directOrbViews) {
-                if (dv != null && dv.isAttachedToWindow() && dv.getVisibility() == View.VISIBLE) dv.invalidate();
-              }
-            }
-          }
-        });
       }
       if (enterView == null) return;
 
@@ -852,11 +825,10 @@ public class DrgEffects {
     c.restoreToCount(sc);
 
     if (hostView != null && hostView.isAttachedToWindow() && hostView.getVisibility() == View.VISIBLE && hostView.getAlpha() > 0.01f) {
-      activeSendView = new WeakReference<>(hostView);
       if (sVis < 0.99f) {
         hostView.postInvalidateOnAnimation();
-      } else if (!chatListScrolling) {
-        hostView.postInvalidateDelayed(40L);
+      } else {
+        hostView.postInvalidateDelayed(32L);
       }
     }
   }
@@ -887,8 +859,8 @@ public class DrgEffects {
     if (iv.isAttachedToWindow() && iv.getVisibility() == View.VISIBLE && iv.getAlpha() > 0.01f) {
       if (iv.getScaleX() < 0.99f || iv.getAlpha() < 0.99f || iv.isPressed()) {
         iv.postInvalidateOnAnimation();
-      } else if (!chatListScrolling) {
-        iv.postInvalidateDelayed(40L);
+      } else {
+        iv.postInvalidateDelayed(32L);
       }
     }
     return true;
@@ -1000,7 +972,6 @@ public class DrgEffects {
     @Override
     protected void onAttachedToWindow() {
       super.onAttachedToWindow();
-      chatListScrolling = false;
       activeInputOverlay = new WeakReference<>(this);
       updateSensorBinding(getWindowVisibility() == VISIBLE);
       markViewsDirtyAndBoost(850L);
@@ -1008,7 +979,6 @@ public class DrgEffects {
 
     @Override
     protected void onDetachedFromWindow() {
-      chatListScrolling = false;
       if (watchedEt != null) {
         try { watchedEt.removeTextChangedListener(etWatcher); } catch (Throwable ignored) {}
         watchedEt = null;
@@ -1392,8 +1362,8 @@ public class DrgEffects {
 
       if (anyTransition) {
         postInvalidateOnAnimation();
-      } else if (!chatListScrolling) {
-        postInvalidateDelayed(40L);
+      } else {
+        postInvalidateDelayed(32L);
       }
     }
   }

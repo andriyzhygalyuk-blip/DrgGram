@@ -16,6 +16,20 @@ import java.lang.ref.WeakReference;
 import java.util.*;
 
 public class DrgStyle {
+  private static volatile Typeface tfBrandBold = null;
+  private static volatile boolean brandFontChecked = false;
+
+  public static Typeface brandLogoTypeface() {
+    if (!brandFontChecked) {
+      brandFontChecked = true;
+      try {
+        Context c = ApplicationLoader.applicationContext;
+        if (c != null) tfBrandBold = Typeface.createFromAsset(c.getAssets(), "fonts/drg_gs_bold.ttf");
+      } catch (Throwable ignored) {}
+    }
+    return tfBrandBold != null ? tfBrandBold : fontBold();
+  }
+
   public static Typeface fontRegular() {
     return Typeface.DEFAULT;
   }
@@ -102,7 +116,7 @@ public class DrgStyle {
 
       {
         tp.setColor(0xFFFFFFFF);
-        tp.setTypeface(fontBold());
+        tp.setTypeface(brandLogoTypeface());
         tp.setFakeBoldText(true);
         tp.setTextSize(AndroidUtilities.dpf2(sizeDp));
         tp.setTextAlign(centerAlign ? Paint.Align.CENTER : Paint.Align.LEFT);
@@ -356,7 +370,7 @@ public class DrgStyle {
         CharSequence cs = tv.getText();
         String s = cs != null ? cs.toString().trim() : "";
         if ("DrgGram".equals(s)) {
-          tv.setTypeface(fontBold());
+          tv.setTypeface(brandLogoTypeface());
           tv.getPaint().setFakeBoldText(true);
           if (!Boolean.TRUE.equals(tv.getTag(0x7F000021))) {
             tv.setTag(0x7F000021, Boolean.TRUE);

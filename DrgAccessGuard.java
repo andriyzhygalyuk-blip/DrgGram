@@ -250,27 +250,22 @@ public class DrgAccessGuard {
     if (activity != null) {
       lastActivityRef = new WeakReference<>(activity);
     }
-    final SharedPreferences sp = prefs();
+    SharedPreferences sp = prefs();
     boolean locked = (sp != null) && sp.getBoolean(KEY_BAN_LOCKED, false);
+    if (!locked) {
+      Set<Long> cached = loadCachedBannedIds();
+      if (anyMatch(getActiveUserIds(), cached)) {
+        locked = true;
+        if (sp != null) sp.edit().putBoolean(KEY_BAN_LOCKED, true).commit();
+      }
+    }
     bannedState = locked;
     initialized = true;
 
-    if (locked) {
+    if (bannedState) {
       DrgPluginManager.H.post(() -> showBanOverlay(resolveActivity(activity)));
     } else {
       DrgPluginManager.H.post(DrgAccessGuard::dismissBanOverlay);
-      final Set<Long> cached = loadCachedBannedIds();
-      if (!cached.isEmpty()) {
-        new Thread(() -> {
-          try {
-            if (anyMatch(getActiveUserIds(), cached)) {
-              bannedState = true;
-              if (sp != null) sp.edit().putBoolean(KEY_BAN_LOCKED, true).apply();
-              DrgPluginManager.H.post(() -> showBanOverlay(resolveActivity(activity)));
-            }
-          } catch (Throwable ignored) {}
-        }).start();
-      }
     }
   }
 

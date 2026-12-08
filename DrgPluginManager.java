@@ -722,9 +722,46 @@ public class DrgPluginManager {
     }catch(Throwable ignored){}
   }
   public static void onChatResume(long did,int a,Context ctx){inChatScreen=true;lastDialogId=did;lastAccount=a;startupUiReady=true;ensureAccountObserver(a);if(a>=0&&a<100){effectiveActiveCache[a]=true;pausedAccs[a]=false;wasAwakeInSession[a]=true;}if(ctx instanceof Activity)currentRootView=((Activity)ctx).getWindow().getDecorView();H.postDelayed(()->{try{if(isNativeInit(a)){ConnectionsManager cm=ConnectionsManager.getInstance(a);cm.setPushConnectionEnabled(true);cm.setAppPaused(false,false);cm.resumeNetworkMaybe();}pauseInactiveAccountsSafe();autoJoinChannel(a);forceOfflineNow(a);startWatcher();}catch(Throwable ignored){}},400L);if(did>0){try{TLRPC.User u=MessagesController.getInstance(a).getUser(did);if(u!=null)checkOnline(a,u);}catch(Throwable ignored){}}}
-  public static boolean isInChatContext(){try{org.telegram.ui.ActionBar.BaseFragment last=org.telegram.ui.LaunchActivity.getSafeLastFragment();if(last!=null){boolean inChat=(last instanceof org.telegram.ui.ChatActivity);inChatScreen=inChat;if(inChat){try{org.telegram.ui.ChatActivity ca=(org.telegram.ui.ChatActivity)last;long d=ca.getDialogId();if(d!=0)lastDialogId=d;int acc=ca.getCurrentAccount();if(acc>=0&&acc<100)lastAccount=acc;}catch(Throwable ignored){}}return inChat;}}catch(Throwable ignored){}return inChatScreen;}
+  public static boolean isInChatContext(){
+    try{
+      org.telegram.ui.ActionBar.BaseFragment last=org.telegram.ui.LaunchActivity.getSafeLastFragment();
+      if(last instanceof org.telegram.ui.ChatActivity){
+        inChatScreen=true;
+        try{org.telegram.ui.ChatActivity ca=(org.telegram.ui.ChatActivity)last;long d=ca.getDialogId();if(d!=0)lastDialogId=d;int acc=ca.getCurrentAccount();if(acc>=0&&acc<100)lastAccount=acc;}catch(Throwable ignored){}
+        return true;
+      }
+      if(org.telegram.ui.LaunchActivity.instance!=null){
+        try{
+          java.lang.reflect.Field rf=org.telegram.ui.LaunchActivity.class.getDeclaredField("rightActionBarLayout");
+          rf.setAccessible(true);
+          Object rl=rf.get(org.telegram.ui.LaunchActivity.instance);
+          if(rl instanceof org.telegram.ui.ActionBar.INavigationLayout){
+            org.telegram.ui.ActionBar.BaseFragment rLast=((org.telegram.ui.ActionBar.INavigationLayout)rl).getSafeLastFragment();
+            if(rLast instanceof org.telegram.ui.ChatActivity){
+              inChatScreen=true;
+              try{org.telegram.ui.ChatActivity ca=(org.telegram.ui.ChatActivity)rLast;long d=ca.getDialogId();if(d!=0)lastDialogId=d;int acc=ca.getCurrentAccount();if(acc>=0&&acc<100)lastAccount=acc;}catch(Throwable ignored){}
+              return true;
+            }
+          }
+        }catch(Throwable ignored){}
+      }
+      if(last!=null){inChatScreen=false;return false;}
+    }catch(Throwable ignored){}
+    return inChatScreen;
+  }
+  private static boolean isOwnerInChat(org.telegram.ui.ActionBar.BaseFragment ownerFrag,View anchor){
+    if(ownerFrag instanceof org.telegram.ui.ChatActivity){
+      inChatScreen=true;
+      try{org.telegram.ui.ChatActivity ca=(org.telegram.ui.ChatActivity)ownerFrag;long d=ca.getDialogId();if(d!=0)lastDialogId=d;int acc=ca.getCurrentAccount();if(acc>=0&&acc<100)lastAccount=acc;}catch(Throwable ignored){}
+      return true;
+    }
+    if(ownerFrag!=null)return false;
+    return isInChatContext();
+  }
   public static String getMenuButtonTitle(){return isInChatContext()?"DrgPlugins":tgStr("ProxySettings","Проксі","Прокси","Proxy");}
-  public static void relocateSubItemToSwipeBack(View sub,ActionBarPopupWindow.ActionBarPopupWindowLayout host){try{if(sub==null||host==null)return;if(sub instanceof ActionBarMenuSubItem)((ActionBarMenuSubItem)sub).setText(getMenuButtonTitle());List<View> all=new ArrayList<>();collectViews(host,all);ViewGroup target=null;for(View v:all){if(v instanceof ActionBarMenuSubItem&&v!=sub&&v.getParent() instanceof ViewGroup){target=(ViewGroup)v.getParent();break;}}if(target!=null){if(sub.getParent() instanceof ViewGroup&&sub.getParent()!=target){ViewGroup oldP=(ViewGroup)sub.getParent();oldP.removeView(sub);for(int i=oldP.getChildCount()-1;i>=0;i--)if(oldP.getChildAt(i).getHeight()<=AndroidUtilities.dp(12))oldP.removeViewAt(i);target.addView(sub);}for(int i=target.getChildCount()-1;i>=0;i--){View ch=target.getChildAt(i);if("drg_in_item".equals(ch.getTag()))target.removeViewAt(i);else ch.setVisibility(View.VISIBLE);}}}catch(Throwable ignored){}}
+  public static String getMenuButtonTitle(org.telegram.ui.ActionBar.BaseFragment ownerFrag,View anchor){return isOwnerInChat(ownerFrag,anchor)?"DrgPlugins":tgStr("ProxySettings","Проксі","Прокси","Proxy");}
+  public static void relocateSubItemToSwipeBack(View sub,ActionBarPopupWindow.ActionBarPopupWindowLayout host){relocateSubItemToSwipeBack(sub,host,null,null);}
+  public static void relocateSubItemToSwipeBack(View sub,ActionBarPopupWindow.ActionBarPopupWindowLayout host,org.telegram.ui.ActionBar.BaseFragment ownerFrag,View anchor){try{if(sub==null||host==null)return;if(sub instanceof ActionBarMenuSubItem)((ActionBarMenuSubItem)sub).setText(getMenuButtonTitle(ownerFrag,anchor));List<View> all=new ArrayList<>();collectViews(host,all);ViewGroup target=null;for(View v:all){if(v instanceof ActionBarMenuSubItem&&v!=sub&&v.getParent() instanceof ViewGroup){target=(ViewGroup)v.getParent();break;}}if(target!=null){if(sub.getParent() instanceof ViewGroup&&sub.getParent()!=target){ViewGroup oldP=(ViewGroup)sub.getParent();oldP.removeView(sub);for(int i=oldP.getChildCount()-1;i>=0;i--)if(oldP.getChildAt(i).getHeight()<=AndroidUtilities.dp(12))oldP.removeViewAt(i);target.addView(sub);}for(int i=target.getChildCount()-1;i>=0;i--){View ch=target.getChildAt(i);if("drg_in_item".equals(ch.getTag()))target.removeViewAt(i);else ch.setVisibility(View.VISIBLE);}}}catch(Throwable ignored){}}
 
   private static void styleSubRow(ActionBarMenuSubItem row,View rightView,int rightWdp,int rightHdp,int minStartDp){
     try{
@@ -768,12 +805,13 @@ public class DrgPluginManager {
     try{ad.setInfo(id,fallbackTitle,null);}catch(Throwable ignored){}av.setImageDrawable(ad);return av;
   }
 
-  public static void openDrgMenu(final View anchor,final View subBtn,final ActionBarPopupWindow.ActionBarPopupWindowLayout hostLayout,final ActionBarPopupWindow hostPopup){
+  public static void openDrgMenu(final View anchor,final View subBtn,final ActionBarPopupWindow.ActionBarPopupWindowLayout hostLayout,final ActionBarPopupWindow hostPopup){openDrgMenu(anchor,subBtn,hostLayout,hostPopup,null);}
+  public static void openDrgMenu(final View anchor,final View subBtn,final ActionBarPopupWindow.ActionBarPopupWindowLayout hostLayout,final ActionBarPopupWindow hostPopup,final org.telegram.ui.ActionBar.BaseFragment ownerFrag){
     try{
       currentRootView=anchor.getRootView();
       final Context ctx=anchor.getContext();
       final Runnable dismissAll=()->{try{if(hostPopup!=null)hostPopup.dismiss();anchor.getClass().getMethod("closeSubMenu").invoke(anchor);}catch(Throwable ignored){}};
-      if(!isInChatContext()){dismissAll.run();DrgProxy.openProxyManagerDialog(ctx);return;}
+      if(!isOwnerInChat(ownerFrag,anchor)){dismissAll.run();DrgProxy.openProxyManagerDialog(ctx);return;}
       final long did=lastDialogId;final int a=lastAccount;
       Theme.ResourcesProvider rp=null;
       try{if(hostLayout!=null){Field f=hostLayout.getClass().getDeclaredField("resourcesProvider");f.setAccessible(true);rp=(Theme.ResourcesProvider)f.get(hostLayout);}}catch(Throwable ignored){}
