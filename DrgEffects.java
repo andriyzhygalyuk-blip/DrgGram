@@ -28,6 +28,7 @@ import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.ChatActivityEnterViewAnimatedIconView;
 import org.telegram.ui.Components.CrossOutDrawable;
 import org.telegram.ui.Components.RLottieDrawable;
+import org.telegram.ui.Components.ReplaceableIconDrawable;
 import org.telegram.ui.LaunchActivity;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
@@ -295,6 +296,17 @@ public class DrgEffects {
     }
   }
 
+  private static int countViewTree(View v) {
+    if (v == null) return 0;
+    if (!(v instanceof ViewGroup)) return 1;
+    ViewGroup vg = (ViewGroup) v;
+    int n = 1;
+    for (int i = 0, c = vg.getChildCount(); i < c; i++) {
+      n += countViewTree(vg.getChildAt(i));
+    }
+    return n;
+  }
+
   private static boolean isClassOrSuper(Class<?> cls, String namePart) {
     while (cls != null && cls != Object.class) {
       if (cls.getSimpleName().contains(namePart)) return true;
@@ -406,6 +418,13 @@ public class DrgEffects {
     }
   }
 
+  public static void notifyInputBarTransition() {
+    InputGlowOverlay ov = activeInputOverlay.get();
+    if (ov != null && ov.isAttachedToWindow()) {
+      ov.markViewsDirtyAndBoost(450L);
+    }
+  }
+
   private static boolean isPureBackgroundDrawable(Drawable d) {
     if (d == null) return true;
     if (d instanceof GradientDrawable || d instanceof ShapeDrawable || d instanceof ColorDrawable) return true;
@@ -416,6 +435,10 @@ public class DrgEffects {
 
   private static Drawable extractIconDrawable(Drawable d) {
     if (d == null) return null;
+    if (d instanceof ReplaceableIconDrawable) {
+      Drawable inner = ((ReplaceableIconDrawable) d).getIcon();
+      if (inner != null) d = inner;
+    }
     if (d instanceof RLottieDrawable || d instanceof BitmapDrawable) return d;
     if (d.getClass().getSimpleName().contains("CombinedDrawable")) {
       try {
@@ -864,7 +887,7 @@ public class DrgEffects {
     private View cachedRecordedAudioPanel;
     private long lastRecordPanelResolveMs = 0L;
     private long lastViewScanMs = 0L;
-    private int lastChildCount = -1;
+    private int lastTreeCount = -1;
     private boolean sensorAcquired = false;
 
     private final TextWatcher etWatcher = new TextWatcher() {
@@ -897,6 +920,12 @@ public class DrgEffects {
       invalidate();
     }
 
+    void markViewsDirtyAndBoost(long durationMs) {
+      lastTreeCount = -1;
+      lastViewScanMs = 0L;
+      triggerTransitionBoost(durationMs);
+    }
+
     private void updateSensorBinding(boolean active) {
       if (active && !sensorAcquired) {
         sensorAcquired = true;
@@ -912,6 +941,7 @@ public class DrgEffects {
       super.onAttachedToWindow();
       activeInputOverlay = new WeakReference<>(this);
       updateSensorBinding(getWindowVisibility() == VISIBLE);
+      markViewsDirtyAndBoost(850L);
     }
 
     @Override
@@ -995,7 +1025,7 @@ public class DrgEffects {
       tmpViews.clear();
       collectViews(enterView, tmpViews);
       lastViewScanMs = now;
-      lastChildCount = enterView.getChildCount();
+      lastTreeCount = tmpViews.size();
       for (int i = 0; i < tmpViews.size(); i++) {
         View v = tmpViews.get(i);
         if (v instanceof EditText && v.getVisibility() == View.VISIBLE) {
@@ -1189,12 +1219,12 @@ public class DrgEffects {
 
       boolean rcDrawing = (now - lastRecordCircleDrawMs) < 35L;
 
-      int curChildCount = enterView.getChildCount();
-      if (tmpViews.isEmpty() || curChildCount != lastChildCount || (now - lastViewScanMs) >= 200L) {
+      int curTreeCount = countViewTree(enterView);
+      if (tmpViews.isEmpty() || curTreeCount != lastTreeCount || (now - lastViewScanMs) >= 200L) {
         tmpViews.clear();
         collectViews(enterView, tmpViews);
         lastViewScanMs = now;
-        lastChildCount = curChildCount;
+        lastTreeCount = tmpViews.size();
       }
 
       View rightBtn = null;
