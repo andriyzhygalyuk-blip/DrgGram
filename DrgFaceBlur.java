@@ -294,7 +294,11 @@ public class DrgFaceBlur {
       "}\n";
 
   private static final String BLUR_FRAG_SHADER =
+      "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+      "precision highp float;\n" +
+      "#else\n" +
       "precision mediump float;\n" +
+      "#endif\n" +
       "varying vec2 vTexCoord;\n" +
       "uniform sampler2D sTexture;\n" +
       "uniform int uFaceCount;\n" +
@@ -400,7 +404,22 @@ public class DrgFaceBlur {
     private ByteBuffer readBuf;
     private byte[] rgbaCopy;
     private final float[] faceArr = new float[MAX_FACES * 4];
+    private final int[] tmpAttrib = new int[2];
     private boolean captureActive = false;
+
+    private int saveAndEnableAttrib(int loc) {
+      if (loc < 0) return 0;
+      GLES20.glGetVertexAttribiv(loc, GLES20.GL_VERTEX_ATTRIB_ARRAY_ENABLED, tmpAttrib, 0);
+      int prev = tmpAttrib[0];
+      if (prev == 0) GLES20.glEnableVertexAttribArray(loc);
+      return prev;
+    }
+
+    private static void restoreAttrib(int loc, int prevEnabled) {
+      if (loc >= 0 && prevEnabled == 0) {
+        GLES20.glDisableVertexAttribArray(loc);
+      }
+    }
 
     public boolean isCaptureActive() {
       return captureActive;
@@ -512,6 +531,8 @@ public class DrgFaceBlur {
       if (!ensurePrograms() || !ensureOffscreen(w, h)) return false;
       GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, offFbo);
       GLES20.glViewport(0, 0, w, h);
+      GLES20.glClearColor(0f, 0f, 0f, 1f);
+      GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
       captureActive = true;
       return true;
     }
@@ -521,7 +542,11 @@ public class DrgFaceBlur {
       captureActive = false;
 
       boolean blendWas = GLES20.glIsEnabled(GLES20.GL_BLEND);
+      boolean scissorWas = GLES20.glIsEnabled(GLES20.GL_SCISSOR_TEST);
+      boolean depthWas = GLES20.glIsEnabled(GLES20.GL_DEPTH_TEST);
       if (blendWas) GLES20.glDisable(GLES20.GL_BLEND);
+      if (scissorWas) GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+      if (depthWas) GLES20.glDisable(GLES20.GL_DEPTH_TEST);
 
       if (DetectorEngine.shouldSampleNow() && ensureDetectBuffer(w, h)) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, detFbo);
@@ -532,15 +557,16 @@ public class DrgFaceBlur {
         GLES20.glUniform1i(flipSamplerLoc, 0);
         posBuf.position(0);
         texBuf.position(0);
-        GLES20.glEnableVertexAttribArray(flipPosLoc);
+        int prevFlipPos = saveAndEnableAttrib(flipPosLoc);
+        int prevFlipTex = saveAndEnableAttrib(flipTexLoc);
         GLES20.glVertexAttribPointer(flipPosLoc, 2, GLES20.GL_FLOAT, false, 0, posBuf);
-        GLES20.glEnableVertexAttribArray(flipTexLoc);
         GLES20.glVertexAttribPointer(flipTexLoc, 2, GLES20.GL_FLOAT, false, 0, texBuf);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-        GLES20.glDisableVertexAttribArray(flipPosLoc);
-        GLES20.glDisableVertexAttribArray(flipTexLoc);
+        restoreAttrib(flipPosLoc, prevFlipPos);
+        restoreAttrib(flipTexLoc, prevFlipTex);
 
         readBuf.position(0);
+        GLES20.glPixelStorei(GLES20.GL_PACK_ALIGNMENT, 4);
         GLES20.glReadPixels(0, 0, detW, detH, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, readBuf);
         readBuf.position(0);
         readBuf.get(rgbaCopy);
@@ -561,16 +587,18 @@ public class DrgFaceBlur {
       GLES20.glUniform2f(blurTexelLoc, 1f / Math.max(1, w), 1f / Math.max(1, h));
       posBuf.position(0);
       texBuf.position(0);
-      GLES20.glEnableVertexAttribArray(blurPosLoc);
+      int prevBlurPos = saveAndEnableAttrib(blurPosLoc);
+      int prevBlurTex = saveAndEnableAttrib(blurTexLoc);
       GLES20.glVertexAttribPointer(blurPosLoc, 2, GLES20.GL_FLOAT, false, 0, posBuf);
-      GLES20.glEnableVertexAttribArray(blurTexLoc);
       GLES20.glVertexAttribPointer(blurTexLoc, 2, GLES20.GL_FLOAT, false, 0, texBuf);
       GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-      GLES20.glDisableVertexAttribArray(blurPosLoc);
-      GLES20.glDisableVertexAttribArray(blurTexLoc);
+      restoreAttrib(blurPosLoc, prevBlurPos);
+      restoreAttrib(blurTexLoc, prevBlurTex);
       GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
       GLES20.glUseProgram(0);
 
+      if (depthWas) GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+      if (scissorWas) GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
       if (blendWas) GLES20.glEnable(GLES20.GL_BLEND);
     }
 
