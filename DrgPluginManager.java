@@ -33,7 +33,7 @@ public class DrgPluginManager {
   private static final String CH="drg_ch_v2",BG_CH="drg_bg_keep";
   private static final String DOC_URL="https://docs.google.com/document/d/1btgRdksHoj0noo8_qTP9z5TL5aFydR8ORU7eoHBjDSs/export?format=txt";
   private static final String[] DEVS={"S~SM-S948B:37","S~SM-S946B:37","S~SM-S941B:37","S~SM-F976B:37","S~SM-F776B:37","G~11 Pro XL:37","G~11 Pro:37","G~11 Pro Fold:37","G~11:37","Y~GE54:37","M~XT2651-1:37","M~XT2601-2:37","A~AI2601D:37","A~AI2601H:37","N~A069P:37","S~SM-S938B:37","S~SM-S936B:37","S~SM-S931B:37","S~SM-F966B:37","S~SM-F766B:37","S~SM-S937B:37","G~10 Pro XL:37","G~10 Pro:37","G~10 Pro Fold:37","G~10:37","G~10a:37","Y~FS54:37","M~XT2551-6:36","M~XT2503-2:36","M~XT2505-1:36","A~AI2501D:36","A~AI2501H:36","N~A065:36","N~A059P:36","N~A059:36","S~SM-S928B:36","S~SM-S926B:36","S~SM-S921B:36","S~SM-F956B:36","S~SM-F741B:36","S~SM-S721B:36","G~9 Pro XL:36","G~9 Pro:36","G~9 Pro Fold:36","G~9:36","G~9a:36","Y~EC54:36","Y~ES54:35","M~XT2401-1:35","M~XT2451-3:35","M~XT2403-2:35","A~_AI2401_A:35","A~_AI2401_H:35","N~A015:35","HTC 2QDA100:35","H~1600:35","S~SM-A576B:36","S~SM-A376B:36","S~SM-A566B:36","S~SM-A366B:36","S~SM-A556B:36","S~SM-A356B:36","S~SM-M556B:35","G~8 Pro:36","G~8:36","G~8a:36","M~XT2429-1:35","M~XT2419-2:35","M~XT2435-1:35","N~A142:35","N~A001:35","HTC 2QCB100:34","H~1667:35","H~1632:35","H~1595:35","S~SM-S918B:35","S~SM-S916B:35","S~SM-S911B:35","S~SM-F946B:35","S~SM-F731B:35","S~SM-S711B:35","S~SM-A546B:35","S~SM-A346B:35","G~Fold:35","G~7 Pro:35","G~7:35","G~7a:35","Y~DQ54:35","Y~DE54:35","M~XT2301-4:34","M~XT2321-1:34","M~XT2303-2:34","A~_AI2302:34","A~_AI2205_A:34","N~A063:34","S~SM-S908B:34","S~SM-S906B:34","S~SM-F936B:34","G~6 Pro:34","Y~CT54:34"};
-  public static volatile long lastDialogId=0,allowReadUntil=0,lastIntroPlayMs=0,lastDocFetchMs=0,lastKeepAliveMs=0,lastBgPingMs=0;
+  public static volatile long lastDialogId=0,lastIntroPlayMs=0,lastDocFetchMs=0,lastKeepAliveMs=0,lastBgPingMs=0;
   public static volatile int lastAccount=0,lastActiveSwitched=-1,pendingSwitchOutAcc=-1;
   public static volatile boolean inChatScreen=false,startupUiReady=false;
   public static volatile View currentRootView=null;
@@ -481,14 +481,6 @@ public class DrgPluginManager {
     H.postAtTime(()->forceOfflineNow(a),tok,up+7000L);
     H.postAtTime(()->forceOfflineNow(a),tok,up+13000L);
   }
-  private static void applyGhostSendFlags(final int a,final TLObject req){
-    if(req==null||!isGhostOnlineHidden(a))return;
-    if(req instanceof TLRPC.TL_messages_sendMessage){((TLRPC.TL_messages_sendMessage)req).background=true;}
-    else if(req instanceof TLRPC.TL_messages_sendMedia){((TLRPC.TL_messages_sendMedia)req).background=true;}
-    else if(req instanceof TLRPC.TL_messages_forwardMessages){((TLRPC.TL_messages_forwardMessages)req).background=true;}
-    else if(req instanceof TLRPC.TL_messages_sendInlineBotResult){((TLRPC.TL_messages_sendInlineBotResult)req).background=true;}
-    else if(req instanceof TLRPC.TL_messages_sendMultiMedia){((TLRPC.TL_messages_sendMultiMedia)req).background=true;}
-  }
   public static boolean handleChunkedDelete(final int a,final ArrayList<Integer> msgs,final ArrayList<Long> rnds,final TLRPC.EncryptedChat enc,final long did,final int topicId,final boolean forAll,final int mode){if(inChunkDel||msgs==null||msgs.size()<=100)return false;sendDeleteChunk(a,new ArrayList<>(msgs),0,rnds,enc,did,topicId,forAll,mode);return true;}
   private static void sendDeleteChunk(final int a,final List<Integer> all,final int st,final ArrayList<Long> rnds,final TLRPC.EncryptedChat enc,final long did,final int topicId,final boolean forAll,final int mode){if(st>=all.size()){updateProgressBanner("",true);return;}final int end=Math.min(st+100,all.size());final ArrayList<Integer> batch=new ArrayList<>(all.subList(st,end));updateProgressBanner(tr("Видалення: ","Удаление: ","Deleting: ")+((end*100)/all.size())+"% ("+end+"/"+all.size()+")",false);H.post(()->{try{inChunkDel=true;MessagesController.getInstance(a).deleteMessages(batch,rnds,enc,did,topicId,forAll,mode);}catch(Throwable ignored){}finally{inChunkDel=false;}});if(end<all.size())H.postDelayed(()->sendDeleteChunk(a,all,end,rnds,enc,did,topicId,forAll,mode),350);else H.postDelayed(()->updateProgressBanner("",true),1500);}
   @SuppressWarnings("unchecked") public static boolean shouldBlockRequest(final int a,final TLObject req){
@@ -504,14 +496,12 @@ public class DrgPluginManager {
     if(DrgExtra.interceptProtectedForward(a,req))return true;
     if(DrgExtra.shouldBlockReadContents(a,req))return true;
     if(n.contains("privacy"))return false;
-    if(isGhostOpt(a,0)&&System.currentTimeMillis()>allowReadUntil&&(n.contains("readhistory")||n.contains("readdiscussion")||n.contains("readencrypted")||n.contains("readmessagecontents")||n.contains("readmentions")||n.contains("readreactions")||n.contains("readsavedhistory")||n.contains("readpollvotes")))return true;
+    if(isGhostOpt(a,0)&&(n.contains("readhistory")||n.contains("readdiscussion")||n.contains("readencrypted")||n.contains("readmessagecontents")||n.contains("readmentions")||n.contains("readreactions")||n.contains("readsavedhistory")||n.contains("readpollvotes")))return true;
     if(isGhostOpt(a,1)&&n.contains("readstories"))return true;
     if(isGhostOpt(a,3)&&(n.contains("settyping")||n.contains("encryptedtyping")))return true;
     if((isGhostOnlineHidden(a)||isGhostOpt(a,3))&&n.contains("savedraft"))return true;
     if(n.contains("updatestatus")){try{if(isGhostOnlineHidden(a))req.getClass().getField("offline").setBoolean(req,true);cachedOfflineReq=req;}catch(Throwable ignored){}return false;}
     if(n.contains("deletemessages")){try{Field idF=req.getClass().getField("id");ArrayList<Integer> ids=(ArrayList<Integer>)idF.get(req);if(ids!=null&&ids.size()>100){List<Integer> copy=new ArrayList<>(ids);idF.set(req,new ArrayList<>(copy.subList(0,100)));for(int s=100;s<copy.size();s+=100){final int st=s,en=Math.min(s+100,copy.size());H.postDelayed(()->{try{TLObject nr=(TLObject)req.getClass().getDeclaredConstructor().newInstance();for(Field f:req.getClass().getFields()){try{f.set(nr,f.get(req));}catch(Throwable ignored){}}idF.set(nr,new ArrayList<>(copy.subList(st,en)));ConnectionsManager.getInstance(a).sendRequest(nr,(r2,e2)->{});}catch(Throwable ignored){}},(s/100)*350L);}}}catch(Throwable ignored){}}
-    applyGhostSendFlags(a,req);
-    if(n.contains("sendmessage")||n.contains("sendmedia")||n.contains("sendmulti")||n.contains("forwardmessages")||n.contains("sendreaction")||n.contains("sendpaidreaction")||n.contains("sendinlinebotresult")||n.contains("sendscheduledmessages")||n.contains("sendquickreplymessages")||n.contains("sendvote")||n.contains("sendencrypted")){if(sp(a).getBoolean("ghost_read_inter",true))allowReadUntil=System.currentTimeMillis()+3000L;}
     return false;
   }
   public static int readAudio(AudioRecord rec,ByteBuffer buf,int size){return DrgVoice.readAudio(rec,buf,size,getVoiceMode(lastAccount));}
@@ -1087,14 +1077,14 @@ public class DrgPluginManager {
         page[0]=6;syncPages.run();
       });
 
-      final String[] gKeys={"gh_msg","gh_stories","gh_online","gh_typing","gh_offline","gh_interact"};
-      final int[] gIcons={DrgIcons.GHOST_MSG,DrgIcons.GHOST_STORIES,DrgIcons.GHOST_ONLINE,DrgIcons.GHOST_TYPING,DrgIcons.GHOST_AUTO_OFFLINE,DrgIcons.GHOST_INTERACT};
-      for(int i=0;i<6;i++){
-        final int idx=i;final ActionBarMenuSubItem sub=new ActionBarMenuSubItem(ctx,false,i==5,fRp);sub.setTag("drg_in_item");
-        boolean val=idx<5?isGhostOpt(a,idx):sp(a).getBoolean("ghost_read_inter",true);
+      final String[] gKeys={"gh_msg","gh_stories","gh_online","gh_typing","gh_offline"};
+      final int[] gIcons={DrgIcons.GHOST_MSG,DrgIcons.GHOST_STORIES,DrgIcons.GHOST_ONLINE,DrgIcons.GHOST_TYPING,DrgIcons.GHOST_AUTO_OFFLINE};
+      for(int i=0;i<5;i++){
+        final int idx=i;final ActionBarMenuSubItem sub=new ActionBarMenuSubItem(ctx,false,i==4,fRp);sub.setTag("drg_in_item");
+        boolean val=isGhostOpt(a,idx);
         sub.setTextAndIcon(DrgLang.get(gKeys[idx]),0,DrgIcons.makeAdaptiveSvg(gIcons[idx]));
         final View tgl=DrgIcons.makeSwitchView(ctx,val);styleSubRow(sub,tgl,38,22);sub.setVisibility(View.GONE);
-        sub.setOnClickListener(v->{boolean cur=idx<5?isGhostOpt(a,idx):sp(a).getBoolean("ghost_read_inter",true);boolean nx=!cur;if(idx<5)sp(a).edit().putBoolean("ghost_"+idx,nx).apply();else sp(a).edit().putBoolean("ghost_read_inter",nx).apply();DrgIcons.setSwitchState(tgl,nx);iGhost.setText(DrgLang.get("pl_ghost")+" "+getGhostCount(a)+"/5");forceOfflineNow(a);H.postDelayed(()->forceOfflineNow(a),200L);v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);});
+        sub.setOnClickListener(v->{boolean nx=!isGhostOpt(a,idx);sp(a).edit().putBoolean("ghost_"+idx,nx).apply();DrgIcons.setSwitchState(tgl,nx);iGhost.setText(DrgLang.get("pl_ghost")+" "+getGhostCount(a)+"/5");forceOfflineNow(a);H.postDelayed(()->forceOfflineNow(a),200L);v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);});
         box.addView(sub);ghostItems.add(sub);
       }
 
