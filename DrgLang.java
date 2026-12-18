@@ -67,7 +67,40 @@ public class DrgLang {
       "Mute PM","Мут в ЛС","Мут в ЛС","كتم الخاص","سایلنت پی‌وی","Özel sohbeti sustur","Privat-Chat stummschalten","Muet en MP","Silenciar MP","Silenzia PM","Silenciar PV","Wycisz PW","Bisukan PM","पीएम म्यूट","私聊静音","DMをミュート","개인 채팅 음소거","Shaxsiy chatni o'chirish","Жеке чатты өшіру","Мут у ПП","Şəxsi söhbəti susdur","Tắt tiếng tin nhắn riêng","ปิดเสียงแชทส่วนตัว","Privéchat dempen","Ztlumit SZ","Dezactivează sunet PM","השתק צ'אט פרטי"
     });
     M.put("pl_delown",new String[]{
-      "Delete own messages","Видалити свої СМС","Удалить свои СМС","حذف رسائلي","حذف پیام‌های خود","Kendi mesajlarımı sil","Eigene Nachrichten löschen","Supprimer mes messages","Eliminar mis mensajes","Elimina i miei messaggi","Apagar minhas mensagens","Usuń własne wiadomości","Hapus pesan sendiri","अपने संदेश हटाएं","删除自己的消息","自分のメッセージを削除","내 메시지 삭제","O'z xabarlarini o'chirish","Өз хабарларын жою","Выдаліць свае СМС","Öz mesajlarını sil","Xóa tin nhắn của tôi","ลบข้อความของตัวเอง","Eigen berichten verwijderen","Smazat vlastní zprávy","Șterge mesajele proprii","מחק את ההודעות שלי"
+      "Delete only own messages","Видалити тільки свої повідомлення","Удалить только свои сообщения","حذف رسائلي فقط","حذف فقط پیام‌های خود","Yalnızca kendi mesajlarımı sil","Nur eigene Nachrichten löschen","Supprimer uniquement mes messages","Eliminar solo mis mensajes","Elimina solo i miei messaggi","Apagar apenas minhas mensagens","Usuń tylko własne wiadomości","Hapus hanya pesan sendiri","केवल अपने संदेश हटाएं","仅删除自己的消息","自分のメッセージのみ削除","내 메시지만 삭제","Faqat o'z xabarlarini o'chirish","Тек өз хабарларын жою","Выдаліць толькі свае паведамленні","Yalnız öz mesajlarımı sil","Chỉ xóa tin nhắn của tôi","ลบเฉพาะข้อความของตัวเอง","Alleen eigen berichten verwijderen","Smazat pouze vlastní zprávy","Șterge doar mesajele proprii","מחק רק את ההודעות שלי"
+    });
+    M.put("pl_autodel_own",new String[]{
+      "Auto-delete own messages","Авто-видалення своїх повідомлень","Автоудаление своих сообщений","الحذف التلقائي لرسائلي","حذف خودکار پیام‌های خود","Kendi mesajlarını otomatik sil","Eigene Nachrichten automatisch löschen","Suppression auto de mes messages","Autoeliminar mis mensajes","Auto-elimina i miei messaggi","Autoexcluir minhas mensagens","Auto-usuwanie własnych wiadomości","Hapus otomatis pesan sendiri","अपने संदेश स्वतः हटाएं","自动删除自己的消息","自分のメッセージを自動削除","내 메시지 자동 삭제","O'z xabarlarini avto-o'chirish","Өз хабарларын авто-жою","Аўта-выдаленне сваіх паведамленняў","Öz mesajlarını avto-sil","Tự động xóa tin nhắn của tôi","ลบข้อความของตัวเองอัตโนมัติ","Eigen berichten automatisch verwijderen","Automatické mazání vlastních zpráv","Ștergere automată a mesajelor proprii","מחיקה אוטומטית של ההודעות שלי"
+    });
+    M.put("ad_own_global",new String[]{
+      "Apply to all chats","Для всіх чатів","Для всех чатов","تطبيق على كل الدردشات","اعمال برای همه چت‌ها","Tüm sohbetlere uygula","Für alle Chats aktivieren","Appliquer à tous les chats","Aplicar a todos los chats","Applica a tutte le chat","Aplicar a todos os chats","Dla wszystkich czatów","Terapkan ke semua obrolan","सभी चैट पर लागू करें","应用于所有聊天","すべてのチャットに適用","모든 채팅에 적용","Barcha chatlar uchun","Барлық чаттар үшін","Для ўсіх чатаў","Bütün söhbətlər üçün","Áp dụng cho mọi đoạn chat","ใช้กับแชททั้งหมด","Toepassen op alle chats","Pro všechny chaty","Pentru toate chaturile","החל על כל הצ'אטים"
+    });
+    M.put("ad_own_off",new String[]{
+      "Off","Вимкнено","Выключено","إيقاف","خاموش","Kapalı","Aus","Désactivé","Desactivado","Disattivato","Desativado","Wyłączone","Mati","बंद","关闭","オフ","꺼짐","O'chirilgan","Өшірулі","Выключана","Sönülü","Tắt","ปิด","Uit","Vypnuto","Oprit","כבוי"
+    });
+    M.put("ad_own_3s",new String[]{
+      "3 seconds","3 секунди","3 секунды","3 ثوانٍ","۳ ثانیه","3 saniye","3 Sekunden","3 secondes","3 segundos","3 secondi","3 segundos","3 sekundy","3 detik","3 सेकंड","3 秒","3秒","3초","3 soniya","3 секунд","3 секунды","3 saniyə","3 giây","3 วินาที","3 seconden","3 sekundy","3 secunde","3 שניות"
+    });
+    M.put("ad_own_30s",new String[]{
+      "30 seconds","30 секунд","30 секунд","30 ثانية","۳۰ ثانیه","30 saniye","30 Sekunden","30 secondes","30 segundos","30 secondi","30 segundos","30 sekund","30 detik","30 सेकंड","30 秒","30秒","30초","30 soniya","30 секунд","30 секунд","30 saniyə","30 giây","30 วินาที","30 seconden","30 sekund","30 secunde","30 שניות"
+    });
+    M.put("ad_own_5m",new String[]{
+      "5 minutes","5 хвилин","5 минут","5 دقائق","۵ دقیقه","5 dakika","5 Minuten","5 minutes","5 minutos","5 minuti","5 minutos","5 minut","5 menit","5 मिनट","5 分钟","5分","5분","5 daqiqa","5 минут","5 хвілін","5 dəqiqə","5 phút","5 นาที","5 minuten","5 minut","5 minute","5 דקות"
+    });
+    M.put("ad_own_1h",new String[]{
+      "1 hour","1 година","1 час","ساعة واحدة","۱ ساعت","1 saat","1 Stunde","1 heure","1 hora","1 ora","1 hora","1 godzina","1 jam","1 घंटा","1 小时","1時間","1시간","1 soat","1 сағат","1 гадзіна","1 saat","1 giờ","1 ชั่วโมง","1 uur","1 hodina","1 oră","שעה אחת"
+    });
+    M.put("ad_own_6h",new String[]{
+      "6 hours","6 годин","6 часов","6 ساعات","۶ ساعت","6 saat","6 Stunden","6 heures","6 horas","6 ore","6 horas","6 godzin","6 jam","6 घंटे","6 小时","6時間","6시간","6 soat","6 сағат","6 гадзін","6 saat","6 giờ","6 ชั่วโมง","6 uur","6 hodin","6 ore","6 שעות"
+    });
+    M.put("ad_own_1d",new String[]{
+      "1 day","1 день","1 день","يوم واحد","۱ روز","1 gün","1 Tag","1 jour","1 día","1 giorno","1 dia","1 dzień","1 hari","1 दिन","1 天","1日","1일","1 kun","1 күн","1 дзень","1 gün","1 ngày","1 วัน","1 dag","1 den","1 zi","יום אחד"
+    });
+    M.put("ad_own_1mo",new String[]{
+      "1 month","1 місяць","1 месяц","شهر واحد","۱ ماه","1 ay","1 Monat","1 mois","1 mes","1 mese","1 mês","1 miesiąc","1 bulan","1 महीना","1 个月","1か月","1개월","1 oy","1 ай","1 месяц","1 ay","1 tháng","1 เดือน","1 maand","1 měsíc","1 lună","חודש אחד"
+    });
+    M.put("pl_faceblur",new String[]{
+      "Face blur","Блюр обличчя","Размытие лица","تمويه الوجه","تار کردن چهره","Yüz bulanıklaştırma","Gesicht weichzeichnen","Flouter le visage","Desenfocar rostro","Sfoca volto","Desfocar rosto","Rozmycie twarzy","Buramkan wajah","चेहरा धुंधला करें","人脸模糊","顔ぼかし","얼굴 블러","Yuzni xiralashtirish","Бетті бұлдырату","Блюр твару","Üz bulanıqlaşdırma","Làm mờ khuôn mặt","เบลอใบหน้า","Gezicht vervagen","Rozmazání obličeje","Blur față","טשטוש פנים"
     });
     M.put("pl_log",new String[]{
       "Log","Журнал","Журнал","السجل","گزارش","Günlük","Protokoll","Journal","Registro","Registro","Registro","Dziennik","Log","लॉग","日志","ログ","로그","Jurnal","Журнал","Журнал","Jurnal","Nhật ký","บันทึก","Logboek","Protokol","Jurnal","יומן"

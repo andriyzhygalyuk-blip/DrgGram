@@ -38,6 +38,8 @@ public class DrgIcons {
   public static final int TDATA_IMPORT = 23;
   public static final int TDATA_EXPORT = 24;
   public static final int SHIELD = 25;
+  public static final int AUTO_DELETE_OWN = 26;
+  public static final int FACE_BLUR = 27;
 
   public static int adaptiveColor() {
     try {
@@ -408,6 +410,25 @@ public class DrgIcons {
             path.lineTo(cx - r * 0.78f, cy - r * 0.56f);
             path.close();
             c.drawPath(path, p);
+            break;
+          }
+          case AUTO_DELETE_OWN: {
+            c.drawArc(new RectF(cx - r * 0.76f, cy - r * 0.66f, cx + r * 0.76f, cy + r * 0.86f), -60, 290, false, p);
+            c.drawLine(cx - r * 0.24f, cy - r * 0.92f, cx + r * 0.24f, cy - r * 0.92f, p);
+            c.drawLine(cx, cy - r * 0.92f, cx, cy - r * 0.68f, p);
+            c.drawLine(cx, cy + r * 0.1f, cx, cy - r * 0.32f, p);
+            c.drawLine(cx, cy + r * 0.1f, cx + r * 0.34f, cy + r * 0.24f, p);
+            c.drawCircle(cx + r * 0.52f, cy - r * 0.56f, r * 0.12f, fillP);
+            break;
+          }
+          case FACE_BLUR: {
+            c.drawRoundRect(new RectF(cx - r * 0.84f, cy - r * 0.84f, cx + r * 0.84f, cy + r * 0.84f), r * 0.34f, r * 0.34f, p);
+            c.drawCircle(cx, cy - r * 0.16f, r * 0.30f, p);
+            path.moveTo(cx - r * 0.50f, cy + r * 0.58f);
+            path.cubicTo(cx - r * 0.50f, cy + r * 0.20f, cx + r * 0.50f, cy + r * 0.20f, cx + r * 0.50f, cy + r * 0.58f);
+            c.drawPath(path, p);
+            c.drawCircle(cx - r * 0.52f, cy - r * 0.48f, r * 0.08f, fillP);
+            c.drawCircle(cx + r * 0.52f, cy - r * 0.48f, r * 0.08f, fillP);
             break;
           }
           case CHECK:
