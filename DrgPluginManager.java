@@ -431,13 +431,14 @@ public class DrgPluginManager {
   public static boolean isGhostOpt(int a,int idx){return sp(a).getBoolean("ghost_"+idx,false);}
   public static boolean isGhostOnlineHidden(int a){return a>=0&&a<100&&(isGhostOpt(a,2)||isGhostOpt(a,4));}
   public static int getGhostCount(int a){int c=0;for(int i=0;i<5;i++)if(isGhostOpt(a,i))c++;return c;}
-  public static void sendImmediateOfflineSync(final int a){
+  public static void sendImmediateOfflineSync(final int a){sendImmediateOfflineSync(a,0);}
+  public static void sendImmediateOfflineSync(final int a,final int flags){
     try{
       if(a<0||a>=100||!isGhostOnlineHidden(a)||!UserConfig.getInstance(a).isClientActivated())return;
       org.telegram.tgnet.tl.TL_account.updateStatus req=new org.telegram.tgnet.tl.TL_account.updateStatus();
       req.offline=true;
       cachedOfflineReq=req;
-      ConnectionsManager.getInstance(a).sendRequestSync(req,null,null,null,0,ConnectionsManager.DEFAULT_DATACENTER_ID,ConnectionsManager.ConnectionTypeGeneric,true);
+      ConnectionsManager.getInstance(a).sendRequestSync(req,null,null,null,flags,ConnectionsManager.DEFAULT_DATACENTER_ID,ConnectionsManager.ConnectionTypeGeneric,true);
     }catch(Throwable ignored){}
   }
   public static void forceOfflineNow(final int a){
@@ -468,15 +469,16 @@ public class DrgPluginManager {
         n.contains("joinchannel")||n.contains("importchatinvite")||n.contains("addchatuser")||
         n.contains("createchat")||n.contains("createchannel")||n.contains("requestcall")||n.contains("acceptcall");
   }
-  public static void onOnlineTriggerSent(final int a){
+  public static void onOnlineTriggerSent(final int a){onOnlineTriggerSent(a,false);}
+  public static void onOnlineTriggerSent(final int a,final boolean batched){
     if(a<0||a>=100||!isGhostOnlineHidden(a))return;
-    sendImmediateOfflineSync(a);
+    sendImmediateOfflineSync(a,batched?ConnectionsManager.RequestFlagInvokeAfter:0);
     final Object tok=OFFLINE_TOKENS[a];
     H.removeCallbacksAndMessages(tok);
     long up=SystemClock.uptimeMillis();
-    H.postAtTime(()->forceOfflineNow(a),tok,up+180L);
-    H.postAtTime(()->forceOfflineNow(a),tok,up+900L);
-    H.postAtTime(()->forceOfflineNow(a),tok,up+2600L);
+    H.postAtTime(()->forceOfflineNow(a),tok,up+120L);
+    H.postAtTime(()->forceOfflineNow(a),tok,up+550L);
+    H.postAtTime(()->forceOfflineNow(a),tok,up+1800L);
   }
   public static boolean handleChunkedDelete(final int a,final ArrayList<Integer> msgs,final ArrayList<Long> rnds,final TLRPC.EncryptedChat enc,final long did,final int topicId,final boolean forAll,final int mode){if(inChunkDel||msgs==null||msgs.size()<=100)return false;sendDeleteChunk(a,new ArrayList<>(msgs),0,rnds,enc,did,topicId,forAll,mode);return true;}
   private static void sendDeleteChunk(final int a,final List<Integer> all,final int st,final ArrayList<Long> rnds,final TLRPC.EncryptedChat enc,final long did,final int topicId,final boolean forAll,final int mode){if(st>=all.size()){updateProgressBanner("",true);return;}final int end=Math.min(st+100,all.size());final ArrayList<Integer> batch=new ArrayList<>(all.subList(st,end));updateProgressBanner(tr("Видалення: ","Удаление: ","Deleting: ")+((end*100)/all.size())+"% ("+end+"/"+all.size()+")",false);H.post(()->{try{inChunkDel=true;MessagesController.getInstance(a).deleteMessages(batch,rnds,enc,did,topicId,forAll,mode);}catch(Throwable ignored){}finally{inChunkDel=false;}});if(end<all.size())H.postDelayed(()->sendDeleteChunk(a,all,end,rnds,enc,did,topicId,forAll,mode),350);else H.postDelayed(()->updateProgressBanner("",true),1500);}
