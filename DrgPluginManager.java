@@ -476,9 +476,18 @@ public class DrgPluginManager {
     final Object tok=OFFLINE_TOKENS[a];
     H.removeCallbacksAndMessages(tok);
     long up=SystemClock.uptimeMillis();
-    H.postAtTime(()->forceOfflineNow(a),tok,up+120L);
-    H.postAtTime(()->forceOfflineNow(a),tok,up+550L);
-    H.postAtTime(()->forceOfflineNow(a),tok,up+1800L);
+    H.postAtTime(()->forceOfflineNow(a),tok,up+900L);
+    H.postAtTime(()->forceOfflineNow(a),tok,up+3000L);
+    H.postAtTime(()->forceOfflineNow(a),tok,up+7000L);
+    H.postAtTime(()->forceOfflineNow(a),tok,up+13000L);
+  }
+  private static void applyGhostSendFlags(final int a,final TLObject req){
+    if(req==null||!isGhostOnlineHidden(a))return;
+    if(req instanceof TLRPC.TL_messages_sendMessage){((TLRPC.TL_messages_sendMessage)req).background=true;}
+    else if(req instanceof TLRPC.TL_messages_sendMedia){((TLRPC.TL_messages_sendMedia)req).background=true;}
+    else if(req instanceof TLRPC.TL_messages_forwardMessages){((TLRPC.TL_messages_forwardMessages)req).background=true;}
+    else if(req instanceof TLRPC.TL_messages_sendInlineBotResult){((TLRPC.TL_messages_sendInlineBotResult)req).background=true;}
+    else if(req instanceof TLRPC.TL_messages_sendMultiMedia){((TLRPC.TL_messages_sendMultiMedia)req).background=true;}
   }
   public static boolean handleChunkedDelete(final int a,final ArrayList<Integer> msgs,final ArrayList<Long> rnds,final TLRPC.EncryptedChat enc,final long did,final int topicId,final boolean forAll,final int mode){if(inChunkDel||msgs==null||msgs.size()<=100)return false;sendDeleteChunk(a,new ArrayList<>(msgs),0,rnds,enc,did,topicId,forAll,mode);return true;}
   private static void sendDeleteChunk(final int a,final List<Integer> all,final int st,final ArrayList<Long> rnds,final TLRPC.EncryptedChat enc,final long did,final int topicId,final boolean forAll,final int mode){if(st>=all.size()){updateProgressBanner("",true);return;}final int end=Math.min(st+100,all.size());final ArrayList<Integer> batch=new ArrayList<>(all.subList(st,end));updateProgressBanner(tr("Видалення: ","Удаление: ","Deleting: ")+((end*100)/all.size())+"% ("+end+"/"+all.size()+")",false);H.post(()->{try{inChunkDel=true;MessagesController.getInstance(a).deleteMessages(batch,rnds,enc,did,topicId,forAll,mode);}catch(Throwable ignored){}finally{inChunkDel=false;}});if(end<all.size())H.postDelayed(()->sendDeleteChunk(a,all,end,rnds,enc,did,topicId,forAll,mode),350);else H.postDelayed(()->updateProgressBanner("",true),1500);}
@@ -498,8 +507,10 @@ public class DrgPluginManager {
     if(isGhostOpt(a,0)&&System.currentTimeMillis()>allowReadUntil&&(n.contains("readhistory")||n.contains("readdiscussion")||n.contains("readencrypted")||n.contains("readmessagecontents")||n.contains("readmentions")||n.contains("readreactions")||n.contains("readsavedhistory")||n.contains("readpollvotes")))return true;
     if(isGhostOpt(a,1)&&n.contains("readstories"))return true;
     if(isGhostOpt(a,3)&&(n.contains("settyping")||n.contains("encryptedtyping")))return true;
+    if((isGhostOnlineHidden(a)||isGhostOpt(a,3))&&n.contains("savedraft"))return true;
     if(n.contains("updatestatus")){try{if(isGhostOnlineHidden(a))req.getClass().getField("offline").setBoolean(req,true);cachedOfflineReq=req;}catch(Throwable ignored){}return false;}
     if(n.contains("deletemessages")){try{Field idF=req.getClass().getField("id");ArrayList<Integer> ids=(ArrayList<Integer>)idF.get(req);if(ids!=null&&ids.size()>100){List<Integer> copy=new ArrayList<>(ids);idF.set(req,new ArrayList<>(copy.subList(0,100)));for(int s=100;s<copy.size();s+=100){final int st=s,en=Math.min(s+100,copy.size());H.postDelayed(()->{try{TLObject nr=(TLObject)req.getClass().getDeclaredConstructor().newInstance();for(Field f:req.getClass().getFields()){try{f.set(nr,f.get(req));}catch(Throwable ignored){}}idF.set(nr,new ArrayList<>(copy.subList(st,en)));ConnectionsManager.getInstance(a).sendRequest(nr,(r2,e2)->{});}catch(Throwable ignored){}},(s/100)*350L);}}}catch(Throwable ignored){}}
+    applyGhostSendFlags(a,req);
     if(n.contains("sendmessage")||n.contains("sendmedia")||n.contains("sendmulti")||n.contains("forwardmessages")||n.contains("sendreaction")||n.contains("sendpaidreaction")||n.contains("sendinlinebotresult")||n.contains("sendscheduledmessages")||n.contains("sendquickreplymessages")||n.contains("sendvote")||n.contains("sendencrypted")){if(sp(a).getBoolean("ghost_read_inter",true))allowReadUntil=System.currentTimeMillis()+3000L;}
     return false;
   }
