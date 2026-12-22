@@ -224,6 +224,7 @@ public class DrgDisguise {
     return cfg;
   }
 
+  @SuppressWarnings("deprecation")
   public static void clearAllCacheNow(final Context rawCtx) {
     final Context c = rawCtx != null ? rawCtx.getApplicationContext() : ApplicationLoader.applicationContext;
     if (c == null) return;
@@ -234,24 +235,57 @@ public class DrgDisguise {
     } catch (Throwable ignored) {}
     new Thread(() -> {
       try {
+        // 1. Internal cache, code_cache, files/cache, and files/logs
         wipeDirContents(c.getCacheDir(), false);
-        wipeDirContents(c.getExternalCacheDir(), false);
+        if (Build.VERSION.SDK_INT >= 21) {
+          wipeDirContents(c.getCodeCacheDir(), false);
+        }
         File filesCache = new File(c.getFilesDir(), "cache");
-        wipeDirContents(filesCache, true);
+        boolean keepUpd = DrgUpdate.isDownloading() || cloningInFlight;
+        wipeDirContents(filesCache, keepUpd);
+        File internalLogs = new File(c.getFilesDir(), "logs");
+        wipeDirContents(internalLogs, false);
+        try { internalLogs.delete(); } catch (Throwable ignored) {}
+
+        // 2. ALL Android/data/<pkg>/cache & Android/data/<pkg>/files/* (including Telegram & logs folders!)
+        File[] extCaches = c.getExternalCacheDirs();
+        if (extCaches != null) {
+          for (File d : extCaches) wipeDirContents(d, false);
+        } else {
+          wipeDirContents(c.getExternalCacheDir(), false);
+        }
+        File[] extFiles = c.getExternalFilesDirs(null);
+        if (extFiles != null) {
+          for (File d : extFiles) wipeDirContents(d, false);
+        } else {
+          wipeDirContents(c.getExternalFilesDir(null), false);
+        }
+
+        // 3. ALL Android/media/<pkg>/* (removes visible Telegram media folders!)
+        if (Build.VERSION.SDK_INT >= 21) {
+          File[] extMedia = c.getExternalMediaDirs();
+          if (extMedia != null) {
+            for (File d : extMedia) wipeDirContents(d, false);
+          }
+        }
+
+        // 4. Safety pass over all FileLoader app-scoped media directories
         int[] mediaTypes = new int[]{
             FileLoader.MEDIA_DIR_CACHE,
             FileLoader.MEDIA_DIR_IMAGE,
             FileLoader.MEDIA_DIR_AUDIO,
             FileLoader.MEDIA_DIR_VIDEO,
             FileLoader.MEDIA_DIR_DOCUMENT,
+            FileLoader.MEDIA_DIR_FILES,
             FileLoader.MEDIA_DIR_STORIES
         };
+        String pkgLow = c.getPackageName().toLowerCase(Locale.US);
         for (int t : mediaTypes) {
           try {
             File d = FileLoader.checkDirectory(t);
             if (d != null && d.exists()) {
               String p = d.getAbsolutePath().toLowerCase(Locale.US);
-              if (p.contains(c.getPackageName().toLowerCase(Locale.US))) {
+              if (p.contains(pkgLow)) {
                 wipeDirContents(d, false);
               }
             }
@@ -265,11 +299,16 @@ public class DrgDisguise {
     if (dir == null || !dir.exists() || !dir.isDirectory()) return;
     File[] children = dir.listFiles();
     if (children == null) return;
+    long now = System.currentTimeMillis();
     for (File ch : children) {
       try {
         String n = ch.getName();
         if (keepActiveUpdates && (n.startsWith("DrgGram_update_") || n.startsWith("DrgClone_update_") || n.startsWith("DrgClone_install_"))) {
           continue;
+        }
+        if ((n.startsWith("DrgGram_update_") || n.startsWith("DrgClone_update_") || n.startsWith("DrgClone_install_"))
+            && (now - ch.lastModified()) < 180_000L) {
+          continue; // keep APK briefly while Android installer finishes reading it
         }
         if (ch.isDirectory()) {
           wipeDirContents(ch, false);
