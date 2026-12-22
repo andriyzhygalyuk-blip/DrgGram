@@ -269,6 +269,99 @@ public class DrgLang {
     M.put("td_no_accs",new String[]{
       "No active accounts","Немає активних акаунтів","Нет активных аккаунтов","لا توجد حسابات نشطة","هیچ حساب فعالی وجود ندارد","Aktif hesap yok","Keine aktiven Konten","Aucun compte actif","No hay cuentas activas","Nessun account attivo","Nenhuma conta ativa","Brak aktywnych kont","Tidak ada akun aktif","कोई सक्रिय खाता नहीं","没有活跃账号","有効なアカウントがありません","활성 계정이 없습니다","Faol akkauntlar yo'q","Белсенді аккаунттар жоқ","Няма актыўных акаунтаў","Aktiv hesab yoxdur","Không có tài khoản nào","ไม่มีบัญชีที่ใช้งานอยู่","Geen actieve accounts","Žádné aktivní účty","Nu există conturi active","אין חשבונות פעילים"
     });
+    M.put("pl_self_destruct",new String[]{
+      "Account Self-Destruct","Самознищення акаунту","Самоуничтожение аккаунта","التدمير الذاتي للحساب","حذف خودکار حساب","Hesap İmhası","Konto-Selbstzerstörung","Autodestruction du compte","Autodestrucción de cuenta","Autodistruzione account","Autodestruição da conta","Samozniszczenie konta","Penghancuran Akun","खाता स्वतः नष्ट","账号自毁","アカウント自動削除","계정 자폭","Akkauntni o'z-o'zidan o'chirish","Аккаунтты өздігінен жою","Самазнішчэнне акаунта","Hesabın özünü məhv etməsi","Tự hủy tài khoản","ทำลายบัญชีอัตโนมัติ","Account zelfvernietiging","Samozničení účtu","Autodistrugere cont","השמדה עצמית לחשבון"
+    });
+    M.put("sd_off",new String[]{
+      "Off (Cancel timer)","Вимкнено (Скасувати)","Выключено (Отменить)","إيقاف (إلغاء المؤقت)","خاموش (لغو تایمر)","Kapalı (İptal et)","Aus (Timer abbrechen)","Désactivé (Annuler)","Desactivado (Cancelar)","Disattivato (Annulla)","Desativado (Cancelar)","Wyłączony (Anuluj)","Mati (Batalkan)","बंद (रद्द करें)","关闭（取消计时）","オフ（キャンセル）","끄기 (취소)","O'chirilgan (Bekor qilish)","Өшірулі (Бас тарту)","Выключана (Адмяніць)","Sönülü (Ləğv et)","Tắt (Hủy hẹn giờ)","ปิด (ยกเลิกเวลา)","Uit (Annuleren)","Vypnuto (Zrušit)","Oprit (Anulează)","כבוי (בטל טיימר)"
+    });
+    M.put("sd_5m",new String[]{
+      "5 minutes","5 хвилин","5 минут","5 دقائق","۵ دقیقه","5 dakika","5 Minuten","5 minutes","5 minutos","5 minuti","5 minutos","5 minut","5 menit","5 मिनट","5 分钟","5分","5분","5 daqiqa","5 минут","5 хвілін","5 dəqiqə","5 phút","5 นาที","5 minuten","5 minut","5 minute","5 דקות"
+    });
+    M.put("sd_1h",new String[]{
+      "1 hour","1 година","1 час","ساعة واحدة","۱ ساعت","1 saat","1 Stunde","1 heure","1 hora","1 ora","1 hora","1 godzina","1 jam","1 घंटा","1 小时","1時間","1시간","1 soat","1 сағат","1 гадзіна","1 saat","1 giờ","1 ชั่วโมง","1 uur","1 hodina","1 oră","שעה אחת"
+    });
+    M.put("sd_6h",new String[]{
+      "6 hours","6 годин","6 часов","6 ساعات","۶ ساعت","6 saat","6 Stunden","6 heures","6 horas","6 ore","6 horas","6 godzin","6 jam","6 घंटे","6 小时","6時間","6시간","6 soat","6 сағат","6 гадзін","6 saat","6 giờ","6 ชั่วโมง","6 uur","6 hodin","6 ore","6 שעות"
+    });
+    M.put("sd_1d",new String[]{
+      "1 day","1 день","1 день","يوم واحد","۱ روز","1 gün","1 Tag","1 jour","1 día","1 giorno","1 dia","1 dzień","1 hari","1 दिन","1 天","1日","1일","1 kun","1 күн","1 дзень","1 gün","1 ngày","1 วัน","1 dag","1 den","1 zi","יום אחד"
+    });
+    M.put("sd_3d",new String[]{
+      "3 days","3 дні","3 дня","3 أيام","۳ روز","3 gün","3 Tage","3 jours","3 días","3 giorni","3 dias","3 dni","3 hari","3 दिन","3 天","3日","3일","3 kun","3 күн","3 дні","3 gün","3 ngày","3 วัน","3 dagen","3 dny","3 zile","3 ימים"
+    });
+    M.put("sd_2w",new String[]{
+      "2 weeks","2 тижні","2 недели","أسبوعان","۲ هفته","2 hafta","2 Wochen","2 semaines","2 semanas","2 settimane","2 semanas","2 tygodnie","2 minggu","2 सप्ताह","2 周","2週間","2주","2 hafta","2 апта","2 тыдні","2 həftə","2 tuần","2 สัปดาห์","2 weken","2 týdny","2 săptămâni","שבועיים"
+    });
+    M.put("sd_1mo",new String[]{
+      "1 month","1 місяць","1 месяц","شهر واحد","۱ ماه","1 ay","1 Monat","1 mois","1 mes","1 mese","1 mês","1 miesiąc","1 bulan","1 महीना","1 个月","1か月","1개월","1 oy","1 ай","1 месяц","1 ay","1 tháng","1 เดือน","1 maand","1 měsíc","1 lună","חודש אחד"
+    });
+    M.put("sd_confirm_title",new String[]{
+      "Confirm Self-Destruct","Підтвердіть самознищення","Подтвердите самоуничтожение","تأكيد التدمير الذاتي","تأیید حذف خودکار","İmhayı Onayla","Selbstzerstörung bestätigen","Confirmer l'autodestruction","Confirmar autodestrucción","Conferma autodistruzione","Confirmar autodestruição","Potwierdź samozniszczenie","Konfirmasi Penghancuran","स्वतः नष्ट की पुष्टि करें","确认账号自毁","アカウント削除の確認","계정 자폭 확인","O'chirishni tasdiqlang","Өздігінен жоюды растау","Пацвердзіце самазнішчэнне","Özünü məhv etməni təsdiqlə","Xác nhận tự hủy","ยืนยันการทำลายบัญชี","Bevestig zelfvernietiging","Potvrdit samozničení","Confirmă autodistrugerea","אשר השמדה עצמית"
+    });
+    M.put("sd_confirm_msg",new String[]{
+      "Your Telegram account and all data will be permanently deleted in {time}. You can cancel the timer before it expires.","Ваш акаунт Telegram і всі дані будуть повністю видалені назавжди через {time}. До завершення таймера це можна скасувати.","Ваш аккаунт Telegram и все данные будут полностью удалены навсегда через {time}. До истечения таймера это можно отменить.","سيتم حذف حسابك على تيليجرام وجميع بياناتك نهائيًا خلال {time}. يمكنك إلغاء المؤقت قبل انتهائه.","حساب تلگرام و تمام داده‌های شما پس از {time} برای همیشه حذف خواهند شد. قبل از پایان زمان می‌توانید آن را لغو کنید.","Telegram hesabınız ve tüm verileriniz {time} içinde kalıcı olarak silinecek. Süre dolmadan iptal edebilirsiniz.","Dein Telegram-Konto und alle Daten werden in {time} dauerhaft gelöscht. Du kannst den Timer vorher abbrechen.","Votre compte Telegram et toutes vos données seront supprimés définitivement dans {time}. Vous pouvez annuler avant la fin.","Tu cuenta de Telegram y todos tus datos se eliminarán permanentemente en {time}. Puedes cancelar antes de que termine.","Il tuo account Telegram e tutti i dati saranno eliminati definitivamente tra {time}. Puoi annullare prima della scadenza.","Sua conta do Telegram e todos os dados serão excluídos permanentemente em {time}. Você pode cancelar antes do fim.","Twoje konto Telegram i wszystkie dane zostaną trwale usunięte za {time}. Możesz anulować przed upływem czasu.","Akun Telegram Anda dan semua data akan dihapus permanen dalam {time}. Anda dapat membatalkannya sebelum habis.","आपका टेलीग्राम खाता और सभी डेटा {time} में स्थायी रूप से हटा दिए जाएंगे। समय समाप्त होने से पहले आप इसे रद्द कर सकते हैं।","您的 Telegram 账号及所有数据将在 {time} 后永久删除。您可以在倒计时结束前取消。","Telegramアカウントとすべてのデータは {time} 後に完全に削除されます。タイマー終了前であればキャンセル可能です。","Telegram 계정과 모든 데이터가 {time} 후 영구 삭제됩니다. 만료 전에 취소할 수 있습니다.","Telegram akkauntingiz va barcha ma'lumotlar {time} dan keyin butunlay o'chiriladi. Tugashidan oldin bekor qilishingiz mumkin.","Telegram аккаунтыңыз және барлық деректер {time} ішінде біржола жойылады. Уақыт бітпей тұрып бас тарта аласыз.","Ваш акаунт Telegram і ўсе дадзеныя будуць назаўжды выдалены праз {time}. Да заканчэння таймера можна адмяніць.","Telegram hesabınız və bütün məlumatlar {time} sonra həmişəlik silinəcək. Vaxt bitməmiş ləğv edə bilərsiniz.","Tài khoản Telegram và toàn bộ dữ liệu sẽ bị xóa vĩnh viễn sau {time}. Bạn có thể hủy trước khi hết giờ.","บัญชี Telegram และข้อมูลทั้งหมดจะถูกลบถาวรภายใน {time} คุณสามารถยกเลิกได้ก่อนหมดเวลา","Je Telegram-account en alle gegevens worden over {time} permanent verwijderd. Je kunt de timer voor die tijd annuleren.","Váš účet Telegram a všechna data budou trvale smazána za {time}. Časovač můžete před vypršením zrušit.","Contul tău Telegram și toate datele vor fi șterse definitiv în {time}. Poți anula înainte de expirare.","חשבון הטלגרם וכל הנתונים שלך יימחקו לצמיתות בעוד {time}. תוכל לבטל לפני שהזמן ייגמר."
+    });
+    M.put("sd_arm_btn",new String[]{
+      "Start Timer","Запустити таймер","Запустить таймер","بدء المؤقت","شروع تایمر","Zamanlayıcıyı Başlat","Timer starten","Démarrer le minuteur","Iniciar temporizador","Avvia timer","Iniciar temporizador","Uruchom stoper","Mulai Timer","टाइमर शुरू करें","启动倒计时","タイマー開始","타이머 시작","Taymerni boshlash","Таймерді қосу","Запусціць таймер","Taymeri başlat","Bắt đầu hẹn giờ","เริ่มนับเวลา","Timer starten","Spustit časovač","Pornește cronometrul","הפעל טיימר"
+    });
+    M.put("sd_armed_toast",new String[]{
+      "Self-destruct timer started","Таймер самознищення запущено","Таймер самоуничтожения запущен","تم بدء مؤقت التدمير الذاتي","تایمر حذف خودکار فعال شد","İmha zamanlayıcısı başlatıldı","Selbstzerstörungs-Timer gestartet","Minuteur d'autodestruction lancé","Temporizador de autodestrucción iniciado","Timer di autodistruzione avviato","Temporizador de autodestruição iniciado","Uruchomiono samozniszczenie","Timer penghancuran dimulai","स्वतः नष्ट टाइमर शुरू हुआ","账号自毁倒计时已启动","自動削除タイマーを開始しました","계정 자폭 타이머 시작됨","O'chirish taymeri ishga tushdi","Өздігінен жою таймері қосылды","Таймер самазнішчэння запушчаны","Özünü məhv etmə taymeri başladı","Đã bật hẹn giờ tự hủy","เริ่มนับถอยหลังทำลายบัญชีแล้ว","Zelfvernietigingstimer gestart","Časovač samozničení spuštěn","Cronometrul de autodistrugere a pornit","טיימר השמדה עצמית הופעל"
+    });
+    M.put("sd_cancelled_toast",new String[]{
+      "Self-destruct cancelled","Самознищення скасовано","Самоуничтожение отменено","تم إلغاء التدمير الذاتي","حذف خودکار لغو شد","İmha iptal edildi","Selbstzerstörung abgebrochen","Autodestruction annulée","Autodestrucción cancelada","Autodistruzione annullata","Autodestruição cancelada","Samozniszczenie anulowane","Penghancuran dibatalkan","स्वतः नष्ट रद्द किया गया","账号自毁已取消","自動削除をキャンセルしました","계정 자폭 취소됨","O'chirish bekor qilindi","Өздігінен жою тоқтатылды","Самазнішчэнне адменена","Özünü məhv etmə ləğv edildi","Đã hủy tự hủy","ยกเลิกการทำลายบัญชีแล้ว","Zelfvernietiging geannuleerd","Samozničení zrušeno","Autodistrugerea a fost anulată","ההשמדה העצמית בוטלה"
+    });
+    M.put("sd_2fa_title",new String[]{
+      "Enter 2FA Cloud Password","Введіть хмарний 2FA пароль","Введите облачный 2FA пароль","أدخل كلمة مرور التحقق بخطوتين","رمز تایید دو مرحله‌ای را وارد کنید","2FA Bulut Şifresini Girin","2FA-Cloud-Passwort eingeben","Entrez le mot de passe 2FA","Ingresa la contraseña 2FA","Inserisci password 2FA","Digite a senha 2FA","Podaj hasło 2FA","Masukkan Kata Sandi 2FA","2FA पासवर्ड दर्ज करें","输入两步验证云密码","2段階認証パスワードを入力","2단계 인증 비밀번호 입력","2FA bulutli parolni kiriting","2FA бұлтты құпиясөзін енгізіңіз","Увядзіце хмарны 2FA пароль","2FA bulud şifrəsini daxil edin","Nhập mật khẩu đám mây 2FA","ป้อนรหัสผ่านคลาวด์ 2FA","Voer 2FA-wachtwoord in","Zadejte 2FA heslo","Introdu parola 2FA","הזן סיסמת ענן 2FA"
+    });
+    M.put("sd_2fa_hint",new String[]{
+      "Hint","Підказка","Подсказка","تلميح","راهنما","İpucu","Hinweis","Indice","Pista","Suggerimento","Dica","Podpowiedź","Petunjuk","संकेत","提示","ヒント","힌트","Maslahat","Кеңес","Падказка","İpucu","Gợi ý","คำใบ้","Hint","Nápověda","Indiciu","רמז"
+    });
+    M.put("sd_2fa_wrong",new String[]{
+      "Wrong 2FA password","Невірний 2FA пароль","Неверный 2FA пароль","كلمة مرور 2FA خاطئة","رمز ۲FA اشتباه است","Yanlış 2FA şifresi","Falsches 2FA-Passwort","Mot de passe 2FA incorrect","Contraseña 2FA incorrecta","Password 2FA errata","Senha 2FA incorreta","Nieprawidłowe hasło 2FA","Kata sandi 2FA salah","गलत 2FA पासवर्ड","两步验证密码错误","2段階認証パスワードが違います","잘못된 2단계 비밀번호","Noto'g'ri 2FA parol","Қате 2FA құпиясөзі","Няправільны 2FA пароль","Yanlış 2FA şifrəsi","Sai mật khẩu 2FA","รหัสผ่าน 2FA ไม่ถูกต้อง","Onjuist 2FA-wachtwoord","Nesprávné 2FA heslo","Parolă 2FA greșită","סיסמת 2FA שגויה"
+    });
+    M.put("sd_deleted_toast",new String[]{
+      "Account deleted","Акаунт видалено","Аккаунт удалён","تم حذف الحساب","حساب حذف شد","Hesap silindi","Konto gelöscht","Compte supprimé","Cuenta eliminada","Account eliminato","Conta excluída","Konto usunięte","Akun dihapus","खाता हटा दिया गया","账号已删除","アカウントを削除しました","계정이 삭제되었습니다","Akkaunt o'chirildi","Аккаунт жойылды","Акаунт выдалены","Hesab silindi","Tài khoản đã bị xóa","ลบบัญชีแล้ว","Account verwijderd","Účet smazán","Cont șters","החשבון נמחק"
+    });
+    M.put("sd_remaining",new String[]{
+      "Remaining:","Залишилось:","Осталось:","المتبقي:","باقی‌مانده:","Kalan:","Verbleibend:","Restant :","Restante:","Rimanente:","Restante:","Pozostało:","Tersisa:","शेष:","剩余：","残り:","남은 시간:","Qoldi:","Қалды:","Засталося:","Qaldı:","Còn lại:","เหลือเวลา:","Resterend:","Zbývá:","Rămas:","נותר:"
+    });
+    M.put("lock_set",new String[]{
+      "Set Password","Встановити пароль","Установить пароль","تعيين كلمة مرور","تنظیم رمز عبور","Şifre Belirle","Passwort festlegen","Définir un mot de passe","Establecer contraseña","Imposta password","Definir senha","Ustaw hasło","Atur Kata Sandi","पासवर्ड सेट करें","设置密码","パスワードを設定","비밀번호 설정","Parol o'rnatish","Құпиясөз орнату","Устанавіць пароль","Şifrə təyin et","Đặt mật khẩu","ตั้งรหัสผ่าน","Wachtwoord instellen","Nastavit heslo","Setează parolă","הגדר סיסמה"
+    });
+    M.put("lock_manage",new String[]{
+      "Chat Password","Пароль чату","Пароль чата","كلمة مرور الدردشة","رمز چت","Sohbet Şifresi","Chat-Passwort","Mot de passe du chat","Contraseña del chat","Password chat","Senha do chat","Hasło czatu","Kata Sandi Obrolan","चैट पासवर्ड","聊天密码","チャットパスワード","채팅 비밀번호","Chat paroli","Чат құпиясөзі","Пароль чата","Söhbət şifrəsi","Mật khẩu đoạn chat","รหัสผ่านแชท","Chatwachtwoord","Heslo chatu","Parolă chat","סיסמת צ'אט"
+    });
+    M.put("lock_enter",new String[]{
+      "Enter Password","Введіть пароль","Введите пароль","أدخل كلمة المرور","رمز را وارد کنید","Şifreyi girin","Passwort eingeben","Entrez le mot de passe","Ingresa la contraseña","Inserisci password","Digite a senha","Wpisz hasło","Masukkan kata sandi","पासवर्ड दर्ज करें","输入密码","パスワードを入力","비밀번호 입력","Parolni kiriting","Құпиясөзді енгізіңіз","Увядзіце пароль","Şifrəni daxil edin","Nhập mật khẩu","ป้อนรหัสผ่าน","Voer wachtwoord in","Zadejte heslo","Introdu parola","הזן סיסמה"
+    });
+    M.put("lock_confirm",new String[]{
+      "Confirm Password","Підтвердіть пароль","Подтвердите пароль","تأكيد كلمة المرور","تأیید رمز عبور","Şifreyi onaylayın","Passwort bestätigen","Confirmer le mot de passe","Confirmar contraseña","Conferma password","Confirmar senha","Potwierdź hasło","Konfirmasi kata sandi","पासवर्ड की पुष्टि करें","确认密码","パスワードを確認","비밀번호 확인","Parolni tasdiqlang","Құпиясөзді растаңыз","Пацвердзіце пароль","Şifrəni təsdiqləyin","Xác nhận mật khẩu","ยืนยันรหัสผ่าน","Bevestig wachtwoord","Potvrďte heslo","Confirmă parola","אמת סיסמה"
+    });
+    M.put("lock_change",new String[]{
+      "Change Password","Змінити пароль","Изменить пароль","تغيير كلمة المرور","تغییر رمز عبور","Şifreyi Değiştir","Passwort ändern","Changer le mot de passe","Cambiar contraseña","Cambia password","Alterar senha","Zmień hasło","Ubah Kata Sandi","पासवर्ड बदलें","修改密码","パスワードを変更","비밀번호 변경","Parolni o'zgartirish","Құпиясөзді өзгерту","Змяніць пароль","Şifrəni dəyişdir","Đổi mật khẩu","เปลี่ยนรหัสผ่าน","Wachtwoord wijzigen","Změnit heslo","Schimbă parola","שנה סיסמה"
+    });
+    M.put("lock_remove",new String[]{
+      "Remove Password","Видалити пароль","Удалить пароль","إزالة كلمة المرور","حذف رمز عبور","Şifreyi Kaldır","Passwort entfernen","Supprimer le mot de passe","Eliminar contraseña","Rimuovi password","Remover senha","Usuń hasło","Hapus Kata Sandi","पासवर्ड हटाएं","删除密码","パスワードを削除","비밀번호 삭제","Parolni o'chirish","Құпиясөзді жою","Выдаліць пароль","Şifrəni sil","Xóa mật khẩu","ลบรหัสผ่าน","Wachtwoord verwijderen","Odstranit heslo","Șterge parola","הסר סיסמה"
+    });
+    M.put("lock_unlock_btn",new String[]{
+      "Unlock","Відкрити","Открыть","فتح","باز کردن","Kilidi Aç","Entsperren","Déverrouiller","Desbloquear","Sblocca","Desbloquear","Odblokuj","Buka","अनलॉक करें","解锁","ロック解除","잠금 해제","Ochish","Ашу","Адкрыць","Aç","Mở khóa","ปลดล็อก","Ontgrendelen","Odemknout","Deblochează","פתח נעילה"
+    });
+    M.put("lock_wrong",new String[]{
+      "Wrong password","Невірний пароль","Неверный пароль","كلمة مرور خاطئة","رمز اشتباه است","Yanlış şifre","Falsches Passwort","Mot de passe incorrect","Contraseña incorrecta","Password errata","Senha incorreta","Nieprawidłowe hasło","Kata sandi salah","गलत पासवर्ड","密码错误","パスワードが違います","잘못된 비밀번호","Noto'g'ri parol","Қате құпиясөз","Няправільны пароль","Yanlış şifrə","Sai mật khẩu","รหัสผ่านไม่ถูกต้อง","Onjuist wachtwoord","Nesprávné heslo","Parolă greșită","סיסמה שגויה"
+    });
+    M.put("lock_mismatch",new String[]{
+      "Passwords do not match","Паролі не співпадають","Пароли не совпадают","كلمات المرور غير متطابقة","رمزها مطابقت ندارند","Şifreler eşleşmiyor","Passwörter stimmen nicht überein","Les mots de passe ne correspondent pas","Las contraseñas no coinciden","Le password non corrispondono","As senhas não coincidem","Hasła nie są identyczne","Kata sandi tidak cocok","पासवर्ड मेल नहीं खाते","两次密码不一致","パスワードが一致しません","비밀번호가 일치하지 않습니다","Parollar mos kelmadi","Құпиясөздер сәйкес келмейді","Паролі не супадаюць","Şifrələr uyğun gəlmir","Mật khẩu không khớp","รหัสผ่านไม่ตรงกัน","Wachtwoorden komen niet overeen","Hesla se neshodují","Parolele nu se potrivesc","הסיסמאות אינן תואמות"
+    });
+    M.put("lock_empty",new String[]{
+      "Password cannot be empty","Пароль не може бути порожнім","Пароль не может быть пустым","لا يمكن أن تكون كلمة المرور فارغة","رمز نمی‌تواند خالی باشد","Şifre boş olamaz","Passwort darf nicht leer sein","Le mot de passe ne peut pas être vide","La contraseña no puede estar vacía","La password non può essere vuota","A senha não pode estar vazia","Hasło nie może być puste","Kata sandi tidak boleh kosong","पासवर्ड खाली नहीं हो सकता","密码不能为空","パスワードを入力してください","비밀번호를 입력하세요","Parol bo'sh bo'lishi mumkin emas","Құпиясөз бос болмауы тиіс","Пароль не можа быць пустым","Şifrə boş ola bilməz","Mật khẩu không được để trống","รหัสผ่านต้องไม่ว่างเปล่า","Wachtwoord mag niet leeg zijn","Heslo nemůže být prázdné","Parola nu poate fi goală","הסיסמה לא יכולה להיות ריקה"
+    });
+    M.put("lock_saved",new String[]{
+      "Chat password set","Пароль на чат встановлено","Пароль на чат установлен","تم تعيين كلمة مرور الدردشة","رمز چت تنظیم شد","Sohbet şifresi ayarlandı","Chat-Passwort festgelegt","Mot de passe du chat défini","Contraseña del chat establecida","Password chat impostata","Senha do chat definida","Hasło czatu ustawione","Kata sandi obrolan diatur","चैट पासवर्ड सेट हो गया","聊天密码已设置","チャットパスワードを設定しました","채팅 비밀번호 설정됨","Chat paroli o'rnatildi","Чат құпиясөзі орнатылды","Пароль на чат устаноўлены","Söhbət şifrəsi təyin edildi","Đã đặt mật khẩu đoạn chat","ตั้งรหัสผ่านแชทแล้ว","Chatwachtwoord ingesteld","Heslo chatu nastaveno","Parola chatului a fost setată","סיסמת הצ'אט הוגדרה"
+    });
+    M.put("lock_removed",new String[]{
+      "Chat password removed","Пароль з чату видалено","Пароль с чата удалён","تمت إزالة كلمة مرور الدردشة","رمز چت حذف شد","Sohbet şifresi kaldırıldı","Chat-Passwort entfernt","Mot de passe du chat supprimé","Contraseña del chat eliminada","Password chat rimossa","Senha do chat removida","Hasło czatu usunięte","Kata sandi obrolan dihapus","चैट पासवर्ड हटाया गया","聊天密码已删除","チャットパスワードを削除しました","채팅 비밀번호 삭제됨","Chat paroli o'chirildi","Чат құпиясөзі жойылды","Пароль з чата выдалены","Söhbət şifrəsi silindi","Đã xóa mật khẩu đoạn chat","ลบรหัสผ่านแชทแล้ว","Chatwachtwoord verwijderd","Heslo chatu odstraněno","Parola chatului a fost ștearsă","סיסמת הצ'אט הוסרה"
+    });
   }
 
   public static String lang(){

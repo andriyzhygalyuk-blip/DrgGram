@@ -40,6 +40,8 @@ public class DrgIcons {
   public static final int SHIELD = 25;
   public static final int AUTO_DELETE_OWN = 26;
   public static final int FACE_BLUR = 27;
+  public static final int SELF_DESTRUCT = 28;
+  public static final int CHAT_LOCK = 29;
 
   public static int adaptiveColor() {
     try {
@@ -429,6 +431,22 @@ public class DrgIcons {
             c.drawPath(path, p);
             c.drawCircle(cx - r * 0.52f, cy - r * 0.48f, r * 0.08f, fillP);
             c.drawCircle(cx + r * 0.52f, cy - r * 0.48f, r * 0.08f, fillP);
+            break;
+          }
+          case SELF_DESTRUCT: {
+            c.drawCircle(cx - r * 0.06f, cy + r * 0.18f, r * 0.62f, p);
+            path.moveTo(cx + r * 0.36f, cy - r * 0.26f);
+            path.lineTo(cx + r * 0.62f, cy - r * 0.52f);
+            c.drawPath(path, p);
+            c.drawCircle(cx + r * 0.72f, cy - r * 0.66f, r * 0.11f, fillP);
+            c.drawLine(cx - r * 0.06f, cy + r * 0.18f, cx - r * 0.06f, cy - r * 0.16f, p);
+            c.drawLine(cx - r * 0.06f, cy + r * 0.18f, cx + r * 0.22f, cy + r * 0.28f, p);
+            break;
+          }
+          case CHAT_LOCK: {
+            c.drawRoundRect(new RectF(cx - r * 0.66f, cy - r * 0.10f, cx + r * 0.66f, cy + r * 0.82f), r * 0.22f, r * 0.22f, p);
+            c.drawArc(new RectF(cx - r * 0.42f, cy - r * 0.76f, cx + r * 0.42f, cy + r * 0.08f), 180f, 180f, false, p);
+            c.drawCircle(cx, cy + r * 0.36f, r * 0.11f, fillP);
             break;
           }
           case CHECK:

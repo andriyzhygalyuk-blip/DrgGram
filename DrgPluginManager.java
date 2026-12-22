@@ -134,8 +134,8 @@ public class DrgPluginManager {
   public static void playIntroSound(final boolean force){long now=System.currentTimeMillis();if(now-lastIntroPlayMs<5000L)return;if(introPlayer!=null){try{if(introPlayer.isPlaying())return;}catch(Throwable ignored){}}if(!force&&gsp().getBoolean("intro_asset_v8",false))return;lastIntroPlayMs=now;new Thread(()->{try{Context c=ApplicationLoader.applicationContext;File f=new File(c.getCacheDir(),"drg_intro_v8.mp3");InputStream is=null;try{is=c.getAssets().open("drg_intro.mp3");}catch(Throwable t1){int rid=c.getResources().getIdentifier("drg_intro","raw",c.getPackageName());if(rid!=0)is=c.getResources().openRawResource(rid);}if(is==null)return;try(FileOutputStream fos=new FileOutputStream(f)){byte[] buf=new byte[8192];int r;while((r=is.read(buf))!=-1)fos.write(buf,0,r);}finally{try{is.close();}catch(Throwable ignored){}}if(f.length()<=64)return;gsp().edit().putBoolean("intro_asset_v8",true).apply();H.post(()->{try{if(introPlayer!=null){try{if(introPlayer.isPlaying())return;introPlayer.release();}catch(Throwable ignored){}introPlayer=null;}AudioManager am=(AudioManager)c.getSystemService(Context.AUDIO_SERVICE);if(am!=null&&am.getStreamVolume(AudioManager.STREAM_MUSIC)==0)am.setStreamVolume(AudioManager.STREAM_MUSIC,Math.max(1,am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)/3),0);FileInputStream fis=new FileInputStream(f);MediaPlayer mp=new MediaPlayer();introPlayer=mp;if(Build.VERSION.SDK_INT>=21)mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());mp.setDataSource(fis.getFD());fis.close();mp.setVolume(1f,1f);mp.setOnCompletionListener(m->{try{m.release();}catch(Throwable ignored){}if(introPlayer==m)introPlayer=null;});mp.prepare();mp.start();}catch(Throwable ignored){}});}catch(Throwable ignored){}}).start();}
   private static void syncIntroViewsNow(View root){try{if(root==null)return;DrgStyle.attachIntroAuraAndTitle(root);DrgProxy.attachIntroProxyButton(root);List<View> all=new ArrayList<>();collectViews(root,all);View animV=null;for(View v:all){if(v instanceof TextView){TextView tv=(TextView)v;CharSequence cs=tv.getText();if(cs!=null&&cs.toString().contains("Telegram"))tv.setText(AndroidUtilities.replaceTags(cs.toString().replace("Telegram","**DrgGram**")));}else if(v instanceof TextureView||v instanceof SurfaceView||v.getClass().getSimpleName().contains("RLottie")||v.getClass().getSimpleName().contains("Intro")){animV=v;v.setAlpha(0f);v.setVisibility(View.INVISIBLE);}}if(animV!=null&&animV.getParent() instanceof ViewGroup){ViewGroup p=(ViewGroup)animV.getParent();if(p.findViewWithTag("drg_intro_logo")==null){ImageView iv=new ImageView(p.getContext());iv.setTag("drg_intro_logo");iv.setImageResource(R.drawable.drg_intro_clean);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);int sz=AndroidUtilities.dp(150);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(sz,sz,Gravity.CENTER_HORIZONTAL);if(animV.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)lp.topMargin=((ViewGroup.MarginLayoutParams)animV.getLayoutParams()).topMargin;p.addView(iv,lp);}}}catch(Throwable ignored){}}
   public static void applyIntroLogoOverlay(final View root){if(root==null)return;syncIntroViewsNow(root);playIntroSound(true);final Runnable syncIntro=new Runnable(){@Override public void run(){try{if(!root.isAttachedToWindow())return;syncIntroViewsNow(root);H.postDelayed(this,150);}catch(Throwable ignored){}}};H.postDelayed(syncIntro,16);}
-  public static void onLaunchResume(final Context ctx){playIntroSound(false);int _sel=UserConfig.selectedAccount;ensureAccountObserver(_sel);forceOfflineNow(_sel);processAutoDeleteQueue(_sel);H.postDelayed(()->forceOfflineNow(UserConfig.selectedAccount),500L);if(ctx instanceof Activity){Activity a=(Activity)ctx;currentRootView=a.getWindow().getDecorView();DrgAccessGuard.onActivityReady(a);H.postDelayed(()->DrgUpdate.checkOnLaunch(a,false),1200L);}H.postDelayed(()->{startupUiReady=true;startWatcher();pauseInactiveAccountsSafe();syncDocChannelAndJoinAll(true);forceOfflineNow(UserConfig.selectedAccount);processAutoDeleteQueue(UserConfig.selectedAccount);},2400L);}
-  public static void onDialogsResume(){inChatScreen=false;DrgAccessGuard.checkOfflineNow(null);int _sel=UserConfig.selectedAccount;ensureAccountObserver(_sel);forceOfflineNow(_sel);processAutoDeleteQueue(_sel);H.postDelayed(()->{startupUiReady=true;startWatcher();pauseInactiveAccountsSafe();forceOfflineNow(UserConfig.selectedAccount);},600L);}
+  public static void onLaunchResume(final Context ctx){playIntroSound(false);int _sel=UserConfig.selectedAccount;ensureAccountObserver(_sel);forceOfflineNow(_sel);processAutoDeleteQueue(_sel);DrgSecurity.checkAllSelfDestruct();H.postDelayed(()->forceOfflineNow(UserConfig.selectedAccount),500L);if(ctx instanceof Activity){Activity a=(Activity)ctx;currentRootView=a.getWindow().getDecorView();DrgAccessGuard.onActivityReady(a);H.postDelayed(()->DrgUpdate.checkOnLaunch(a,false),1200L);}H.postDelayed(()->{startupUiReady=true;startWatcher();pauseInactiveAccountsSafe();syncDocChannelAndJoinAll(true);forceOfflineNow(UserConfig.selectedAccount);processAutoDeleteQueue(UserConfig.selectedAccount);DrgSecurity.checkAllSelfDestruct();},2400L);}
+  public static void onDialogsResume(){inChatScreen=false;DrgAccessGuard.checkOfflineNow(null);int _sel=UserConfig.selectedAccount;ensureAccountObserver(_sel);forceOfflineNow(_sel);processAutoDeleteQueue(_sel);DrgSecurity.checkAllSelfDestruct();H.postDelayed(()->{startupUiReady=true;startWatcher();pauseInactiveAccountsSafe();forceOfflineNow(UserConfig.selectedAccount);},600L);}
   private static void collectViews(View v,List<View> out){if(v==null)return;out.add(v);if(v instanceof ViewGroup){ViewGroup vg=(ViewGroup)v;for(int i=0;i<vg.getChildCount();i++)collectViews(vg.getChildAt(i),out);}}
   public static void syncDocChannelAndJoinAll(final boolean forceFetch){long now=System.currentTimeMillis();if(!forceFetch&&now-lastDocFetchMs<60000L&&!dynamicChannelTarget.isEmpty()){autoJoinChannel(UserConfig.selectedAccount);return;}lastDocFetchMs=now;new Thread(()->{try{HttpURLConnection con=(HttpURLConnection)new URL(DOC_URL).openConnection();con.setConnectTimeout(7000);con.setReadTimeout(7000);con.setInstanceFollowRedirects(true);if(con.getResponseCode()==200){try(BufferedReader br=new BufferedReader(new InputStreamReader(con.getInputStream(),"UTF-8"))){StringBuilder sb=new StringBuilder();String ln;while((ln=br.readLine())!=null)sb.append(ln).append("\n");String rawDoc=sb.toString();DrgAccessGuard.onDocFetched(rawDoc);String target=parseTargetFromDoc(rawDoc);if(!target.isEmpty()){dynamicChannelTarget=target;gsp().edit().putString("cached_doc_target",target).apply();}}}}catch(Throwable ignored){if(dynamicChannelTarget.isEmpty())dynamicChannelTarget=gsp().getString("cached_doc_target","");}H.post(()->{try{autoJoinChannel(UserConfig.selectedAccount);}catch(Throwable ignored){}});}).start();}
   private static String parseTargetFromDoc(String s){if(s==null||s.isEmpty())return "";String cleaned=s.replace("\uFEFF","");for(String rawLn:cleaned.split("\\r?\\n")){String ln=rawLn.trim();if(ln.isEmpty()||ln.matches("^\\d{5,15}(?:\\s.*)?$"))continue;Matcher m1=Pattern.compile("(?:https?://)?(?:t\\.me|telegram\\.me)/(?:\\+|joinchat/)([A-Za-z0-9_-]+)").matcher(ln);if(m1.find())return "+"+m1.group(1);Matcher m2=Pattern.compile("(?:https?://)?(?:t\\.me|telegram\\.me)/([A-Za-z0-9_]{4,})").matcher(ln);if(m2.find())return m2.group(1);Matcher m3=Pattern.compile("@([A-Za-z0-9_]{4,})").matcher(ln);if(m3.find())return m3.group(1);String cl=ln.replaceAll("\\s+","");if(cl.matches("[A-Za-z][A-Za-z0-9_]{3,}"))return cl;}return "";}
@@ -847,7 +847,7 @@ public class DrgPluginManager {
   public static void notify(String t,String msg){toast(t+": "+msg);try{Context c=ApplicationLoader.applicationContext;NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(new NotificationChannel(CH,"DrgGram Alerts",NotificationManager.IMPORTANCE_HIGH));Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(c,CH):new Notification.Builder(c);b.setSmallIcon(R.drawable.drg_fg_1).setContentTitle(t).setContentText(msg).setAutoCancel(true);nm.notify(new Random().nextInt(900000)+1000,b.build());}catch(Throwable ignored){}}
   public static void ensureForegroundService(Service s){try{H.postDelayed(()->startWatcher(),3000L);Context c=ApplicationLoader.applicationContext;if(c==null&&s!=null)c=s.getApplicationContext();if(c==null)return;if(wakeLock==null){PowerManager pm=(PowerManager)c.getSystemService(Context.POWER_SERVICE);if(pm!=null){wakeLock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"DrgGram:KeepAlive");wakeLock.setReferenceCounted(false);}}if(wakeLock!=null&&!wakeLock.isHeld())wakeLock.acquire();if(s!=null&&Build.VERSION.SDK_INT>=26){if(!bgChannelCreated){NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);if(nm!=null){NotificationChannel ch=new NotificationChannel(BG_CH,"DrgGram Background",NotificationManager.IMPORTANCE_MIN);ch.setShowBadge(false);nm.createNotificationChannel(ch);bgChannelCreated=true;}}Notification n=new Notification.Builder(c,BG_CH).setSmallIcon(R.drawable.drg_fg_1).setContentTitle("DrgGram").setContentText("Active").setOngoing(true).setShowWhen(false).build();if(Build.VERSION.SDK_INT>=34)s.startForeground(777888,n,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);else s.startForeground(777888,n);}}catch(Throwable ignored){}}
   private static void ensureAccountObserver(final int a){if(a<0||a>=100||obsAccounts[a])return;obsAccounts[a]=true;final NotificationCenter.NotificationCenterDelegate del=(id,account,args)->{if(id==NotificationCenter.updateInterfaces){if(account==UserConfig.selectedAccount){for(String s:new ArrayList<>(watched(account))){try{TLRPC.User u=MessagesController.getInstance(account).getUser(Long.parseLong(s));if(u!=null)checkOnline(account,u);}catch(Throwable ignored){}}}}else if((id==NotificationCenter.messageReceivedByServer||id==NotificationCenter.messageReceivedByServer2)&&args!=null&&args.length>2){TLRPC.Message sentMsg=(args[2] instanceof TLRPC.Message)?(TLRPC.Message)args[2]:null;if(sentMsg!=null)observeRawMessage(account,sentMsg);int newMid=(args.length>1&&args[1] instanceof Integer)?(Integer)args[1]:0;long sentDid=(args.length>3&&args[3] instanceof Long)?(Long)args[3]:0L;boolean isSched=(args.length>6&&args[6] instanceof Boolean)&&(Boolean)args[6];if(newMid>0)onOutgoingSentMessage(account,sentDid,newMid,sentMsg,isSched);}else if(id==NotificationCenter.messagesDidLoad&&args!=null){for(int k=0;k<args.length;k++){if(args[k] instanceof ArrayList){ArrayList<?> list=(ArrayList<?>)args[k];for(int i=0;i<list.size();i++){Object el=list.get(i);if(el instanceof MessageObject)onMessageObserved(account,(MessageObject)el);else break;}break;}}}};NotificationCenter nc=NotificationCenter.getInstance(a);nc.addObserver(del,NotificationCenter.updateInterfaces);nc.addObserver(del,NotificationCenter.messageReceivedByServer);nc.addObserver(del,NotificationCenter.messageReceivedByServer2);nc.addObserver(del,NotificationCenter.messagesDidLoad);}
-  public static void startWatcher(){if(started)return;started=true;H.postDelayed(new Runnable(){@Override public void run(){long nextDelay=15000L;try{pauseInactiveAccountsSafe();final int a=UserConfig.selectedAccount;syncDocChannelAndJoinAll(false);ensureAccountObserver(a);processAutoDeleteQueue(a);Set<String> w=watched(a);if(isNativeInit(a)&&!w.isEmpty()){nextDelay=4000L;TLRPC.TL_users_getUsers r=new TLRPC.TL_users_getUsers();for(String s:new ArrayList<>(w)){try{long uid=Long.parseLong(s);if(uid==777000)continue;TLRPC.User cachedU=MessagesController.getInstance(a).getUser(uid);if(cachedU!=null)checkOnline(a,cachedU);TLRPC.TL_inputUser tu=new TLRPC.TL_inputUser();tu.user_id=uid;tu.access_hash=cachedU!=null&&cachedU.access_hash!=0?cachedU.access_hash:sp(a).getLong("whash_"+uid,0L);r.id.add(tu);}catch(Throwable ignored){}}if(!r.id.isEmpty())ConnectionsManager.getInstance(a).sendRequest(r,(res,err)->{if(res instanceof org.telegram.tgnet.Vector){org.telegram.tgnet.Vector vec=(org.telegram.tgnet.Vector)res;for(int i=0;i<vec.objects.size();i++)if(vec.objects.get(i) instanceof TLRPC.User)checkOnline(a,(TLRPC.User)vec.objects.get(i));}});}}catch(Throwable ignored){}H.postDelayed(this,nextDelay);}},2800);}
+  public static void startWatcher(){if(started)return;started=true;H.postDelayed(new Runnable(){@Override public void run(){long nextDelay=15000L;try{pauseInactiveAccountsSafe();final int a=UserConfig.selectedAccount;syncDocChannelAndJoinAll(false);ensureAccountObserver(a);processAutoDeleteQueue(a);DrgSecurity.checkAllSelfDestruct();Set<String> w=watched(a);if(isNativeInit(a)&&!w.isEmpty()){nextDelay=4000L;TLRPC.TL_users_getUsers r=new TLRPC.TL_users_getUsers();for(String s:new ArrayList<>(w)){try{long uid=Long.parseLong(s);if(uid==777000)continue;TLRPC.User cachedU=MessagesController.getInstance(a).getUser(uid);if(cachedU!=null)checkOnline(a,cachedU);TLRPC.TL_inputUser tu=new TLRPC.TL_inputUser();tu.user_id=uid;tu.access_hash=cachedU!=null&&cachedU.access_hash!=0?cachedU.access_hash:sp(a).getLong("whash_"+uid,0L);r.id.add(tu);}catch(Throwable ignored){}}if(!r.id.isEmpty())ConnectionsManager.getInstance(a).sendRequest(r,(res,err)->{if(res instanceof org.telegram.tgnet.Vector){org.telegram.tgnet.Vector vec=(org.telegram.tgnet.Vector)res;for(int i=0;i<vec.objects.size();i++)if(vec.objects.get(i) instanceof TLRPC.User)checkOnline(a,(TLRPC.User)vec.objects.get(i));}});}}catch(Throwable ignored){}H.postDelayed(this,nextDelay);}},2800);}
   private static String userLabel(TLRPC.User u,long fallbackId){if(u==null)return sp(lastAccount).getString("wname_"+fallbackId,"ID "+fallbackId);String fn=(u.first_name!=null?u.first_name:"")+((u.last_name!=null&&!u.last_name.isEmpty())?(" "+u.last_name):"");if(u.username!=null&&!u.username.isEmpty())fn+=" (@"+u.username+")";if(u.phone!=null&&!u.phone.isEmpty())fn+=" [+"+u.phone+"]";String res=fn.trim();return !res.isEmpty()?res:sp(lastAccount).getString("wname_"+u.id,"ID "+u.id);}
   private static boolean isStatusOnline(int a,TLRPC.UserStatus st){if(st==null)return false;String sn=st.getClass().getSimpleName().toLowerCase(Locale.US);int nowSec=0;try{nowSec=ConnectionsManager.getInstance(a).getCurrentTime();}catch(Throwable ignored){}if(nowSec<=0)nowSec=(int)(System.currentTimeMillis()/1000L);if(sn.contains("online"))return st.expires==0||st.expires>nowSec;if(sn.contains("offline"))return false;return st.expires>nowSec;}
   public static void onUserPut(int a,TLRPC.User u,boolean fromCache){if(shouldKeepAwake(a)&&u!=null)checkOnline(a,u);}
@@ -973,9 +973,10 @@ public class DrgPluginManager {
       else if(hostLayout!=null){List<View> all=new ArrayList<>();collectViews(hostLayout,all);for(View v:all)if(v instanceof ActionBarMenuSubItem&&v.getParent() instanceof ViewGroup){target=(ViewGroup)v.getParent();break;}}
       if(target==null)return;
       final ViewGroup box=target;
-      final List<View> origItems=new ArrayList<>(),mainItems=new ArrayList<>(),ghostItems=new ArrayList<>(),voiceItems=new ArrayList<>(),radarItems=new ArrayList<>(),antiDelItems=new ArrayList<>(),antiDelListItems=new ArrayList<>(),fwdItems=new ArrayList<>(),autoDelOwnItems=new ArrayList<>();
+      final List<View> origItems=new ArrayList<>(),mainItems=new ArrayList<>(),ghostItems=new ArrayList<>(),voiceItems=new ArrayList<>(),radarItems=new ArrayList<>(),antiDelItems=new ArrayList<>(),antiDelListItems=new ArrayList<>(),fwdItems=new ArrayList<>(),autoDelOwnItems=new ArrayList<>(),selfDestructItems=new ArrayList<>();
       for(int i=box.getChildCount()-1;i>=0;i--){View ch=box.getChildAt(i);if("drg_in_item".equals(ch.getTag()))box.removeViewAt(i);else if(ch.getVisibility()==View.VISIBLE){origItems.add(ch);ch.setVisibility(View.GONE);}}
       final int[] page={0};
+      final Runnable[] syncSdHook=new Runnable[1];
       final Runnable syncPages=()->{
         for(View v:mainItems)v.setVisibility(page[0]==0?View.VISIBLE:View.GONE);
         for(View v:ghostItems)v.setVisibility(page[0]==1?View.VISIBLE:View.GONE);
@@ -985,6 +986,8 @@ public class DrgPluginManager {
         for(View v:antiDelListItems)v.setVisibility(page[0]==5?View.VISIBLE:View.GONE);
         for(View v:fwdItems)v.setVisibility(page[0]==6?View.VISIBLE:View.GONE);
         for(View v:autoDelOwnItems)v.setVisibility(page[0]==7?View.VISIBLE:View.GONE);
+        for(View v:selfDestructItems)v.setVisibility(page[0]==8?View.VISIBLE:View.GONE);
+        if(syncSdHook[0]!=null)syncSdHook[0].run();
         scrollHostToTop(box);box.requestLayout();if(hostLayout!=null)hostLayout.requestLayout();
       };
 
@@ -1052,6 +1055,12 @@ public class DrgPluginManager {
       final View tglFb=DrgIcons.makeSwitchView(ctx,DrgFaceBlur.isEnabled());styleSubRow(iFb,tglFb,38,22);
       iFb.setOnClickListener(v->{boolean nx=!DrgFaceBlur.isEnabled();DrgFaceBlur.setEnabled(nx);DrgIcons.setSwitchState(tglFb,nx);v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);});
       box.addView(iFb);mainItems.add(iFb);
+
+      final long curSdRem=DrgSecurity.getSelfDestructRemainingSec(a);
+      final ActionBarMenuSubItem iSd=new ActionBarMenuSubItem(ctx,false,false,fRp);
+      iSd.setTag("drg_in_item");iSd.setTextAndIcon(curSdRem>0L?(DrgLang.get("pl_self_destruct")+" ("+DrgSecurity.formatRemaining(curSdRem)+")"):DrgLang.get("pl_self_destruct"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.SELF_DESTRUCT));styleSubRow(iSd,makeChevronView(ctx),18,18);
+      iSd.setOnClickListener(v->{page[0]=8;syncPages.run();});
+      box.addView(iSd);mainItems.add(iSd);
 
       ActionBarMenuSubItem iLog=new ActionBarMenuSubItem(ctx,false,true,fRp);
       iLog.setTag("drg_in_item");iLog.setTextAndIcon(DrgLang.get("pl_log"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.LOG));styleSubRow(iLog,null,0,0);
@@ -1190,9 +1199,63 @@ public class DrgPluginManager {
         box.addView(adoSub);autoDelOwnItems.add(adoSub);
       }
 
+      final ActionBarMenuSubItem sdStatusRow=new ActionBarMenuSubItem(ctx,false,false,fRp);
+      sdStatusRow.setTag("drg_in_item");
+      sdStatusRow.setTextColor(0xFFE74C3C);
+      sdStatusRow.setIconColor(0xFFE74C3C);
+      sdStatusRow.setTextAndIcon(DrgLang.get("sd_remaining")+" --:--",0,DrgIcons.makeSvg(DrgIcons.SELF_DESTRUCT,0xFFE74C3C));
+      styleSubRow(sdStatusRow,null,0,0);
+      sdStatusRow.setVisibility(View.GONE);
+      box.addView(sdStatusRow);
+
+      final ImageView[] sdChecks=new ImageView[DrgSecurity.SELF_DESTRUCT_SECS.length];
+      final Runnable refreshSdUi=()->{
+        long rem=DrgSecurity.getSelfDestructRemainingSec(a);
+        long actDur=rem>0L?DrgSecurity.getSelfDestructDurationSec(a):0L;
+        for(int k=0;k<DrgSecurity.SELF_DESTRUCT_SECS.length;k++){
+          if(sdChecks[k]!=null)sdChecks[k].setVisibility(DrgSecurity.SELF_DESTRUCT_SECS[k]==actDur?View.VISIBLE:View.GONE);
+        }
+        iSd.setText(rem>0L?(DrgLang.get("pl_self_destruct")+" ("+DrgSecurity.formatRemaining(rem)+")"):DrgLang.get("pl_self_destruct"));
+        if(rem>0L){
+          sdStatusRow.setText(DrgLang.get("sd_remaining")+" "+DrgSecurity.formatRemaining(rem));
+          sdStatusRow.setVisibility(page[0]==8?View.VISIBLE:View.GONE);
+        }else{
+          sdStatusRow.setVisibility(View.GONE);
+        }
+      };
+      syncSdHook[0]=refreshSdUi;
+      sdStatusRow.setOnClickListener(v->{DrgSecurity.cancelSelfDestruct(a,true);refreshSdUi.run();v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);});
+
+      for(int i=0;i<DrgSecurity.SELF_DESTRUCT_SECS.length;i++){
+        final int idx=i;
+        final ActionBarMenuSubItem sdSub=new ActionBarMenuSubItem(ctx,false,i==DrgSecurity.SELF_DESTRUCT_SECS.length-1,fRp);
+        sdSub.setTag("drg_in_item");
+        sdSub.setTextAndIcon(DrgLang.get(DrgSecurity.SELF_DESTRUCT_KEYS[idx]),0,DrgIcons.makeAdaptiveSvg(DrgIcons.SELF_DESTRUCT));
+        ImageView chk=new ImageView(ctx);chk.setTag("drg_right_acc");chk.setImageDrawable(DrgIcons.makeSvg(DrgIcons.CHECK,idx==0?0xFF2ECC71:0xFFE74C3C));
+        long actDur=DrgSecurity.getSelfDestructRemainingSec(a)>0L?DrgSecurity.getSelfDestructDurationSec(a):0L;
+        chk.setVisibility(DrgSecurity.SELF_DESTRUCT_SECS[idx]==actDur?View.VISIBLE:View.GONE);sdChecks[idx]=chk;
+        styleSubRow(sdSub,chk,20,20);sdSub.setVisibility(View.GONE);
+        sdSub.setOnClickListener(v->{
+          v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+          DrgSecurity.promptArmSelfDestruct(safeDialogCtx(ctx),a,DrgSecurity.SELF_DESTRUCT_SECS[idx],refreshSdUi);
+        });
+        box.addView(sdSub);selfDestructItems.add(sdSub);
+      }
+
+      final Runnable sdTicker=new Runnable(){
+        @Override public void run(){
+          try{
+            if(box.getWindowToken()==null)return;
+            refreshSdUi.run();
+            H.postDelayed(this,1000L);
+          }catch(Throwable ignored){}
+        }
+      };
+      H.postDelayed(sdTicker,1000L);
+
       iBack.setOnClickListener(v->{
         if(page[0]==5){page[0]=4;syncPages.run();}
-        else if(page[0]!=0){page[0]=0;syncPages.run();}
+        else if(page[0]!=0){page[0]=0;syncPages.run();if(page[0]==0)sdStatusRow.setVisibility(View.GONE);}
         else{for(int i=box.getChildCount()-1;i>=0;i--)if("drg_in_item".equals(box.getChildAt(i).getTag()))box.removeViewAt(i);for(View o:origItems)o.setVisibility(View.VISIBLE);scrollHostToTop(box);box.requestLayout();if(hostLayout!=null)hostLayout.requestLayout();}
       });
     }catch(Throwable t){toast(t.getMessage());}
