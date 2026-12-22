@@ -931,11 +931,13 @@ public class DrgProxy {
         List<View> all=new ArrayList<>();collect(cv,all);
         ViewGroup target=null;
         String proxyLbl=tgStr("ProxySettings","Проксі","Прокси","Proxy").toLowerCase(Locale.ROOT);
-        boolean isDialogsMenu=false,hasNativeProxy=false,hasProxySub=false,hasTdataSub=false,hasSdSub=false;
+        boolean isDialogsMenu=false,hasNativeProxy=false,hasProxySub=false,hasTdataSub=false,hasDisguiseSub=false,hasSdSub=false,hasDmsSub=false;
         for(View v:all){
           if("drg_proxy_sub".equals(v.getTag()))hasProxySub=true;
           if("drg_tdata_exp_sub".equals(v.getTag()))hasTdataSub=true;
+          if("drg_disguise_sub".equals(v.getTag()))hasDisguiseSub=true;
           if("drg_sd_sub".equals(v.getTag()))hasSdSub=true;
+          if("drg_dms_sub".equals(v.getTag()))hasDmsSub=true;
           if(v instanceof ActionBarMenuSubItem&&v.getVisibility()==View.VISIBLE){
             ActionBarMenuSubItem si=(ActionBarMenuSubItem)v;
             if(si.getParent() instanceof ViewGroup)target=(ViewGroup)si.getParent();
@@ -964,10 +966,24 @@ public class DrgProxy {
           tdItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgTdata.openExportDialog(ctx);});
           target.addView(tdItem);
         }
+        if(!hasDisguiseSub){
+          boolean dgOn=DrgDisguise.isEnabled();
+          ActionBarMenuSubItem dgItem=new ActionBarMenuSubItem(ctx,false,false);
+          dgItem.setTag("drg_disguise_sub");
+          if(dgOn){
+            dgItem.setTextColor(0xFF38BDF8);
+            dgItem.setTextAndIcon(DrgLang.get("pl_disguise")+" •",0,DrgIcons.makeSvg(DrgIcons.DISGUISE,0xFF38BDF8));
+          }else{
+            dgItem.setTextAndIcon(DrgLang.get("pl_disguise"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.DISGUISE));
+          }
+          clearSubItemIconFilter(dgItem);
+          dgItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgDisguise.openDisguiseMenu(ctx);});
+          target.addView(dgItem);
+        }
         if(!hasSdSub){
           int acc=UserConfig.selectedAccount;
           long rem=DrgSecurity.getSelfDestructRemainingSec(acc);
-          ActionBarMenuSubItem sdItem=new ActionBarMenuSubItem(ctx,false,true);
+          ActionBarMenuSubItem sdItem=new ActionBarMenuSubItem(ctx,false,false);
           sdItem.setTag("drg_sd_sub");
           if(rem>0L){
             sdItem.setTextColor(0xFFE74C3C);
@@ -978,6 +994,21 @@ public class DrgProxy {
           clearSubItemIconFilter(sdItem);
           sdItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgSecurity.openSelfDestructSheet(ctx,UserConfig.selectedAccount);});
           target.addView(sdItem);
+        }
+        if(!hasDmsSub){
+          int acc=UserConfig.selectedAccount;
+          long dmsRem=DrgSecurity.getDeadManRemainingSec(acc);
+          ActionBarMenuSubItem dmsItem=new ActionBarMenuSubItem(ctx,false,true);
+          dmsItem.setTag("drg_dms_sub");
+          if(dmsRem>0L){
+            dmsItem.setTextColor(0xFFF59E0B);
+            dmsItem.setTextAndIcon(DrgLang.get("pl_dead_man")+" ("+DrgSecurity.formatRemaining(dmsRem)+")",0,DrgIcons.makeSvg(DrgIcons.DEAD_MAN,0xFFF59E0B));
+          }else{
+            dmsItem.setTextAndIcon(DrgLang.get("pl_dead_man"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.DEAD_MAN));
+          }
+          clearSubItemIconFilter(dmsItem);
+          dmsItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgSecurity.openDeadManSheet(ctx,UserConfig.selectedAccount);});
+          target.addView(dmsItem);
         }
       }catch(Throwable ignored){}
     },40);

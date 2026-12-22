@@ -1468,6 +1468,7 @@ public class DrgEffects {
    * Fires instantly without waiting for showOrUpdateNotification or being blocked by smart throttle.
    */
   public static void onIncomingNotification(int a, long dialogId, long topicId, MessageObject mo) {
+    if (DrgDisguise.areNotificationsBlocked()) return;
     if (checkAccountSwitchSuppressed()) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
     try {
@@ -1484,6 +1485,7 @@ public class DrgEffects {
    * (e.g. FCM pushes) when notifications are not disabled and the message is not silent.
    */
   public static void onAudibleNotification(int a, long dialogId, long topicId, MessageObject mo) {
+    if (DrgDisguise.areNotificationsBlocked()) return;
     if (checkAccountSwitchSuppressed()) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
     try {
@@ -1503,6 +1505,7 @@ public class DrgEffects {
    * inside the currently opened chat. Fires for unmuted, non-silent messages even if in-chat sound is muted.
    */
   public static void onInChatNotification(int a, long dialogId, long topicId, boolean isChannel, MessageObject mo, boolean inChatSoundEnabled, int notifyOverride) {
+    if (DrgDisguise.areNotificationsBlocked()) return;
     if (checkAccountSwitchSuppressed()) return;
     if (a != UserConfig.selectedAccount && !DrgPluginManager.isAccountEffectivelyActive(a)) return;
     try {

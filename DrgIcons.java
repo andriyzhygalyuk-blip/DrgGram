@@ -42,6 +42,8 @@ public class DrgIcons {
   public static final int FACE_BLUR = 27;
   public static final int SELF_DESTRUCT = 28;
   public static final int CHAT_LOCK = 29;
+  public static final int DEAD_MAN = 30;
+  public static final int DISGUISE = 31;
 
   public static int adaptiveColor() {
     try {
@@ -452,6 +454,34 @@ public class DrgIcons {
             c.drawRoundRect(new RectF(cx - r * 0.66f, cy - r * 0.10f, cx + r * 0.66f, cy + r * 0.82f), r * 0.22f, r * 0.22f, p);
             c.drawArc(new RectF(cx - r * 0.42f, cy - r * 0.76f, cx + r * 0.42f, cy + r * 0.08f), 180f, 180f, false, p);
             c.drawCircle(cx, cy + r * 0.36f, r * 0.11f, fillP);
+            break;
+          }
+          case DEAD_MAN: {
+            // Hourglass silhouette
+            c.drawLine(cx - r * 0.58f, cy - r * 0.80f, cx + r * 0.58f, cy - r * 0.80f, p);
+            c.drawLine(cx - r * 0.58f, cy + r * 0.80f, cx + r * 0.58f, cy + r * 0.80f, p);
+            path.moveTo(cx - r * 0.48f, cy - r * 0.80f);
+            path.cubicTo(cx - r * 0.48f, cy - r * 0.28f, cx - r * 0.12f, cy - r * 0.10f, cx, cy);
+            path.cubicTo(cx + r * 0.12f, cy - r * 0.10f, cx + r * 0.48f, cy - r * 0.28f, cx + r * 0.48f, cy - r * 0.80f);
+            c.drawPath(path, p);
+            path.reset();
+            path.moveTo(cx - r * 0.48f, cy + r * 0.80f);
+            path.cubicTo(cx - r * 0.48f, cy + r * 0.28f, cx - r * 0.12f, cy + r * 0.10f, cx, cy);
+            path.cubicTo(cx + r * 0.12f, cy + r * 0.10f, cx + r * 0.48f, cy + r * 0.28f, cx + r * 0.48f, cy + r * 0.80f);
+            c.drawPath(path, p);
+            c.drawCircle(cx, cy + r * 0.52f, r * 0.12f, fillP);
+            break;
+          }
+          case DISGUISE: {
+            // Clean calculator body icon
+            c.drawRoundRect(new RectF(cx - r * 0.68f, cy - r * 0.82f, cx + r * 0.68f, cy + r * 0.82f), r * 0.22f, r * 0.22f, p);
+            c.drawRoundRect(new RectF(cx - r * 0.44f, cy - r * 0.56f, cx + r * 0.44f, cy - r * 0.22f), r * 0.08f, r * 0.08f, p);
+            c.drawCircle(cx - r * 0.30f, cy + r * 0.10f, r * 0.09f, fillP);
+            c.drawCircle(cx, cy + r * 0.10f, r * 0.09f, fillP);
+            c.drawCircle(cx + r * 0.30f, cy + r * 0.10f, r * 0.09f, fillP);
+            c.drawCircle(cx - r * 0.30f, cy + r * 0.46f, r * 0.09f, fillP);
+            c.drawCircle(cx, cy + r * 0.46f, r * 0.09f, fillP);
+            c.drawCircle(cx + r * 0.30f, cy + r * 0.46f, r * 0.09f, fillP);
             break;
           }
           case CHECK:

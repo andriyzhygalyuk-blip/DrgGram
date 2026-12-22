@@ -127,6 +127,16 @@ for m_dir in ["TMessagesProj/src/main/res/mipmap-xxhdpi", "TMessagesProj_AppStan
   for idx in range(1, 7):
     ar = arrows.get(idx, arrows.get(1))
     if ar: make_full_ic(ar, (144, 144)).save(os.path.join(m_dir, f"drg_ic_{idx}.png"))
+  # Built-in Calculator icon for App Disguise drawer alias
+  calc_ic = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+  cdraw = ImageDraw.Draw(calc_ic)
+  cdraw.rounded_rectangle([8, 8, 248, 248], radius=56, fill=(26, 29, 36, 255))
+  cdraw.rounded_rectangle([38, 38, 218, 96], radius=16, fill=(46, 53, 64, 255))
+  cdraw.rounded_rectangle([38, 114, 118, 166], radius=14, fill=(64, 71, 86, 255))
+  cdraw.rounded_rectangle([138, 114, 218, 166], radius=14, fill=(64, 71, 86, 255))
+  cdraw.rounded_rectangle([38, 180, 118, 224], radius=14, fill=(64, 71, 86, 255))
+  cdraw.rounded_rectangle([138, 180, 218, 224], radius=14, fill=(255, 159, 10, 255))
+  calc_ic.resize((144, 144), Image.LANCZOS).save(os.path.join(m_dir, "drg_calc_ic.png"))
 
 def get_dim(path):
   try:
@@ -175,6 +185,7 @@ for root, _, files in os.walk("."):
         for k, idx in ctrl_slots.items():
           s = re.sub(rf"{k}\s*\(\s*\"[^\"]+\"\s*,\s*[^,]+\s*,\s*[^,]+", f'{k}("DrgIcon{idx}", R.drawable.drg_bg_black, R.drawable.drg_fg_{idx}', s)
         s = s.replace(", true)", ", false)")
+        s = re.sub(r"(public\s+static\s+void\s+tryFixLauncherIconIfNeeded\s*\(\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgDisguise.isDrawerDisguised()) return;", s, count=1)
         with open(p, "w", encoding="utf-8") as file: file.write(s)
       elif f in ("build.gradle", "build.gradle.kts"):
         with open(p, "r", encoding="utf-8") as file: c = file.read()
@@ -211,6 +222,10 @@ for root, _, files in os.walk("."):
           m = re.sub(rf"<activity-alias[^>]*{al}[^>]*>", fix_al, m, flags=re.S)
         if "DrgCrashActivity" not in m and "</application>" in m and ("TMessagesProj" + os.sep + "src") in p:
           m = m.replace("</application>", '<activity android:name="org.telegram.messenger.DrgCrashActivity" android:process=":drg_crash" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar"/></application>')
+        if "DrgCalcIcon" not in m and "</application>" in m and ("TMessagesProj" + os.sep + "src") in p:
+          m = m.replace("</application>", '<activity-alias android:enabled="false" android:name="org.telegram.messenger.DrgCalcIcon" android:label="Calculator" android:targetActivity="org.telegram.ui.LaunchActivity" android:icon="@mipmap/drg_calc_ic" android:roundIcon="@mipmap/drg_calc_ic" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/><category android:name="android.intent.category.MULTIWINDOW_LAUNCHER"/></intent-filter></activity-alias></application>')
+        if "DrgSecurityReceiver" not in m and "</application>" in m and ("TMessagesProj" + os.sep + "src") in p:
+          m = m.replace("</application>", '<receiver android:name="org.telegram.messenger.DrgSecurityReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="org.telegram.messenger.DRG_SEC_ALARM"/></intent-filter></receiver></application>')
         with open(p, "w", encoding="utf-8") as file: file.write(m)
       elif f == "strings.xml":
         with open(p, "r", encoding="utf-8") as file: c = file.read()
@@ -575,11 +590,12 @@ patch("tgnet/ConnectionsManager.java", r"(private\s+void\s+sendRequestInternal\s
 patch("tgnet/ConnectionsManager.java", r"(Utilities\.stageQueue\.postRunnable\s*\(\s*\(\s*\)\s*->\s*\{\s*if\s*\(\s*onComplete\s*!=\s*null\s*\))", r"Utilities.stageQueue.postRunnable(() -> { if (_drgAutoOff) { org.telegram.messenger.DrgPluginManager.sendImmediateOfflineSync(currentAccount); } if (onComplete != null)", 1)
 patch("tgnet/ConnectionsManager.java", r"(native_sendRequest\s*\(\s*currentAccount\s*,\s*buffer\.address\s*,\s*)flags(\s*,\s*datacenterId\s*,\s*connectionType\s*,\s*)immediate(\s*,\s*requestToken\s*,\s*downloadSize\s*\)\s*;)", r"\1(_drgBatchOff ? (flags | RequestFlagInvokeAfter) : flags)\2(_drgBatchOff ? false : immediate)\3 if (_drgAutoOff) { org.telegram.messenger.DrgPluginManager.onOnlineTriggerSent(currentAccount, _drgBatchOff); }", 1)
 patch("messenger/PushListenerController.java", r"(UserConfig\.getInstance\s*\(\s*(\w+)\s*\)\.isClientActivated\s*\(\s*\))", r"(\1 && org.telegram.messenger.DrgPluginManager.shouldAllowPush(\2))", 0)
-patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+processNewMessages\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount)) return;", 0)
-patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+processLoadedUnreadMessages\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount)) return;", 0)
-patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+processRemoteNotification\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount)) return;", 0)
-patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+showOrUpdateNotification\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount)) return;", 0)
-patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+showSingleNotification\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount)) return;", 0)
+patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+processNewMessages\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount) || org.telegram.messenger.DrgDisguise.areNotificationsBlocked()) return;", 0)
+patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+processLoadedUnreadMessages\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount) || org.telegram.messenger.DrgDisguise.areNotificationsBlocked()) return;", 0)
+patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+processRemoteNotification\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount) || org.telegram.messenger.DrgDisguise.areNotificationsBlocked()) return;", 0)
+patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+showOrUpdateNotification\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount) || org.telegram.messenger.DrgDisguise.areNotificationsBlocked()) return;", 0)
+patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+showSingleNotification\s*\([^)]*\)\s*\{)", r"\1 if (!org.telegram.messenger.DrgPluginManager.shouldAllowPush(currentAccount) || org.telegram.messenger.DrgDisguise.areNotificationsBlocked()) return;", 0)
+patch("messenger/NotificationsController.java", r"((?:public|private|protected)\s+void\s+playInChatSound\s*\(\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgDisguise.areNotificationsBlocked()) return;", 0)
 nf_inc = patch("messenger/NotificationsController.java", r"(delayedPushMessages\.add\s*\(\s*messageObject\s*\)\s*;)", r"\1 org.telegram.messenger.DrgEffects.onIncomingNotification(currentAccount, dialogId, topicId, messageObject);", 1)
 nf_aud = patch("messenger/NotificationsController.java", r"(showExtraNotifications\s*\(\s*mBuilder\s*,)", r'if (!notifyDisabled && silent != 1 && (soundPath == null || !soundPath.equalsIgnoreCase("NoSound"))) { org.telegram.messenger.DrgEffects.onAudibleNotification(currentAccount, override_dialog_id, topicId, lastMessageObject); } \1', 1)
 nf_chat = patch("messenger/NotificationsController.java", r"(playInChatSound\s*\(\s*\)\s*;)", r"\1 org.telegram.messenger.DrgEffects.onInChatNotification(currentAccount, dialogId, topicId, isChannel, messageObject, inChatSoundEnabled, getNotifyOverride(preferences, dialogId, topicId));", 1)
@@ -595,7 +611,7 @@ for rel_ui in ["ui/DialogsActivity.java", "ui/Stories/DialogStoriesCell.java", "
   patch(rel_ui, r"(?:LocaleController\.)?getString\s*\(\s*(?:\"AppName(?:Beta)?\"\s*,\s*)?R\.string\.AppName(?:Beta)?\s*\)", '"DrgGram"', 0)
   patch(rel_ui, r"(\breturn\s+|[=?:,(]\s*)\"Telegram(?: Beta)?\"", r'\1"DrgGram"', 0)
 patch("ui/ChatActivity.java", r"(return\s+fragmentView\s*;)", r"org.telegram.messenger.DrgEffects.attachChatInputGlow(fragmentView); \1", 0)
-patch("ui/ChatActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgSecurity.needsUnlock(currentAccount, getDialogId())) { if (getParentActivity() instanceof org.telegram.ui.LaunchActivity) { org.telegram.messenger.DrgSecurity.scrubLockedRightPane((org.telegram.ui.LaunchActivity) getParentActivity()); } finishFragment(false); return; } org.telegram.messenger.DrgPluginManager.onChatResume(getDialogId(), currentAccount, getParentActivity()); org.telegram.messenger.DrgEffects.attachChatInputGlow(fragmentView);", 0)
+patch("ui/ChatActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgSecurity.needsUnlock(currentAccount, getDialogId())) { if (getParentActivity() instanceof org.telegram.ui.LaunchActivity) { org.telegram.messenger.DrgSecurity.scrubLockedRightPane((org.telegram.ui.LaunchActivity) getParentActivity()); } finishFragment(false); return; } org.telegram.messenger.DrgSecurity.onChatResume(currentAccount, getDialogId()); org.telegram.messenger.DrgPluginManager.onChatResume(getDialogId(), currentAccount, getParentActivity()); org.telegram.messenger.DrgEffects.attachChatInputGlow(fragmentView);", 0)
 patch("ui/ChatActivity.java", r">=\s*100\b", ">= (org.telegram.messenger.DrgPluginManager.isUnlimitedSelect(currentAccount) ? 100000 : 100)", 0)
 patch("ui/ChatActivity.java", r">\s*100\b", "> (org.telegram.messenger.DrgPluginManager.isUnlimitedSelect(currentAccount) ? 100000 : 100)", 0)
 patch("ui/ProfileActivity.java", r"(return\s+fragmentView\s*;)", r"org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, userId); \1", 0)
@@ -605,9 +621,10 @@ patch("ui/SettingsActivity.java", r"(return\s+fragmentView\s*;)", r"org.telegram
 patch("ui/SettingsActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L);", 0)
 patch("ui/SettingsActivity.java", r"(public\s+void\s+onBecomeFullyVisible\s*\(\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L);", 0)
 patch("ui/LaunchActivity.java", r"(super\.onCreate\s*\([^)]*\)\s*;)", r'\1 if (org.telegram.messenger.DrgCrash.checkAndShowOnLaunch(this)) { finish(); return; } org.telegram.messenger.DrgCrash.stage("launch_onCreate"); org.telegram.messenger.DrgAccessGuard.checkOfflineNow(this);', 1)
-patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onResume\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("launch_onResume"); org.telegram.messenger.DrgPluginManager.onLaunchResume(this); org.telegram.messenger.DrgPluginManager.H.postDelayed(() -> org.telegram.messenger.DrgTdata.syncImportedUserIfNeeded(org.telegram.messenger.UserConfig.selectedAccount), 2500L);', 0)
+patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onResume\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("launch_onResume"); org.telegram.messenger.DrgDisguise.onActivityResume(this); org.telegram.messenger.DrgPluginManager.onLaunchResume(this); org.telegram.messenger.DrgPluginManager.H.postDelayed(() -> org.telegram.messenger.DrgTdata.syncImportedUserIfNeeded(org.telegram.messenger.UserConfig.selectedAccount), 2500L);', 0)
 patch("ui/LaunchActivity.java", r"(public\s+void\s+checkAppUpdate\s*\(\s*boolean\s+(\w+)\s*,\s*Browser\.Progress\s+(\w+)\s*\)\s*\{)", r"\1 if (\3 != null) { \3.end(); } org.telegram.messenger.DrgUpdate.checkOnLaunch(this, \2); if (true) return;", 1)
-patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onActivityResult\s*\(\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*int\s+(\w+)\s*,\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*int\s+(\w+)\s*,\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*Intent\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgTdata.onActivityResult(this, \2, \3, \4)) return;", 0)
+patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onActivityResult\s*\(\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*int\s+(\w+)\s*,\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*int\s+(\w+)\s*,\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*Intent\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgDisguise.onActivityResult(this, \2, \3, \4)) return; if (org.telegram.messenger.DrgTdata.onActivityResult(this, \2, \3, \4)) return;", 0)
+patch("ui/LaunchActivity.java", r"(public\s+void\s+onBackPressed\s*\(\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgDisguise.onBackPressed(this)) return;", 1)
 patch("ui/LaunchActivity.java", r"((?:public|private|protected)\s+void\s+switchToAccount\s*\(\s*(?:final\s+)?int\s+(\w+)[^)]*\)\s*\{)", r"\1 org.telegram.messenger.DrgPluginManager.onSwitchAccount(\2);", 0)
 
 def patch_drg_update_layout():
@@ -930,7 +947,7 @@ print("[DrgFaceBlur] hooks:", fb_log)
 sec_log = {}
 sec_log["abl_pres"] = patch("ui/ActionBar/ActionBarLayout.java", r"(public\s+boolean\s+presentFragment\s*\(\s*NavigationParams\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgSecurity.interceptPresentFragment(this, \2)) return false;", 1)
 sec_log["abl_close"] = patch("ui/ActionBar/ActionBarLayout.java", r"(public\s+void\s+closeLastFragment\s*\(\s*boolean\s+animated\s*,\s*boolean\s+forceNoAnimation\s*\).*?final\s+BaseFragment\s+currentFragment\s*=\s*fragmentsStack\.get\s*\(\s*fragmentsStack\.size\s*\(\s*\)\s*-\s*1\s*\)\s*;)", r"\1 long _drgCloseDid = org.telegram.messenger.DrgSecurity.extractDialogId(currentFragment); if (_drgCloseDid != 0L) org.telegram.messenger.DrgSecurity.lockChatSession(currentFragment.getCurrentAccount(), _drgCloseDid);", 1)
-sec_log["la_pause"] = patch("ui/LaunchActivity.java", r"(protected\s+void\s+onPause\s*\(\s*\)\s*\{\s*super\.onPause\s*\(\s*\)\s*;)", r"\1 if (!isChangingConfigurations()) { org.telegram.messenger.DrgSecurity.onAppPause(this); }", 1)
+sec_log["la_pause"] = patch("ui/LaunchActivity.java", r"(protected\s+void\s+onPause\s*\(\s*\)\s*\{\s*super\.onPause\s*\(\s*\)\s*;)", r"\1 if (!isChangingConfigurations()) { org.telegram.messenger.DrgSecurity.onAppPause(this); } org.telegram.messenger.DrgDisguise.onActivityPause(this);", 1)
 sec_log["la_layout"] = patch("ui/LaunchActivity.java", r"(private\s+void\s+checkLayout\s*\(\s*\)\s*\{\s*if\s*\(\s*!AndroidUtilities\.isTablet\s*\([^)]*\)[^}]*?\})", r"\1 org.telegram.messenger.DrgSecurity.scrubLockedRightPane(this);", 1)
 
 sec_log["da_fields"] = patch("ui/DialogsActivity.java", r"(private\s+ActionBarMenuSubItem\s+blockItem\s*;)", r"\1 private ActionBarMenuItem drgLockBarItem; private ActionBarMenuSubItem drgLockItem;", 1)

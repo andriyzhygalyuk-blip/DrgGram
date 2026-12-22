@@ -1,0 +1,1053 @@
+package org.telegram.messenger;
+
+import android.app.Activity;
+import android.app.NotificationManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
+import android.net.Uri;
+import android.os.Build;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.text.method.PasswordTransformationMethod;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.LaunchActivity;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Locale;
+
+public class DrgDisguise {
+  public static final int REQ_PICK_ICON = 9147;
+  private static final String PREF = "drg_global";
+  private static final String K_ENABLED = "dg_enabled";
+  private static final String K_NAME = "dg_name";
+  private static final String K_PIN_HASH = "dg_pin_hash";
+  private static final String K_NOTIF_ALLOWED = "dg_notif_allowed";
+  private static final String K_DRAWER_ALIAS = "dg_drawer_alias";
+  private static final String ICON_FILE = "drg_disguise_icon.png";
+  private static final String SHORTCUT_ID = "drg_disguise_launcher";
+  private static final String OVERLAY_TAG = "drg_calc_gate_overlay";
+  private static final String CALC_ALIAS = "org.telegram.messenger.DrgCalcIcon";
+
+  private static volatile boolean sessionUnlocked = false;
+  private static volatile boolean pickingIcon = false;
+  private static volatile boolean weAddedFlagSecure = false;
+
+  // Wizard transient state
+  private static Bitmap pendingIconBmp = null;
+  private static String pendingName = "";
+  private static String pendingPin = "";
+  private static boolean pendingNotifAllowed = false;
+  private static boolean pendingSwitchDrawer = true;
+  private static Runnable pendingIconPreviewCb = null;
+
+  private static SharedPreferences sp() {
+    Context c = ApplicationLoader.applicationContext;
+    if (c == null && LaunchActivity.instance != null) c = LaunchActivity.instance.getApplicationContext();
+    return c != null ? c.getSharedPreferences(PREF, 0) : null;
+  }
+
+  private static Context safeCtx(Context ctx) {
+    if (ctx instanceof Activity && !((Activity) ctx).isFinishing()) return ctx;
+    if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) return LaunchActivity.instance;
+    return ctx != null ? ctx : ApplicationLoader.applicationContext;
+  }
+
+  private static int textColor() {
+    try { return Theme.isCurrentThemeDark() ? 0xFFFFFFFF : 0xFF1C232D; }
+    catch (Throwable ignored) { return 0xFFFFFFFF; }
+  }
+
+  private static int subColor() {
+    try { return Theme.isCurrentThemeDark() ? 0xFF9BA8B8 : 0xFF6B7785; }
+    catch (Throwable ignored) { return 0xFF9BA8B8; }
+  }
+
+  private static int cardBg() {
+    try { return Theme.isCurrentThemeDark() ? 0xFF141B24 : 0xFFF1F4F8; }
+    catch (Throwable ignored) { return 0xFF141B24; }
+  }
+
+  public static boolean isEnabled() {
+    try {
+      SharedPreferences s = sp();
+      return s != null && s.getBoolean(K_ENABLED, false) && !s.getString(K_PIN_HASH, "").isEmpty();
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  public static boolean isDrawerDisguised() {
+    try {
+      SharedPreferences s = sp();
+      return s != null && s.getBoolean(K_DRAWER_ALIAS, false);
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  public static boolean isNotificationsAllowed() {
+    try {
+      SharedPreferences s = sp();
+      return s == null || s.getBoolean(K_NOTIF_ALLOWED, true);
+    } catch (Throwable ignored) {
+      return true;
+    }
+  }
+
+  public static boolean areNotificationsBlocked() {
+    return isEnabled() && !isNotificationsAllowed();
+  }
+
+  public static String getCustomName() {
+    SharedPreferences s = sp();
+    String n = s != null ? s.getString(K_NAME, "") : "";
+    return (n != null && !n.trim().isEmpty()) ? n.trim() : DrgPluginManager.tr("Калькулятор", "Калькулятор", "Calculator");
+  }
+
+  private static String sha256Pin(String pin) {
+    try {
+      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      byte[] d = md.digest(("drg_dg_pin:" + pin).getBytes(StandardCharsets.UTF_8));
+      StringBuilder sb = new StringBuilder(d.length * 2);
+      for (byte b : d) sb.append(String.format(Locale.US, "%02x", b & 0xff));
+      return sb.toString();
+    } catch (Throwable t) {
+      return String.valueOf(("drg_dg_pin:" + pin).hashCode());
+    }
+  }
+
+  private static boolean verifyPin(String pin) {
+    if (pin == null || pin.isEmpty()) return false;
+    SharedPreferences s = sp();
+    if (s == null) return false;
+    String saved = s.getString(K_PIN_HASH, "");
+    return !saved.isEmpty() && saved.equals(sha256Pin(pin));
+  }
+
+  private static File iconFile(Context ctx) {
+    return new File(ctx.getFilesDir(), ICON_FILE);
+  }
+
+  private static Bitmap loadSavedIcon(Context ctx) {
+    try {
+      File f = iconFile(ctx);
+      if (f.exists() && f.length() > 0) {
+        return BitmapFactory.decodeFile(f.getAbsolutePath());
+      }
+    } catch (Throwable ignored) {}
+    return null;
+  }
+
+  private static boolean saveIconBitmap(Context ctx, Bitmap bmp) {
+    if (ctx == null || bmp == null) return false;
+    try {
+      Bitmap scaled = cropSquareAndRound(bmp, 256);
+      FileOutputStream fos = new FileOutputStream(iconFile(ctx));
+      scaled.compress(Bitmap.CompressFormat.PNG, 100, fos);
+      fos.flush();
+      fos.close();
+      return true;
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  private static Bitmap cropSquareAndRound(Bitmap src, int size) {
+    int w = src.getWidth();
+    int h = src.getHeight();
+    int side = Math.min(w, h);
+    int left = (w - side) / 2;
+    int top = (h - side) / 2;
+    Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+    Canvas c = new Canvas(out);
+    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    Path clip = new Path();
+    float rad = size * 0.20f;
+    clip.addRoundRect(new RectF(0, 0, size, size), rad, rad, Path.Direction.CW);
+    c.clipPath(clip);
+    c.drawBitmap(src, new Rect(left, top, left + side, top + side), new Rect(0, 0, size, size), p);
+    return out;
+  }
+
+  private static Bitmap createFallbackCalcBitmap(int size) {
+    Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+    Canvas c = new Canvas(out);
+    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    p.setColor(0xFF1A1D24);
+    float rad = size * 0.22f;
+    c.drawRoundRect(new RectF(0, 0, size, size), rad, rad, p);
+    p.setColor(0xFF2B313C);
+    c.drawRoundRect(new RectF(size * 0.14f, size * 0.14f, size * 0.86f, size * 0.38f), size * 0.06f, size * 0.06f, p);
+    float gap = size * 0.06f;
+    float bw = (size * 0.72f - gap) / 2f;
+    float bh = (size * 0.42f - gap) / 2f;
+    float x0 = size * 0.14f;
+    float y0 = size * 0.44f;
+    p.setColor(0xFF3A4150);
+    c.drawRoundRect(new RectF(x0, y0, x0 + bw, y0 + bh), size * 0.05f, size * 0.05f, p);
+    c.drawRoundRect(new RectF(x0 + bw + gap, y0, x0 + bw * 2 + gap, y0 + bh), size * 0.05f, size * 0.05f, p);
+    c.drawRoundRect(new RectF(x0, y0 + bh + gap, x0 + bw, y0 + bh * 2 + gap), size * 0.05f, size * 0.05f, p);
+    p.setColor(0xFFFF9F0A);
+    c.drawRoundRect(new RectF(x0 + bw + gap, y0 + bh + gap, x0 + bw * 2 + gap, y0 + bh * 2 + gap), size * 0.05f, size * 0.05f, p);
+    return out;
+  }
+
+  public static void cancelAllNotificationsNow(Context rawCtx) {
+    try {
+      Context c = rawCtx != null ? rawCtx : ApplicationLoader.applicationContext;
+      if (c == null) return;
+      NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+      if (nm != null) nm.cancelAll();
+    } catch (Throwable ignored) {}
+  }
+
+  public static void setDrawerDisguised(Context rawCtx, boolean enableCalc) {
+    try {
+      Context c = rawCtx != null ? rawCtx.getApplicationContext() : ApplicationLoader.applicationContext;
+      if (c == null) return;
+      String pkg = c.getPackageName();
+      PackageManager pm = c.getPackageManager();
+      for (int i = 1; i <= 6; i++) {
+        try {
+          ComponentName cn = new ComponentName(pkg, "org.telegram.messenger.DrgIcon" + i);
+          int state = (!enableCalc && i == 1)
+              ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+              : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+          pm.setComponentEnabledSetting(cn, state, PackageManager.DONT_KILL_APP);
+        } catch (Throwable ignored) {}
+      }
+      ComponentName calcCn = new ComponentName(pkg, CALC_ALIAS);
+      pm.setComponentEnabledSetting(calcCn,
+          enableCalc ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+          PackageManager.DONT_KILL_APP);
+      SharedPreferences s = sp();
+      if (s != null) s.edit().putBoolean(K_DRAWER_ALIAS, enableCalc).apply();
+    } catch (Throwable ignored) {}
+  }
+
+  public static void pinCustomShortcut(Context rawCtx) {
+    try {
+      Context c = rawCtx != null ? rawCtx : ApplicationLoader.applicationContext;
+      if (c == null) return;
+      String label = getCustomName();
+      Bitmap bmp = loadSavedIcon(c);
+      if (bmp == null) bmp = createFallbackCalcBitmap(256);
+
+      String pkg = c.getPackageName();
+      Intent launch = new Intent(Intent.ACTION_MAIN);
+      launch.addCategory(Intent.CATEGORY_LAUNCHER);
+      launch.setComponent(new ComponentName(pkg, isDrawerDisguised() ? CALC_ALIAS : "org.telegram.messenger.DrgIcon1"));
+      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+      if (Build.VERSION.SDK_INT >= 26) {
+        ShortcutManager sm = c.getSystemService(ShortcutManager.class);
+        if (sm != null && sm.isRequestPinShortcutSupported()) {
+          ShortcutInfo info = new ShortcutInfo.Builder(c, SHORTCUT_ID + "_" + System.currentTimeMillis())
+              .setShortLabel(label)
+              .setLongLabel(label)
+              .setIcon(Icon.createWithBitmap(bmp))
+              .setIntent(launch)
+              .build();
+          sm.requestPinShortcut(info, null);
+          DrgPluginManager.toast(DrgLang.get("dg_shortcut_sent"));
+          return;
+        }
+      }
+      Intent add = new Intent("com.android.launcher.action.INSTALL_SHORTCUT");
+      add.putExtra(Intent.EXTRA_SHORTCUT_INTENT, launch);
+      add.putExtra(Intent.EXTRA_SHORTCUT_NAME, label);
+      add.putExtra(Intent.EXTRA_SHORTCUT_ICON, bmp);
+      add.putExtra("duplicate", false);
+      c.sendBroadcast(add);
+      DrgPluginManager.toast(DrgLang.get("dg_shortcut_sent"));
+    } catch (Throwable t) {
+      DrgPluginManager.toast("Error: " + t.getMessage());
+    }
+  }
+
+  public static void disableDisguise(Context rawCtx) {
+    Context c = safeCtx(rawCtx);
+    try {
+      SharedPreferences s = sp();
+      if (s != null) {
+        s.edit()
+            .putBoolean(K_ENABLED, false)
+            .remove(K_PIN_HASH)
+            .putBoolean(K_NOTIF_ALLOWED, true)
+            .apply();
+      }
+      setDrawerDisguised(c, false);
+      sessionUnlocked = true;
+      if (LaunchActivity.instance != null) {
+        hideGate(LaunchActivity.instance);
+      }
+      DrgPluginManager.toast(DrgLang.get("dg_disabled_toast"));
+    } catch (Throwable ignored) {}
+  }
+
+  // ==================== ACTIVITY RESULT FOR GALLERY PICKER ====================
+
+  public static boolean onActivityResult(Activity activity, int requestCode, int resultCode, Intent data) {
+    if (requestCode != REQ_PICK_ICON) return false;
+    pickingIcon = false;
+    sessionUnlocked = true;
+    try {
+      if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+        Uri uri = data.getData();
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream is = activity.getContentResolver().openInputStream(uri)) {
+          BitmapFactory.decodeStream(is, null, bounds);
+        }
+        int maxSide = Math.max(bounds.outWidth, bounds.outHeight);
+        int sample = 1;
+        while (maxSide / sample > 1024) sample *= 2;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        Bitmap loaded = null;
+        try (InputStream is2 = activity.getContentResolver().openInputStream(uri)) {
+          loaded = BitmapFactory.decodeStream(is2, null, opts);
+        }
+        if (loaded != null) {
+          pendingIconBmp = cropSquareAndRound(loaded, 256);
+          if (pendingIconPreviewCb != null) {
+            final Runnable cb = pendingIconPreviewCb;
+            AndroidUtilities.runOnUIThread(cb);
+          }
+        }
+      }
+    } catch (Throwable t) {
+      DrgPluginManager.toast("Image error: " + t.getMessage());
+    }
+    return true;
+  }
+
+  // ==================== MENU / WIZARD UI ====================
+
+  private static View buildStepBanner(Context ctx, String stepTitle, String desc) {
+    LinearLayout box = new LinearLayout(ctx);
+    box.setOrientation(LinearLayout.VERTICAL);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setCornerRadius(AndroidUtilities.dp(12));
+    bg.setColor(Theme.isCurrentThemeDark() ? 0x2238BDF8 : 0x1638BDF8);
+    bg.setStroke(AndroidUtilities.dp(1), 0x4438BDF8);
+    box.setBackground(bg);
+    box.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+
+    TextView st = new TextView(ctx);
+    st.setText(stepTitle);
+    st.setTextColor(0xFF38BDF8);
+    st.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+    st.setTypeface(AndroidUtilities.bold());
+    box.addView(st);
+
+    TextView d = new TextView(ctx);
+    d.setText(desc);
+    d.setTextColor(textColor());
+    d.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
+    d.setLineSpacing(AndroidUtilities.dp(2), 1f);
+    d.setPadding(0, AndroidUtilities.dp(4), 0, 0);
+    box.addView(d);
+    return box;
+  }
+
+  private static TextView buildActionPill(Context ctx, String text, int bgColor, int fgColor) {
+    TextView tv = new TextView(ctx);
+    tv.setText(text);
+    tv.setTextColor(fgColor);
+    tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+    tv.setTypeface(AndroidUtilities.bold());
+    tv.setGravity(Gravity.CENTER);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setCornerRadius(AndroidUtilities.dp(12));
+    bg.setColor(bgColor);
+    tv.setBackground(bg);
+    tv.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
+    return tv;
+  }
+
+  public static void openDisguiseMenu(final Context rawCtx) {
+    final Context ctx = safeCtx(rawCtx);
+    if (ctx == null) return;
+    if (!isEnabled()) {
+      startWizard(ctx);
+      return;
+    }
+    showManageDialog(ctx);
+  }
+
+  private static void showManageDialog(final Context ctx) {
+    ScrollView sv = new ScrollView(ctx);
+    LinearLayout root = new LinearLayout(ctx);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(8));
+    sv.addView(root);
+
+    LinearLayout header = new LinearLayout(ctx);
+    header.setOrientation(LinearLayout.HORIZONTAL);
+    header.setGravity(Gravity.CENTER_VERTICAL);
+    GradientDrawable hbg = new GradientDrawable();
+    hbg.setCornerRadius(AndroidUtilities.dp(14));
+    hbg.setColor(cardBg());
+    header.setBackground(hbg);
+    header.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+
+    ImageView icv = new ImageView(ctx);
+    Bitmap saved = loadSavedIcon(ctx);
+    icv.setImageBitmap(saved != null ? saved : createFallbackCalcBitmap(128));
+    header.addView(icv, new LinearLayout.LayoutParams(AndroidUtilities.dp(48), AndroidUtilities.dp(48)));
+
+    LinearLayout infoCol = new LinearLayout(ctx);
+    infoCol.setOrientation(LinearLayout.VERTICAL);
+    LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(0, -2, 1f);
+    iclp.leftMargin = AndroidUtilities.dp(12);
+    TextView nm = new TextView(ctx);
+    nm.setText(getCustomName());
+    nm.setTextColor(textColor());
+    nm.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+    nm.setTypeface(AndroidUtilities.bold());
+    infoCol.addView(nm);
+    TextView st = new TextView(ctx);
+    st.setText(DrgLang.get("dg_status_active") + " • " +
+        (isNotificationsAllowed() ? DrgLang.get("dg_notif_on_short") : DrgLang.get("dg_notif_off_short")));
+    st.setTextColor(0xFF2ECC71);
+    st.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+    infoCol.addView(st);
+    header.addView(infoCol, iclp);
+    root.addView(header);
+
+    final AlertDialog[] dlgRef = new AlertDialog[1];
+
+    String[] labels = new String[]{
+        DrgLang.get("dg_btn_repin"),
+        DrgLang.get("dg_btn_reconfig"),
+        isDrawerDisguised() ? DrgLang.get("dg_btn_drawer_show") : DrgLang.get("dg_btn_drawer_hide"),
+        isNotificationsAllowed() ? DrgLang.get("dg_btn_notif_block") : DrgLang.get("dg_btn_notif_allow"),
+        DrgLang.get("dg_btn_disable")
+    };
+    int[] colors = new int[]{textColor(), textColor(), 0xFF38BDF8, 0xFFF59E0B, 0xFFE74C3C};
+    for (int i = 0; i < labels.length; i++) {
+      final int idx = i;
+      TextView row = new TextView(ctx);
+      row.setText(labels[i]);
+      row.setTextColor(colors[i]);
+      row.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+      row.setTypeface(idx == 4 ? AndroidUtilities.bold() : Typeface.DEFAULT);
+      row.setBackground(Theme.getSelectorDrawable(false));
+      row.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(13), AndroidUtilities.dp(10), AndroidUtilities.dp(13));
+      row.setOnClickListener(v -> {
+        if (dlgRef[0] != null) try { dlgRef[0].dismiss(); } catch (Throwable ignored) {}
+        if (idx == 0) {
+          pinCustomShortcut(ctx);
+        } else if (idx == 1) {
+          startWizard(ctx);
+        } else if (idx == 2) {
+          boolean next = !isDrawerDisguised();
+          setDrawerDisguised(ctx, next);
+          DrgPluginManager.toast(next ? DrgLang.get("dg_drawer_hidden_toast") : DrgLang.get("dg_drawer_shown_toast"));
+        } else if (idx == 3) {
+          boolean allow = !isNotificationsAllowed();
+          SharedPreferences s = sp();
+          if (s != null) s.edit().putBoolean(K_NOTIF_ALLOWED, allow).apply();
+          if (!allow) cancelAllNotificationsNow(ctx);
+          DrgPluginManager.toast(allow ? DrgLang.get("dg_notif_on_short") : DrgLang.get("dg_notif_off_short"));
+        } else if (idx == 4) {
+          disableDisguise(ctx);
+        }
+      });
+      root.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+    b.setTitle(DrgLang.get("pl_disguise"));
+    b.setView(sv);
+    b.setNegativeButton(DrgPluginManager.tgStr("Close", "Закрити", "Закрыть", "Close"), null);
+    dlgRef[0] = b.create();
+    dlgRef[0].show();
+  }
+
+  public static void startWizard(final Context rawCtx) {
+    final Context ctx = safeCtx(rawCtx);
+    if (ctx == null) return;
+    pendingIconBmp = loadSavedIcon(ctx);
+    pendingName = getCustomName();
+    pendingPin = "";
+    pendingNotifAllowed = isNotificationsAllowed();
+    pendingSwitchDrawer = true;
+    showStep1Icon(ctx);
+  }
+
+  // Step 1/4: Pick icon from gallery
+  private static void showStep1Icon(final Context ctx) {
+    LinearLayout root = new LinearLayout(ctx);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(6), AndroidUtilities.dp(18), AndroidUtilities.dp(6));
+
+    root.addView(buildStepBanner(ctx, DrgLang.get("dg_s1_title"), DrgLang.get("dg_s1_desc")));
+
+    final ImageView preview = new ImageView(ctx);
+    preview.setImageBitmap(pendingIconBmp != null ? pendingIconBmp : createFallbackCalcBitmap(256));
+    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(AndroidUtilities.dp(88), AndroidUtilities.dp(88));
+    plp.gravity = Gravity.CENTER_HORIZONTAL;
+    plp.topMargin = AndroidUtilities.dp(16);
+    plp.bottomMargin = AndroidUtilities.dp(12);
+    root.addView(preview, plp);
+
+    pendingIconPreviewCb = () -> {
+      if (pendingIconBmp != null) preview.setImageBitmap(pendingIconBmp);
+    };
+
+    TextView pickBtn = buildActionPill(ctx, DrgLang.get("dg_pick_icon_btn"), 0xFF38BDF8, 0xFF06131F);
+    pickBtn.setOnClickListener(v -> {
+      try {
+        Activity act = (ctx instanceof Activity) ? (Activity) ctx : LaunchActivity.instance;
+        if (act == null) return;
+        pickingIcon = true;
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("image/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        act.startActivityForResult(Intent.createChooser(intent, DrgLang.get("dg_pick_icon_btn")), REQ_PICK_ICON);
+      } catch (Throwable t) {
+        pickingIcon = false;
+        DrgPluginManager.toast("Error: " + t.getMessage());
+      }
+    });
+    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+    blp.bottomMargin = AndroidUtilities.dp(6);
+    root.addView(pickBtn, blp);
+
+    TextView hint = new TextView(ctx);
+    hint.setText(DrgLang.get("dg_s1_note"));
+    hint.setTextColor(subColor());
+    hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+    hint.setGravity(Gravity.CENTER);
+    hint.setPadding(0, AndroidUtilities.dp(4), 0, 0);
+    root.addView(hint);
+
+    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+    b.setTitle(DrgLang.get("pl_disguise"));
+    b.setView(root);
+    b.setPositiveButton(DrgLang.get("dg_next"), (d, w) -> {
+      pendingIconPreviewCb = null;
+      showStep2Name(ctx);
+    });
+    b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), (d, w) -> pendingIconPreviewCb = null);
+    b.create().show();
+  }
+
+  // Step 2/4: App name
+  private static void showStep2Name(final Context ctx) {
+    LinearLayout root = new LinearLayout(ctx);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(6), AndroidUtilities.dp(18), AndroidUtilities.dp(6));
+
+    root.addView(buildStepBanner(ctx, DrgLang.get("dg_s2_title"), DrgLang.get("dg_s2_desc")));
+
+    final EditText et = new EditText(ctx);
+    GradientDrawable ebg = new GradientDrawable();
+    ebg.setCornerRadius(AndroidUtilities.dp(12));
+    ebg.setColor(cardBg());
+    ebg.setStroke(AndroidUtilities.dp(1), Theme.isCurrentThemeDark() ? 0x33FFFFFF : 0x22000000);
+    et.setBackground(ebg);
+    et.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+    et.setText(pendingName);
+    et.setSelection(et.getText().length());
+    et.setHint(DrgLang.get("dg_name_hint"));
+    et.setHintTextColor(subColor());
+    et.setTextColor(textColor());
+    et.setSingleLine(true);
+    et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+    LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(46));
+    elp.topMargin = AndroidUtilities.dp(14);
+    root.addView(et, elp);
+
+    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+    b.setTitle(DrgLang.get("pl_disguise"));
+    b.setView(root);
+    b.setPositiveButton(DrgLang.get("dg_next"), null);
+    b.setNegativeButton(DrgLang.get("dg_back"), (d, w) -> showStep1Icon(ctx));
+    final AlertDialog dlg = b.create();
+    dlg.setOnShowListener(di -> {
+      try {
+        TextView pos = (TextView) dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (pos != null) {
+          pos.setOnClickListener(v -> {
+            String name = et.getText() != null ? et.getText().toString().trim() : "";
+            if (name.isEmpty()) {
+              DrgPluginManager.toast(DrgLang.get("dg_name_empty"));
+              return;
+            }
+            pendingName = name;
+            AndroidUtilities.hideKeyboard(et);
+            try { dlg.dismiss(); } catch (Throwable ignored) {}
+            showStep3Password(ctx);
+          });
+        }
+      } catch (Throwable ignored) {}
+    });
+    dlg.show();
+    et.post(() -> AndroidUtilities.showKeyboard(et));
+  }
+
+  // Step 3/4: Calculator password
+  private static void showStep3Password(final Context ctx) {
+    LinearLayout root = new LinearLayout(ctx);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(6), AndroidUtilities.dp(18), AndroidUtilities.dp(6));
+
+    root.addView(buildStepBanner(ctx, DrgLang.get("dg_s3_title"), DrgLang.get("dg_s3_desc")));
+
+    final EditText et1 = new EditText(ctx);
+    final EditText et2 = new EditText(ctx);
+    for (int i = 0; i < 2; i++) {
+      EditText et = i == 0 ? et1 : et2;
+      GradientDrawable ebg = new GradientDrawable();
+      ebg.setCornerRadius(AndroidUtilities.dp(12));
+      ebg.setColor(cardBg());
+      ebg.setStroke(AndroidUtilities.dp(1), Theme.isCurrentThemeDark() ? 0x33FFFFFF : 0x22000000);
+      et.setBackground(ebg);
+      et.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+      et.setHint(i == 0 ? DrgLang.get("dg_pin_hint") : DrgLang.get("lock_confirm"));
+      et.setHintTextColor(subColor());
+      et.setTextColor(textColor());
+      et.setSingleLine(true);
+      et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+      et.setTransformationMethod(PasswordTransformationMethod.getInstance());
+      et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f);
+      LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(46));
+      elp.topMargin = AndroidUtilities.dp(i == 0 ? 14 : 10);
+      root.addView(et, elp);
+    }
+
+    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+    b.setTitle(DrgLang.get("pl_disguise"));
+    b.setView(root);
+    b.setPositiveButton(DrgLang.get("dg_next"), null);
+    b.setNegativeButton(DrgLang.get("dg_back"), (d, w) -> showStep2Name(ctx));
+    final AlertDialog dlg = b.create();
+    dlg.setOnShowListener(di -> {
+      try {
+        TextView pos = (TextView) dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (pos != null) {
+          pos.setOnClickListener(v -> {
+            String p1 = et1.getText() != null ? et1.getText().toString().trim() : "";
+            String p2 = et2.getText() != null ? et2.getText().toString().trim() : "";
+            if (p1.isEmpty() || !p1.matches("^[0-9]+$")) {
+              DrgPluginManager.toast(DrgLang.get("dg_pin_invalid"));
+              return;
+            }
+            if (!p1.equals(p2)) {
+              DrgPluginManager.toast(DrgLang.get("lock_mismatch"));
+              return;
+            }
+            pendingPin = p1;
+            AndroidUtilities.hideKeyboard(et2);
+            try { dlg.dismiss(); } catch (Throwable ignored) {}
+            showStep4Notifications(ctx);
+          });
+        }
+      } catch (Throwable ignored) {}
+    });
+    dlg.show();
+    et1.post(() -> AndroidUtilities.showKeyboard(et1));
+  }
+
+  // Step 4/4: Notifications + Drawer icon choice
+  private static void showStep4Notifications(final Context ctx) {
+    LinearLayout root = new LinearLayout(ctx);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(6), AndroidUtilities.dp(18), AndroidUtilities.dp(6));
+
+    root.addView(buildStepBanner(ctx, DrgLang.get("dg_s4_title"), DrgLang.get("dg_s4_desc")));
+
+    final boolean[] blockAll = {!pendingNotifAllowed};
+    final LinearLayout optBlock = new LinearLayout(ctx);
+    final LinearLayout optAllow = new LinearLayout(ctx);
+    final ImageView chkBlock = new ImageView(ctx);
+    final ImageView chkAllow = new ImageView(ctx);
+
+    final Runnable refreshOpts = () -> {
+      GradientDrawable bgB = new GradientDrawable();
+      bgB.setCornerRadius(AndroidUtilities.dp(12));
+      bgB.setColor(cardBg());
+      bgB.setStroke(AndroidUtilities.dp(blockAll[0] ? 2 : 1), blockAll[0] ? 0xFFE74C3C : 0x22888888);
+      optBlock.setBackground(bgB);
+      chkBlock.setVisibility(blockAll[0] ? View.VISIBLE : View.INVISIBLE);
+
+      GradientDrawable bgA = new GradientDrawable();
+      bgA.setCornerRadius(AndroidUtilities.dp(12));
+      bgA.setColor(cardBg());
+      bgA.setStroke(AndroidUtilities.dp(!blockAll[0] ? 2 : 1), !blockAll[0] ? 0xFF2ECC71 : 0x22888888);
+      optAllow.setBackground(bgA);
+      chkAllow.setVisibility(!blockAll[0] ? View.VISIBLE : View.INVISIBLE);
+    };
+
+    LinearLayout[] opts = new LinearLayout[]{optBlock, optAllow};
+    ImageView[] chks = new ImageView[]{chkBlock, chkAllow};
+    String[] titles = new String[]{DrgLang.get("dg_notif_block_opt"), DrgLang.get("dg_notif_allow_opt")};
+    int[] chkCols = new int[]{0xFFE74C3C, 0xFF2ECC71};
+
+    for (int i = 0; i < 2; i++) {
+      final boolean isBlock = i == 0;
+      LinearLayout row = opts[i];
+      row.setOrientation(LinearLayout.HORIZONTAL);
+      row.setGravity(Gravity.CENTER_VERTICAL);
+      row.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+      TextView tv = new TextView(ctx);
+      tv.setText(titles[i]);
+      tv.setTextColor(textColor());
+      tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+      row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+      chks[i].setImageDrawable(DrgIcons.makeSvg(DrgIcons.CHECK, chkCols[i]));
+      row.addView(chks[i], new LinearLayout.LayoutParams(AndroidUtilities.dp(20), AndroidUtilities.dp(20)));
+      row.setOnClickListener(v -> {
+        blockAll[0] = isBlock;
+        refreshOpts.run();
+      });
+      LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+      rlp.topMargin = AndroidUtilities.dp(i == 0 ? 14 : 8);
+      root.addView(row, rlp);
+    }
+    refreshOpts.run();
+
+    // Toggle for switching launcher drawer icon to built-in Calculator
+    LinearLayout drawerRow = new LinearLayout(ctx);
+    drawerRow.setOrientation(LinearLayout.HORIZONTAL);
+    drawerRow.setGravity(Gravity.CENTER_VERTICAL);
+    drawerRow.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(14), AndroidUtilities.dp(4), AndroidUtilities.dp(4));
+    TextView dtv = new TextView(ctx);
+    dtv.setText(DrgLang.get("dg_switch_drawer_opt"));
+    dtv.setTextColor(subColor());
+    dtv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
+    drawerRow.addView(dtv, new LinearLayout.LayoutParams(0, -2, 1f));
+    final Switch sw = new Switch(ctx);
+    sw.setChecked(pendingSwitchDrawer);
+    drawerRow.addView(sw);
+    root.addView(drawerRow);
+
+    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+    b.setTitle(DrgLang.get("pl_disguise"));
+    b.setView(root);
+    b.setPositiveButton(DrgLang.get("dg_finish_btn"), (d, w) -> {
+      pendingNotifAllowed = !blockAll[0];
+      pendingSwitchDrawer = sw.isChecked();
+      applyWizardConfig(ctx);
+    });
+    b.setNegativeButton(DrgLang.get("dg_back"), (d, w) -> showStep3Password(ctx));
+    b.create().show();
+  }
+
+  private static void applyWizardConfig(final Context ctx) {
+    try {
+      if (pendingIconBmp != null) {
+        saveIconBitmap(ctx, pendingIconBmp);
+      } else if (!iconFile(ctx).exists()) {
+        saveIconBitmap(ctx, createFallbackCalcBitmap(256));
+      }
+      SharedPreferences s = sp();
+      if (s != null) {
+        s.edit()
+            .putBoolean(K_ENABLED, true)
+            .putString(K_NAME, pendingName)
+            .putString(K_PIN_HASH, sha256Pin(pendingPin))
+            .putBoolean(K_NOTIF_ALLOWED, pendingNotifAllowed)
+            .apply();
+      }
+      if (!pendingNotifAllowed) {
+        cancelAllNotificationsNow(ctx);
+      }
+      setDrawerDisguised(ctx, pendingSwitchDrawer);
+      sessionUnlocked = true;
+      pinCustomShortcut(ctx);
+      DrgPluginManager.toast(DrgLang.get("dg_enabled_toast"));
+    } catch (Throwable t) {
+      DrgPluginManager.toast("Error: " + t.getMessage());
+    }
+  }
+
+  // ==================== FULL-SCREEN WORKING CALCULATOR GATE ====================
+
+  public static void onActivityResume(final LaunchActivity la) {
+    if (la == null) return;
+    try {
+      if (isEnabled() && !sessionUnlocked) {
+        showGate(la);
+      } else {
+        hideGate(la);
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  public static void onActivityPause(final LaunchActivity la) {
+    if (la == null) return;
+    try {
+      if (!la.isChangingConfigurations() && !pickingIcon && isEnabled()) {
+        sessionUnlocked = false;
+        showGate(la);
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  public static boolean onBackPressed(final LaunchActivity la) {
+    if (la == null) return false;
+    if (isEnabled() && !sessionUnlocked) {
+      try { la.moveTaskToBack(true); } catch (Throwable ignored) {}
+      return true;
+    }
+    return false;
+  }
+
+  private static void hideGate(final LaunchActivity la) {
+    try {
+      ViewGroup content = la.findViewById(android.R.id.content);
+      if (content != null) {
+        View old = content.findViewWithTag(OVERLAY_TAG);
+        if (old != null) content.removeView(old);
+      }
+      if (weAddedFlagSecure) {
+        Window w = la.getWindow();
+        if (w != null) w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        weAddedFlagSecure = false;
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  private static void showGate(final LaunchActivity la) {
+    try {
+      ViewGroup content = la.findViewById(android.R.id.content);
+      if (content == null) return;
+      Window w = la.getWindow();
+      if (w != null && (w.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) == 0) {
+        w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        weAddedFlagSecure = true;
+      }
+      View existing = content.findViewWithTag(OVERLAY_TAG);
+      if (existing != null) {
+        existing.bringToFront();
+        return;
+      }
+      View gate = buildCalculatorView(la);
+      gate.setTag(OVERLAY_TAG);
+      gate.setClickable(true);
+      gate.setFocusable(true);
+      content.addView(gate, new FrameLayout.LayoutParams(-1, -1));
+      gate.bringToFront();
+    } catch (Throwable ignored) {}
+  }
+
+  private static View buildCalculatorView(final LaunchActivity la) {
+    final LinearLayout root = new LinearLayout(la);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setBackgroundColor(0xFF000000);
+    int topPad = Math.max(AndroidUtilities.statusBarHeight, AndroidUtilities.dp(24));
+    int botPad = AndroidUtilities.dp(20);
+    root.setPadding(AndroidUtilities.dp(14), topPad, AndroidUtilities.dp(14), botPad);
+
+    // Subtle calculator title
+    TextView appTitle = new TextView(la);
+    appTitle.setText(getCustomName());
+    appTitle.setTextColor(0x66FFFFFF);
+    appTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
+    appTitle.setGravity(Gravity.START);
+    appTitle.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), 0);
+    root.addView(appTitle);
+
+    // Display spacer + history + main display
+    View spacer = new View(la);
+    root.addView(spacer, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+    final TextView histTv = new TextView(la);
+    histTv.setText("");
+    histTv.setTextColor(0x88FFFFFF);
+    histTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22f);
+    histTv.setGravity(Gravity.END);
+    histTv.setSingleLine(true);
+    histTv.setEllipsize(TextUtils.TruncateAt.START);
+    histTv.setPadding(AndroidUtilities.dp(14), 0, AndroidUtilities.dp(14), AndroidUtilities.dp(6));
+    root.addView(histTv);
+
+    final TextView dispTv = new TextView(la);
+    dispTv.setText("0");
+    dispTv.setTextColor(0xFFFFFFFF);
+    dispTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 56f);
+    dispTv.setGravity(Gravity.END);
+    dispTv.setSingleLine(true);
+    dispTv.setEllipsize(TextUtils.TruncateAt.START);
+    dispTv.setPadding(AndroidUtilities.dp(14), 0, AndroidUtilities.dp(14), AndroidUtilities.dp(18));
+    root.addView(dispTv);
+
+    final String[] cur = {""};
+    final String[] prev = {""};
+    final String[] op = {""};
+    final boolean[] justEval = {false};
+
+    final Runnable updateDisplay = () -> {
+      String shown = cur[0].isEmpty() ? "0" : cur[0];
+      dispTv.setText(shown);
+      if (shown.length() > 12) dispTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 32f);
+      else if (shown.length() > 8) dispTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 42f);
+      else dispTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 56f);
+      histTv.setText(op[0].isEmpty() ? "" : (prev[0] + " " + op[0]));
+    };
+
+    String[][] rows = new String[][]{
+        {"C", "⌫", "%", "÷"},
+        {"7", "8", "9", "×"},
+        {"4", "5", "6", "−"},
+        {"1", "2", "3", "+"},
+        {"±", "0", ".", "="}
+    };
+
+    for (String[] rKeys : rows) {
+      LinearLayout row = new LinearLayout(la);
+      row.setOrientation(LinearLayout.HORIZONTAL);
+      LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(72));
+      rlp.topMargin = AndroidUtilities.dp(10);
+      for (final String key : rKeys) {
+        TextView btn = new TextView(la);
+        btn.setText(key);
+        btn.setGravity(Gravity.CENTER);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, "=".equals(key) || "+".equals(key) || "−".equals(key) || "×".equals(key) || "÷".equals(key) ? 28f : 24f);
+        boolean isOp = "÷".equals(key) || "×".equals(key) || "−".equals(key) || "+".equals(key) || "=".equals(key);
+        boolean isFn = "C".equals(key) || "⌫".equals(key) || "%".equals(key);
+        int bgCol = isOp ? 0xFFFF9F0A : (isFn ? 0xFFA5A5A5 : 0xFF2C2C2E);
+        int fgCol = isFn ? 0xFF000000 : 0xFFFFFFFF;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(AndroidUtilities.dp(36));
+        bg.setColor(bgCol);
+        btn.setBackground(bg);
+        btn.setTextColor(fgCol);
+        btn.setOnClickListener(v -> {
+          v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+          if ("C".equals(key)) {
+            cur[0] = "";
+            prev[0] = "";
+            op[0] = "";
+            justEval[0] = false;
+          } else if ("⌫".equals(key)) {
+            if (!cur[0].isEmpty()) cur[0] = cur[0].substring(0, cur[0].length() - 1);
+          } else if ("±".equals(key)) {
+            if (cur[0].startsWith("-")) cur[0] = cur[0].substring(1);
+            else if (!cur[0].isEmpty() && !"0".equals(cur[0])) cur[0] = "-" + cur[0];
+          } else if ("%".equals(key)) {
+            try {
+              double val = Double.parseDouble(cur[0].isEmpty() ? "0" : cur[0]);
+              cur[0] = formatCalcNum(val / 100.0);
+            } catch (Throwable ignored) {}
+          } else if (".".equals(key)) {
+            if (justEval[0]) { cur[0] = "0"; justEval[0] = false; }
+            if (cur[0].isEmpty()) cur[0] = "0.";
+            else if (!cur[0].contains(".")) cur[0] += ".";
+          } else if ("+".equals(key) || "−".equals(key) || "×".equals(key) || "÷".equals(key)) {
+            if (!cur[0].isEmpty()) {
+              if (!prev[0].isEmpty() && !op[0].isEmpty()) {
+                prev[0] = evalPair(prev[0], cur[0], op[0]);
+              } else {
+                prev[0] = cur[0];
+              }
+              cur[0] = "";
+            }
+            op[0] = key;
+            justEval[0] = false;
+          } else if ("=".equals(key)) {
+            // Secret unlock check BEFORE evaluating!
+            if (op[0].isEmpty() && verifyPin(cur[0])) {
+              cur[0] = "";
+              prev[0] = "";
+              op[0] = "";
+              sessionUnlocked = true;
+              hideGate(la);
+              DrgSecurity.touchDeadMan(UserConfig.selectedAccount);
+              return;
+            }
+            if (!prev[0].isEmpty() && !op[0].isEmpty() && !cur[0].isEmpty()) {
+              cur[0] = evalPair(prev[0], cur[0], op[0]);
+              prev[0] = "";
+              op[0] = "";
+              justEval[0] = true;
+            }
+          } else {
+            if (justEval[0]) { cur[0] = ""; justEval[0] = false; }
+            if (cur[0].length() < 18) {
+              if ("0".equals(cur[0])) cur[0] = key;
+              else cur[0] += key;
+            }
+          }
+          updateDisplay.run();
+        });
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, -1, 1f);
+        blp.leftMargin = AndroidUtilities.dp(5);
+        blp.rightMargin = AndroidUtilities.dp(5);
+        row.addView(btn, blp);
+      }
+      root.addView(row, rlp);
+    }
+
+    return root;
+  }
+
+  private static String evalPair(String aStr, String bStr, String op) {
+    try {
+      double a = Double.parseDouble(aStr);
+      double b = Double.parseDouble(bStr);
+      double r;
+      if ("+".equals(op)) r = a + b;
+      else if ("−".equals(op)) r = a - b;
+      else if ("×".equals(op)) r = a * b;
+      else if ("÷".equals(op)) {
+        if (b == 0.0) return "0";
+        r = a / b;
+      } else {
+        return bStr;
+      }
+      return formatCalcNum(r);
+    } catch (Throwable ignored) {
+      return "0";
+    }
+  }
+
+  private static String formatCalcNum(double v) {
+    if (Double.isNaN(v) || Double.isInfinite(v)) return "0";
+    if (Math.abs(v) < 1e12 && v == Math.rint(v)) {
+      return String.valueOf((long) v);
+    }
+    String s = String.format(Locale.US, "%.8f", v);
+    while (s.contains(".") && (s.endsWith("0") || s.endsWith("."))) {
+      s = s.substring(0, s.length() - 1);
+    }
+    return s;
+  }
+}
