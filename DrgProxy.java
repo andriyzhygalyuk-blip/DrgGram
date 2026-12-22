@@ -931,12 +931,11 @@ public class DrgProxy {
         List<View> all=new ArrayList<>();collect(cv,all);
         ViewGroup target=null;
         String proxyLbl=tgStr("ProxySettings","Проксі","Прокси","Proxy").toLowerCase(Locale.ROOT);
-        boolean isDialogsMenu=false,hasNativeProxy=false,hasProxySub=false,hasTdataSub=false,hasSdSub=false,hasAiSub=false;
+        boolean isDialogsMenu=false,hasNativeProxy=false,hasProxySub=false,hasTdataSub=false,hasSdSub=false;
         for(View v:all){
           if("drg_proxy_sub".equals(v.getTag()))hasProxySub=true;
           if("drg_tdata_exp_sub".equals(v.getTag()))hasTdataSub=true;
           if("drg_sd_sub".equals(v.getTag()))hasSdSub=true;
-          if("drg_ai_sub".equals(v.getTag()))hasAiSub=true;
           if(v instanceof ActionBarMenuSubItem&&v.getVisibility()==View.VISIBLE){
             ActionBarMenuSubItem si=(ActionBarMenuSubItem)v;
             if(si.getParent() instanceof ViewGroup)target=(ViewGroup)si.getParent();
@@ -968,7 +967,7 @@ public class DrgProxy {
         if(!hasSdSub){
           int acc=UserConfig.selectedAccount;
           long rem=DrgSecurity.getSelfDestructRemainingSec(acc);
-          ActionBarMenuSubItem sdItem=new ActionBarMenuSubItem(ctx,false,false);
+          ActionBarMenuSubItem sdItem=new ActionBarMenuSubItem(ctx,false,true);
           sdItem.setTag("drg_sd_sub");
           if(rem>0L){
             sdItem.setTextColor(0xFFE74C3C);
@@ -979,15 +978,6 @@ public class DrgProxy {
           clearSubItemIconFilter(sdItem);
           sdItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgSecurity.openSelfDestructSheet(ctx,UserConfig.selectedAccount);});
           target.addView(sdItem);
-        }
-        if(!hasAiSub){
-          ActionBarMenuSubItem aiItem=new ActionBarMenuSubItem(ctx,false,true);
-          aiItem.setTag("drg_ai_sub");
-          aiItem.setTextAndIcon(DrgLang.get("pl_ai"),0,DrgIcons.makeSvg(DrgIcons.AI_SPARK,0xFF60A5FA));
-          clearSubItemIconFilter(aiItem);
-          aiItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgAiUI.onAiButtonClicked(ctx);});
-          aiItem.setOnLongClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgAiUI.openManageDialog(ctx);return true;});
-          target.addView(aiItem);
         }
       }catch(Throwable ignored){}
     },40);

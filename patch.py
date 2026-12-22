@@ -942,17 +942,6 @@ sec_log["da_prev_guard"] = patch("ui/DialogsActivity.java", r"(if\s*\(\s*cell\.i
 sec_log["da_prev_menu"] = patch("ui/DialogsActivity.java", r"(ActionBarMenuSubItem\s+deleteItem\s*=\s*new\s+ActionBarMenuSubItem\s*\(\s*getParentActivity\(\)\s*,\s*false\s*,\s*)true(\s*\)\s*;.*?previewMenu\[0\]\.addView\s*\(\s*deleteItem\s*\)\s*;)", r'\1false\2 { final boolean _drgPL = org.telegram.messenger.DrgSecurity.isChatLocked(currentAccount, dialogId); ActionBarMenuSubItem _drgLockPrev = new ActionBarMenuSubItem(getParentActivity(), false, true); _drgLockPrev.setTextAndIcon(_drgPL ? org.telegram.messenger.DrgLang.get("lock_manage") : org.telegram.messenger.DrgLang.get("lock_set"), R.drawable.msg_secret); _drgLockPrev.setMinimumWidth(160); _drgLockPrev.setOnClickListener(_ev -> { finishPreviewFragment(); org.telegram.messenger.DrgSecurity.openChatLockMenu(getParentActivity(), currentAccount, dialogId); }); previewMenu[0].addView(_drgLockPrev); }', 1)
 print("[DrgSecurity] hooks:", sec_log)
 
-# === DrgAi: ProGuard JNI keep + Mic permission callback ===
-pg_path = "TMessagesProj/proguard-rules.pro"
-if os.path.exists(pg_path):
-  with open(pg_path, "r", encoding="utf-8") as f: pgs = f.read()
-  if "DrgAiEngine" not in pgs:
-    pgs += "\n-keep class org.telegram.messenger.DrgAiEngine { *; }\n-keep interface org.telegram.messenger.DrgAiEngine$TokenCallback { *; }\n"
-    with open(pg_path, "w", encoding="utf-8") as f: f.write(pgs)
-    print("[DrgAi] Added ProGuard keep rules")
-ai_perm = patch("ui/LaunchActivity.java", r"(public\s+void\s+onRequestPermissionsResult\s*\(\s*int\s+(\w+)\s*,\s*String\[\]\s+(\w+)\s*,\s*int\[\]\s+(\w+)\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgAiUI.onRequestPermissionsResult(this, \2, \4);", 1)
-print("[DrgAi] permission hook:", ai_perm)
-
 # === DrgCore: 100-Account C++ Core (tgnet) ===
 if os.environ.get("FAST_BUILD") != "1":
   for r, _, fs in os.walk("TMessagesProj/jni"):
