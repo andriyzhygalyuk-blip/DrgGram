@@ -42,6 +42,10 @@ public class DrgAiAgent {
 
   public static void runCommand(final Context ctx, final int account, final String userCommand, final AgentListener listener) {
     if (userCommand == null || userCommand.trim().isEmpty()) return;
+    final String cmd = userCommand.trim();
+    if (tryFastIntent(account, cmd, listener)) {
+      return;
+    }
     if (!running.compareAndSet(false, true)) {
       if (listener != null) listener.onStatus(DrgLang.get("ai_busy"));
       return;
@@ -54,11 +58,87 @@ public class DrgAiAgent {
         running.set(false);
         return;
       }
-      runStep(account, userCommand.trim(), 0, new StringBuilder(), listener);
+      runStep(account, cmd, 0, new StringBuilder(), listener);
     }, err -> {
       running.set(false);
       if (listener != null) listener.onError(err);
     });
+  }
+
+  private static boolean tryFastIntent(final int a, final String rawCmd, final AgentListener listener) {
+    try {
+      String l = rawCmd.toLowerCase(Locale.ROOT).trim();
+      // Ghost mode toggle
+      if (l.matches(".*(невидимк|ghost).*")) {
+        boolean off = l.matches(".*(вимк|выкл|off|disable|прибер|убер).*");
+        boolean on = l.matches(".*(увімк|включ|вкл|on|enable|постав).*");
+        if (on || off) {
+          boolean val = on && !off;
+          if (listener != null) listener.onThoughtStream(DrgPluginManager.tr(
+              val ? "Вмикаю режим Невидимки" : "Вимикаю режим Невидимки",
+              val ? "Включаю режим Невидимки" : "Выключаю режим Невидимки",
+              val ? "Enabling Ghost Mode" : "Disabling Ghost Mode"));
+          for (int i = 0; i < 5; i++) DrgPluginManager.sp(a).edit().putBoolean("ghost_" + i, val).apply();
+          DrgPluginManager.forceOfflineNow(a);
+          if (listener != null) listener.onFinished(DrgLang.get("pl_ghost") + (val ? ": ON" : ": OFF"));
+          return true;
+        }
+      }
+      // Face blur toggle
+      if (l.matches(".*(блюр|blur|обличч|лиц[оа]).*")) {
+        boolean off = l.matches(".*(вимк|выкл|off|disable|прибер|убер).*");
+        boolean on = l.matches(".*(увімк|включ|вкл|on|enable|постав).*");
+        if (on || off) {
+          boolean val = on && !off;
+          if (listener != null) listener.onThoughtStream(DrgPluginManager.tr(
+              val ? "Вмикаю блюр обличчя" : "Вимикаю блюр обличчя",
+              val ? "Включаю блюр лица" : "Выключаю блюр лица",
+              val ? "Enabling Face Blur" : "Disabling Face Blur"));
+          DrgFaceBlur.setEnabled(val);
+          if (listener != null) listener.onFinished(DrgLang.get("pl_faceblur") + (val ? ": ON" : ": OFF"));
+          return true;
+        }
+      }
+      // Combined "відкрий <chat> та/і напиши <text>"
+      java.util.regex.Matcher mOpenSend = java.util.regex.Pattern.compile(
+          "^(?:відкрий|открой|open|зайди в|зайти в)\\s+(.+?)\\s+(?:та|і|и|and|,)?\\s*(?:напиши|надішли|отправь|скажи|send|write)\\s+(.+)$",
+          java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE).matcher(rawCmd);
+      if (mOpenSend.find()) {
+        String target = mOpenSend.group(1).trim();
+        String msg = mOpenSend.group(2).trim();
+        long did = resolveDialogId(a, target);
+        if (did != 0L && !msg.isEmpty()) {
+          if (DrgSecurity.needsUnlock(a, did)) {
+            if (listener != null) listener.onClarify(DrgLang.get("lock_manage"));
+            return true;
+          }
+          if (listener != null) listener.onThoughtStream(
+              DrgLang.get("ai_act_open") + " " + getDialogTitle(a, did) + " → «" + msg + "»");
+          openChatOnScreen(did);
+          SendMessagesHelper.getInstance(a).sendMessage(SendMessagesHelper.SendMessageParams.of(msg, did));
+          if (listener != null) listener.onFinished(DrgLang.get("ai_act_sent") + ": " + getDialogTitle(a, did));
+          return true;
+        }
+      }
+      // Simple "відкрий <chat>"
+      java.util.regex.Matcher mOpen = java.util.regex.Pattern.compile(
+          "^(?:відкрий|открой|open|зайди в)\\s+(.+)$",
+          java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE).matcher(rawCmd);
+      if (mOpen.find() && !l.matches(".*(натис|нажм|кноп|press|click|прочит|read|пересл|forward).*")) {
+        long did = resolveDialogId(a, mOpen.group(1).trim());
+        if (did != 0L) {
+          if (DrgSecurity.needsUnlock(a, did)) {
+            if (listener != null) listener.onClarify(DrgLang.get("lock_manage"));
+            return true;
+          }
+          if (listener != null) listener.onThoughtStream(DrgLang.get("ai_act_open") + " " + getDialogTitle(a, did));
+          openChatOnScreen(did);
+          if (listener != null) listener.onFinished(DrgLang.get("ai_act_open") + " " + getDialogTitle(a, did));
+          return true;
+        }
+      }
+    } catch (Throwable ignored) {}
+    return false;
   }
 
   private static final class DialogCandidate {
@@ -161,7 +241,8 @@ public class DrgAiAgent {
     if (t.equalsIgnoreCase("current") || t.equalsIgnoreCase("this")) {
       return DrgPluginManager.lastDialogId;
     }
-    if (t.equalsIgnoreCase("saved") || t.equalsIgnoreCase("обране") || t.equalsIgnoreCase("избранное")) {
+    if (t.equalsIgnoreCase("saved") || t.equalsIgnoreCase("saved messages")
+        || t.contains("обране") || t.contains("збережен") || t.contains("избранн")) {
       return UserConfig.getInstance(a).getClientUserId();
     }
     try {
@@ -223,31 +304,17 @@ public class DrgAiAgent {
     String curInfo = curDid != 0L ? (getDialogTitle(a, curDid) + " [id=" + curDid + "]") : "none";
 
     String sys =
-        "You are DrgGram AI, a STRICT action-only Telegram controller.\n"
-            + "You DO NOT chat or answer conversationally. You ONLY emit JSON with thought + action.\n"
-            + "Always write the brief \"thought\" in the user's language (Ukrainian if Ukrainian, Russian if Russian, else English).\n"
-            + "Actions:\n"
-            + "- open_chat: target=chat id or name\n"
-            + "- send_message: target=chat id/name/current, text=message to send\n"
-            + "- click_button: target=chat id/name/current, button=exact or partial button text\n"
-            + "- read_messages: target=chat id/name/current (reads recent msgs & buttons)\n"
-            + "- forward_last: target=destination chat, text=source chat\n"
-            + "- react: target=chat, text=emoji\n"
-            + "- search: target=chat name or @username\n"
-            + "- set_ghost: text=on or off\n"
-            + "- set_face_blur: text=on or off\n"
-            + "- clarify: text=short question if target is genuinely ambiguous\n"
-            + "- done: text=short completed action label\n"
-            + "Never invent chat IDs. Prefer exact [id=...] from the list below.";
+        "Action-only Telegram controller. Output ONE JSON object ONLY, no markdown:\n"
+            + "{\"thought\":\"short thought in user language\",\"action\":\"open_chat|send_message|click_button|read_messages|forward_last|react|search|set_ghost|set_face_blur|done|clarify\",\"target\":\"chat id or name\",\"text\":\"msg/val\",\"button\":\"btn text\"}\n"
+            + "Use exact [id=...] from chats list. Never chat conversationally.";
 
     StringBuilder usr = new StringBuilder();
-    usr.append("User command: ").append(userCommand).append("\n");
-    usr.append("Current open chat: ").append(curInfo).append("\n");
-    usr.append("Available chats:\n").append(chatsSb.toString());
+    usr.append("Cmd: ").append(userCommand).append("\n");
+    usr.append("Open: ").append(curInfo).append("\n");
+    usr.append("Chats:\n").append(chatsSb.toString());
     if (historyText != null && !historyText.isEmpty()) {
-      usr.append("Observations so far:\n").append(historyText).append("\n");
+      usr.append("History:\n").append(historyText).append("\n");
     }
-    usr.append("Respond with ONE JSON object only.");
 
     return "<|im_start|>system\n" + sys + "<|im_end|>\n"
         + "<|im_start|>user\n" + usr.toString() + "<|im_end|>\n"
@@ -291,8 +358,13 @@ public class DrgAiAgent {
     final StringBuilder acc = new StringBuilder();
     if (listener != null) listener.onStatus(DrgLang.get("ai_thinking"));
 
-    DrgAiEngine.generateAsync(prompt, ACTION_GRAMMAR, 220, 0.15f, piece -> {
+    DrgAiEngine.generateAsync(prompt, "", 110, 0.0f, piece -> {
       if (aborted.get() || piece == null) return;
+      if (piece.startsWith("__PREFILL__:")) {
+        final String p = piece.substring(12);
+        if (listener != null) AndroidUtilities.runOnUIThread(() -> listener.onStatus(DrgLang.get("ai_thinking") + " " + p));
+        return;
+      }
       acc.append(piece);
       final String th = extractLiveThought(acc.toString());
       if (!th.isEmpty() && listener != null) {
@@ -305,7 +377,8 @@ public class DrgAiAgent {
       }
       if (fullOut == null || fullOut.trim().isEmpty()) {
         running.set(false);
-        if (listener != null) listener.onError(DrgLang.get("ai_err_gen"));
+        String ne = DrgAiEngine.getLastError();
+        if (listener != null) listener.onError(!ne.isEmpty() ? ne : DrgLang.get("ai_err_gen"));
         return;
       }
       executeJsonStep(a, userCommand, step, obs, fullOut, listener);

@@ -315,12 +315,17 @@ public class DrgAiUI {
     }
   }
 
-  public static void dismissOverlay() {
+  public static void onAppExit() {
+    if (DrgAiEngine.isDownloading()) {
+      removeOverlayViewsOnly();
+      return;
+    }
+    dismissOverlay();
+  }
+
+  private static void removeOverlayViewsOnly() {
     stopListening();
     DrgAiAgent.abort();
-    if (DrgAiEngine.isDownloading()) {
-      DrgAiEngine.cancelDownload();
-    }
     AndroidUtilities.runOnUIThread(() -> {
       try {
         if (activeHost != null && activeRoot != null) {
@@ -337,6 +342,13 @@ public class DrgAiUI {
       modeBtn = null;
       closeBtn = null;
     });
+  }
+
+  public static void dismissOverlay() {
+    if (DrgAiEngine.isDownloading()) {
+      DrgAiEngine.cancelDownload();
+    }
+    removeOverlayViewsOnly();
   }
 
   private static void ensureOverlay(final Context ctx) {

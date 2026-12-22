@@ -134,18 +134,23 @@ public class DrgAiEngine {
     int nCtx, nBatch, nThreads;
     if (totalGb <= 4.6 || availGb <= 1.6) {
       nCtx = 1024;
-      nBatch = 128;
+      nBatch = 256;
       nThreads = Math.max(2, Math.min(4, cores - 1));
     } else if (totalGb <= 7.6 || availGb <= 3.0) {
       nCtx = 1536;
-      nBatch = 192;
-      nThreads = Math.max(2, Math.min(4, cores - 1));
+      nBatch = 256;
+      nThreads = Math.max(3, Math.min(4, cores - 1));
     } else {
       nCtx = 2048;
-      nBatch = 256;
-      nThreads = Math.max(3, Math.min(6, cores - 2));
+      nBatch = 512;
+      nThreads = Math.max(4, Math.min(6, cores - 2));
     }
     return new int[]{nCtx, nBatch, nThreads, GGML_TYPE_Q8_0};
+  }
+
+  public static String getLastError() {
+    if (!nativeLibLoaded) return "";
+    try { return nativeLastError(); } catch (Throwable ignored) { return ""; }
   }
 
   public static void startDownload(final Context ctx, final DownloadListener listener) {

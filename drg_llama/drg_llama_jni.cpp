@@ -141,7 +141,7 @@ Java_org_telegram_messenger_DrgAiEngine_nativeLoad(
   llama_model_params mparams = llama_model_default_params();
   mparams.n_gpu_layers = 0;
   mparams.load_mode = LLAMA_LOAD_MODE_MMAP;
-  mparams.lazy_mode = LLAMA_LAZY_MODE_ON;
+  mparams.lazy_mode = LLAMA_LAZY_MODE_OFF;
 
   LOGI("Loading model via mmap: %s (ctx=%d batch=%d threads=%d kv=%d)", path.c_str(), nCtx, nBatch, nThreads, kvType);
   llama_model *model = llama_model_load_from_file(path.c_str(), mparams);
@@ -231,38 +231,6 @@ Java_org_telegram_messenger_DrgAiEngine_nativeGenerate(
   }
   tokens.resize(static_cast<size_t>(n_prompt));
 
-  // Decode prompt in batches.
-  for (int32_t off = 0; off < n_prompt; off += h->n_batch) {
-    if (g_abort.load(std::memory_order_relaxed)) {
-      return make_jstring_safe(env, "");
-    }
-    int32_t chunk = std::min(h->n_batch, n_prompt - off);
-    llama_batch batch = llama_batch_get_one(tokens.data() + off, chunk);
-    int32_t rc = llama_decode(h->ctx, batch);
-    if (rc != 0) {
-      set_error(rc == 2 ? "Aborted" : "Prompt decode failed (context limit or OOM)");
-      return make_jstring_safe(env, "");
-    }
-  }
-
-  llama_sampler *smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
-  if (!grammar.empty()) {
-    llama_sampler *gs = llama_sampler_init_grammar(vocab, grammar.c_str(), "root");
-    if (gs) {
-      llama_sampler_chain_add(smpl, gs);
-    } else {
-      LOGE("Grammar init failed; continuing unconstrained");
-    }
-  }
-  if (temp <= 0.01f) {
-    llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
-  } else {
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.90f, 1));
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(temp));
-    llama_sampler_chain_add(smpl, llama_sampler_init_dist(1337));
-  }
-
   jmethodID onTokenMid = nullptr;
   if (callback) {
     jclass cls = env->GetObjectClass(callback);
@@ -272,10 +240,57 @@ Java_org_telegram_messenger_DrgAiEngine_nativeGenerate(
     }
   }
 
+  // Decode prompt in batches and emit live progress back to Java.
+  for (int32_t off = 0; off < n_prompt; off += h->n_batch) {
+    if (g_abort.load(std::memory_order_relaxed)) {
+      return make_jstring_safe(env, "");
+    }
+    int32_t chunk = std::min(h->n_batch, n_prompt - off);
+    if (onTokenMid && callback) {
+      std::string prog = "__PREFILL__:" + std::to_string(off + chunk) + "/" + std::to_string(n_prompt);
+      jstring jp = make_jstring_safe(env, prog);
+      env->CallVoidMethod(callback, onTokenMid, jp);
+      env->DeleteLocalRef(jp);
+      if (env->ExceptionCheck()) { env->ExceptionClear(); return make_jstring_safe(env, ""); }
+    }
+    llama_batch batch = llama_batch_get_one(tokens.data() + off, chunk);
+    int32_t rc = llama_decode(h->ctx, batch);
+    if (rc != 0) {
+      set_error(rc == 2 ? "Aborted" : ("Prompt decode rc=" + std::to_string(rc)));
+      return make_jstring_safe(env, "");
+    }
+  }
+
+  llama_sampler *smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
+  if (!grammar.empty()) {
+    // Only use grammar when explicitly requested; apply after top_k if stochastic to keep vocab scan fast.
+    if (temp > 0.01f) {
+      llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
+    }
+    llama_sampler *gs = llama_sampler_init_grammar(vocab, grammar.c_str(), "root");
+    if (gs) {
+      llama_sampler_chain_add(smpl, gs);
+    }
+  }
+  if (temp <= 0.01f) {
+    llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
+  } else {
+    if (grammar.empty()) {
+      llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
+    }
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.90f, 1));
+    llama_sampler_chain_add(smpl, llama_sampler_init_temp(temp));
+    llama_sampler_chain_add(smpl, llama_sampler_init_dist(1337));
+  }
+
   std::string fullOut;
   std::string pendingUtf8;
   char piece[256];
-  int32_t limit = maxTokens > 0 ? maxTokens : 256;
+  int32_t limit = maxTokens > 0 ? maxTokens : 120;
+  int braceDepth = 0;
+  bool sawOpenBrace = false;
+  bool inString = false;
+  bool escaped = false;
 
   for (int32_t step = 0; step < limit; step++) {
     if (g_abort.load(std::memory_order_relaxed)) break;
@@ -286,6 +301,18 @@ Java_org_telegram_messenger_DrgAiEngine_nativeGenerate(
     if (pn > 0) {
       fullOut.append(piece, static_cast<size_t>(pn));
       pendingUtf8.append(piece, static_cast<size_t>(pn));
+      for (int32_t k = 0; k < pn; k++) {
+        char ch = piece[k];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch == '\\') escaped = true;
+          else if (ch == '"') inString = false;
+        } else {
+          if (ch == '"') inString = true;
+          else if (ch == '{') { braceDepth++; sawOpenBrace = true; }
+          else if (ch == '}' && braceDepth > 0) braceDepth--;
+        }
+      }
       size_t okLen = valid_utf8_prefix_len(pendingUtf8);
       if (okLen > 0 && onTokenMid && callback) {
         std::string emit = pendingUtf8.substr(0, okLen);
@@ -298,6 +325,7 @@ Java_org_telegram_messenger_DrgAiEngine_nativeGenerate(
           break;
         }
       }
+      if (sawOpenBrace && braceDepth == 0) break;
     }
 
     llama_batch nb = llama_batch_get_one(&tok, 1);

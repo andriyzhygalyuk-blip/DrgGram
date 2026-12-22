@@ -586,6 +586,7 @@ public class DrgSecurity {
   public static void onAppPause(LaunchActivity la) {
     unlockedChats.clear();
     scrubLockedRightPane(la);
+    DrgAiUI.onAppExit();
   }
 
   public static boolean verifyChatPassword(int a, long did, String pw) {
