@@ -1036,7 +1036,6 @@ public class DrgDisguise {
     AlertDialog.Builder b = new AlertDialog.Builder(act);
     b.setTitle(DrgLang.get("dg_create_clone_btn"));
     b.setView(box);
-    b.setCancelable(false);
     final AlertDialog progDlg = b.create();
     progDlg.setCancelable(false);
     progDlg.setCanceledOnTouchOutside(false);
