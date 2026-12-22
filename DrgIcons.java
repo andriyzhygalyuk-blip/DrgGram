@@ -434,13 +434,18 @@ public class DrgIcons {
             break;
           }
           case SELF_DESTRUCT: {
-            c.drawCircle(cx - r * 0.06f, cy + r * 0.18f, r * 0.62f, p);
-            path.moveTo(cx + r * 0.36f, cy - r * 0.26f);
-            path.lineTo(cx + r * 0.62f, cy - r * 0.52f);
+            path.moveTo(cx - r * 0.42f, cy + r * 0.42f);
+            path.cubicTo(cx - r * 0.84f, cy + r * 0.24f, cx - r * 0.82f, cy - r * 0.84f, cx, cy - r * 0.84f);
+            path.cubicTo(cx + r * 0.82f, cy - r * 0.84f, cx + r * 0.84f, cy + r * 0.24f, cx + r * 0.42f, cy + r * 0.42f);
+            path.lineTo(cx + r * 0.42f, cy + r * 0.80f);
+            path.lineTo(cx - r * 0.42f, cy + r * 0.80f);
+            path.close();
             c.drawPath(path, p);
-            c.drawCircle(cx + r * 0.72f, cy - r * 0.66f, r * 0.11f, fillP);
-            c.drawLine(cx - r * 0.06f, cy + r * 0.18f, cx - r * 0.06f, cy - r * 0.16f, p);
-            c.drawLine(cx - r * 0.06f, cy + r * 0.18f, cx + r * 0.22f, cy + r * 0.28f, p);
+            c.drawCircle(cx - r * 0.30f, cy - r * 0.04f, r * 0.16f, fillP);
+            c.drawCircle(cx + r * 0.30f, cy - r * 0.04f, r * 0.16f, fillP);
+            c.drawLine(cx, cy + r * 0.18f, cx, cy + r * 0.32f, p);
+            c.drawLine(cx - r * 0.18f, cy + r * 0.54f, cx - r * 0.18f, cy + r * 0.80f, p);
+            c.drawLine(cx + r * 0.18f, cy + r * 0.54f, cx + r * 0.18f, cy + r * 0.80f, p);
             break;
           }
           case CHAT_LOCK: {
