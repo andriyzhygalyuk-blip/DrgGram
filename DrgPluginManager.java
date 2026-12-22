@@ -75,7 +75,7 @@ public class DrgPluginManager {
   private static final Set<String> autoDelScheduledKeys=Collections.synchronizedSet(new HashSet<>());
   private static final Set<String> selfAutoDelIds=Collections.synchronizedSet(new HashSet<>());
   public static final Handler H=new Handler(Looper.getMainLooper());
-  private static SharedPreferences sp(int a){if(a>=0&&a<100){SharedPreferences p=spCache[a];if(p!=null)return p;p=ApplicationLoader.applicationContext.getSharedPreferences("drg_acc_"+a,0);spCache[a]=p;return p;}return ApplicationLoader.applicationContext.getSharedPreferences("drg_acc_"+a,0);}
+  public static SharedPreferences sp(int a){if(a>=0&&a<100){SharedPreferences p=spCache[a];if(p!=null)return p;p=ApplicationLoader.applicationContext.getSharedPreferences("drg_acc_"+a,0);spCache[a]=p;return p;}return ApplicationLoader.applicationContext.getSharedPreferences("drg_acc_"+a,0);}
   private static SharedPreferences gsp(){SharedPreferences p=gspCache;if(p!=null)return p;p=ApplicationLoader.applicationContext.getSharedPreferences("drg_global",0);gspCache=p;return p;}
   public static boolean isNativeInit(int a){return a>=0&&a<100&&nativeInited[a];}
   public static boolean shouldInitAccountInPostInit(int a){return a==0||a==UserConfig.selectedAccount;}
