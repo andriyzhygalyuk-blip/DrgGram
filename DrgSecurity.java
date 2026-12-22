@@ -334,6 +334,89 @@ public class DrgSecurity {
     }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
   }
 
+  public static void openSelfDestructSheet(final Context rawCtx, final int a) {
+    final Context ctx = safeCtx(rawCtx);
+    if (ctx == null) return;
+    LinearLayout root = new LinearLayout(ctx);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(6));
+
+    final TextView statusTv = new TextView(ctx);
+    statusTv.setTextColor(0xFFE74C3C);
+    statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+    statusTv.setTypeface(AndroidUtilities.bold());
+    statusTv.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(6), AndroidUtilities.dp(10));
+    root.addView(statusTv);
+
+    final ImageView[] chks = new ImageView[SELF_DESTRUCT_SECS.length];
+    final AlertDialog[] dlgRef = new AlertDialog[1];
+    final Runnable refresh = () -> {
+      long rem = getSelfDestructRemainingSec(a);
+      long act = rem > 0L ? getSelfDestructDurationSec(a) : 0L;
+      if (rem > 0L) {
+        statusTv.setText(DrgLang.get("sd_remaining") + " " + formatRemaining(rem));
+        statusTv.setVisibility(View.VISIBLE);
+      } else {
+        statusTv.setVisibility(View.GONE);
+      }
+      for (int i = 0; i < SELF_DESTRUCT_SECS.length; i++) {
+        if (chks[i] != null) chks[i].setVisibility(SELF_DESTRUCT_SECS[i] == act ? View.VISIBLE : View.GONE);
+      }
+    };
+
+    for (int i = 0; i < SELF_DESTRUCT_SECS.length; i++) {
+      final int idx = i;
+      LinearLayout row = new LinearLayout(ctx);
+      row.setOrientation(LinearLayout.HORIZONTAL);
+      row.setGravity(Gravity.CENTER_VERTICAL);
+      row.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10));
+      row.setBackground(Theme.getSelectorDrawable(false));
+
+      ImageView ic = new ImageView(ctx);
+      ic.setImageDrawable(DrgIcons.makeSvg(DrgIcons.SELF_DESTRUCT, idx == 0 ? themeSubColor() : 0xFFE74C3C));
+      row.addView(ic, new LinearLayout.LayoutParams(AndroidUtilities.dp(22), AndroidUtilities.dp(22)));
+
+      TextView tv = new TextView(ctx);
+      tv.setText(DrgLang.get(SELF_DESTRUCT_KEYS[idx]));
+      tv.setTextColor(idx == 0 && getSelfDestructRemainingSec(a) > 0L ? 0xFF2ECC71 : themeTextColor());
+      tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+      LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+      tlp.leftMargin = AndroidUtilities.dp(14);
+      row.addView(tv, tlp);
+
+      ImageView chk = new ImageView(ctx);
+      chk.setImageDrawable(DrgIcons.makeSvg(DrgIcons.CHECK, idx == 0 ? 0xFF2ECC71 : 0xFFE74C3C));
+      chks[idx] = chk;
+      row.addView(chk, new LinearLayout.LayoutParams(AndroidUtilities.dp(20), AndroidUtilities.dp(20)));
+
+      row.setOnClickListener(v -> {
+        v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+        promptArmSelfDestruct(ctx, a, SELF_DESTRUCT_SECS[idx], refresh);
+      });
+      root.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    refresh.run();
+    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+    b.setTitle(DrgLang.get("pl_self_destruct"));
+    b.setView(root);
+    b.setNegativeButton(DrgPluginManager.tgStr("Close", "Закрити", "Закрыть", "Close"), null);
+    final AlertDialog dlg = b.create();
+    dlgRef[0] = dlg;
+    dlg.show();
+
+    final Runnable tick = new Runnable() {
+      @Override public void run() {
+        try {
+          if (!dlg.isShowing()) return;
+          refresh.run();
+          DrgPluginManager.H.postDelayed(this, 1000L);
+        } catch (Throwable ignored) {}
+      }
+    };
+    DrgPluginManager.H.postDelayed(tick, 1000L);
+  }
+
   public static void promptArmSelfDestruct(final Context rawCtx, final int a, final long sec, final Runnable onChanged) {
     final Context ctx = safeCtx(rawCtx);
     if (ctx == null) return;

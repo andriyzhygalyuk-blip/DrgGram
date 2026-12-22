@@ -973,10 +973,9 @@ public class DrgPluginManager {
       else if(hostLayout!=null){List<View> all=new ArrayList<>();collectViews(hostLayout,all);for(View v:all)if(v instanceof ActionBarMenuSubItem&&v.getParent() instanceof ViewGroup){target=(ViewGroup)v.getParent();break;}}
       if(target==null)return;
       final ViewGroup box=target;
-      final List<View> origItems=new ArrayList<>(),mainItems=new ArrayList<>(),ghostItems=new ArrayList<>(),voiceItems=new ArrayList<>(),radarItems=new ArrayList<>(),antiDelItems=new ArrayList<>(),antiDelListItems=new ArrayList<>(),fwdItems=new ArrayList<>(),autoDelOwnItems=new ArrayList<>(),selfDestructItems=new ArrayList<>();
+      final List<View> origItems=new ArrayList<>(),mainItems=new ArrayList<>(),ghostItems=new ArrayList<>(),voiceItems=new ArrayList<>(),radarItems=new ArrayList<>(),antiDelItems=new ArrayList<>(),antiDelListItems=new ArrayList<>(),fwdItems=new ArrayList<>(),autoDelOwnItems=new ArrayList<>();
       for(int i=box.getChildCount()-1;i>=0;i--){View ch=box.getChildAt(i);if("drg_in_item".equals(ch.getTag()))box.removeViewAt(i);else if(ch.getVisibility()==View.VISIBLE){origItems.add(ch);ch.setVisibility(View.GONE);}}
       final int[] page={0};
-      final Runnable[] syncSdHook=new Runnable[1];
       final Runnable syncPages=()->{
         for(View v:mainItems)v.setVisibility(page[0]==0?View.VISIBLE:View.GONE);
         for(View v:ghostItems)v.setVisibility(page[0]==1?View.VISIBLE:View.GONE);
@@ -986,8 +985,6 @@ public class DrgPluginManager {
         for(View v:antiDelListItems)v.setVisibility(page[0]==5?View.VISIBLE:View.GONE);
         for(View v:fwdItems)v.setVisibility(page[0]==6?View.VISIBLE:View.GONE);
         for(View v:autoDelOwnItems)v.setVisibility(page[0]==7?View.VISIBLE:View.GONE);
-        for(View v:selfDestructItems)v.setVisibility(page[0]==8?View.VISIBLE:View.GONE);
-        if(syncSdHook[0]!=null)syncSdHook[0].run();
         scrollHostToTop(box);box.requestLayout();if(hostLayout!=null)hostLayout.requestLayout();
       };
 
@@ -1055,12 +1052,6 @@ public class DrgPluginManager {
       final View tglFb=DrgIcons.makeSwitchView(ctx,DrgFaceBlur.isEnabled());styleSubRow(iFb,tglFb,38,22);
       iFb.setOnClickListener(v->{boolean nx=!DrgFaceBlur.isEnabled();DrgFaceBlur.setEnabled(nx);DrgIcons.setSwitchState(tglFb,nx);v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);});
       box.addView(iFb);mainItems.add(iFb);
-
-      final long curSdRem=DrgSecurity.getSelfDestructRemainingSec(a);
-      final ActionBarMenuSubItem iSd=new ActionBarMenuSubItem(ctx,false,false,fRp);
-      iSd.setTag("drg_in_item");iSd.setTextAndIcon(curSdRem>0L?(DrgLang.get("pl_self_destruct")+" ("+DrgSecurity.formatRemaining(curSdRem)+")"):DrgLang.get("pl_self_destruct"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.SELF_DESTRUCT));styleSubRow(iSd,makeChevronView(ctx),18,18);
-      iSd.setOnClickListener(v->{page[0]=8;syncPages.run();});
-      box.addView(iSd);mainItems.add(iSd);
 
       ActionBarMenuSubItem iLog=new ActionBarMenuSubItem(ctx,false,true,fRp);
       iLog.setTag("drg_in_item");iLog.setTextAndIcon(DrgLang.get("pl_log"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.LOG));styleSubRow(iLog,null,0,0);
@@ -1199,63 +1190,9 @@ public class DrgPluginManager {
         box.addView(adoSub);autoDelOwnItems.add(adoSub);
       }
 
-      final ActionBarMenuSubItem sdStatusRow=new ActionBarMenuSubItem(ctx,false,false,fRp);
-      sdStatusRow.setTag("drg_in_item");
-      sdStatusRow.setTextColor(0xFFE74C3C);
-      sdStatusRow.setIconColor(0xFFE74C3C);
-      sdStatusRow.setTextAndIcon(DrgLang.get("sd_remaining")+" --:--",0,DrgIcons.makeSvg(DrgIcons.SELF_DESTRUCT,0xFFE74C3C));
-      styleSubRow(sdStatusRow,null,0,0);
-      sdStatusRow.setVisibility(View.GONE);
-      box.addView(sdStatusRow);
-
-      final ImageView[] sdChecks=new ImageView[DrgSecurity.SELF_DESTRUCT_SECS.length];
-      final Runnable refreshSdUi=()->{
-        long rem=DrgSecurity.getSelfDestructRemainingSec(a);
-        long actDur=rem>0L?DrgSecurity.getSelfDestructDurationSec(a):0L;
-        for(int k=0;k<DrgSecurity.SELF_DESTRUCT_SECS.length;k++){
-          if(sdChecks[k]!=null)sdChecks[k].setVisibility(DrgSecurity.SELF_DESTRUCT_SECS[k]==actDur?View.VISIBLE:View.GONE);
-        }
-        iSd.setText(rem>0L?(DrgLang.get("pl_self_destruct")+" ("+DrgSecurity.formatRemaining(rem)+")"):DrgLang.get("pl_self_destruct"));
-        if(rem>0L){
-          sdStatusRow.setText(DrgLang.get("sd_remaining")+" "+DrgSecurity.formatRemaining(rem));
-          sdStatusRow.setVisibility(page[0]==8?View.VISIBLE:View.GONE);
-        }else{
-          sdStatusRow.setVisibility(View.GONE);
-        }
-      };
-      syncSdHook[0]=refreshSdUi;
-      sdStatusRow.setOnClickListener(v->{DrgSecurity.cancelSelfDestruct(a,true);refreshSdUi.run();v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);});
-
-      for(int i=0;i<DrgSecurity.SELF_DESTRUCT_SECS.length;i++){
-        final int idx=i;
-        final ActionBarMenuSubItem sdSub=new ActionBarMenuSubItem(ctx,false,i==DrgSecurity.SELF_DESTRUCT_SECS.length-1,fRp);
-        sdSub.setTag("drg_in_item");
-        sdSub.setTextAndIcon(DrgLang.get(DrgSecurity.SELF_DESTRUCT_KEYS[idx]),0,DrgIcons.makeAdaptiveSvg(DrgIcons.SELF_DESTRUCT));
-        ImageView chk=new ImageView(ctx);chk.setTag("drg_right_acc");chk.setImageDrawable(DrgIcons.makeSvg(DrgIcons.CHECK,idx==0?0xFF2ECC71:0xFFE74C3C));
-        long actDur=DrgSecurity.getSelfDestructRemainingSec(a)>0L?DrgSecurity.getSelfDestructDurationSec(a):0L;
-        chk.setVisibility(DrgSecurity.SELF_DESTRUCT_SECS[idx]==actDur?View.VISIBLE:View.GONE);sdChecks[idx]=chk;
-        styleSubRow(sdSub,chk,20,20);sdSub.setVisibility(View.GONE);
-        sdSub.setOnClickListener(v->{
-          v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-          DrgSecurity.promptArmSelfDestruct(safeDialogCtx(ctx),a,DrgSecurity.SELF_DESTRUCT_SECS[idx],refreshSdUi);
-        });
-        box.addView(sdSub);selfDestructItems.add(sdSub);
-      }
-
-      final Runnable sdTicker=new Runnable(){
-        @Override public void run(){
-          try{
-            if(box.getWindowToken()==null)return;
-            refreshSdUi.run();
-            H.postDelayed(this,1000L);
-          }catch(Throwable ignored){}
-        }
-      };
-      H.postDelayed(sdTicker,1000L);
-
       iBack.setOnClickListener(v->{
         if(page[0]==5){page[0]=4;syncPages.run();}
-        else if(page[0]!=0){page[0]=0;syncPages.run();if(page[0]==0)sdStatusRow.setVisibility(View.GONE);}
+        else if(page[0]!=0){page[0]=0;syncPages.run();}
         else{for(int i=box.getChildCount()-1;i>=0;i--)if("drg_in_item".equals(box.getChildAt(i).getTag()))box.removeViewAt(i);for(View o:origItems)o.setVisibility(View.VISIBLE);scrollHostToTop(box);box.requestLayout();if(hostLayout!=null)hostLayout.requestLayout();}
       });
     }catch(Throwable t){toast(t.getMessage());}
