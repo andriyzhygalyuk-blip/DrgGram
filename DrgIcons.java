@@ -42,6 +42,9 @@ public class DrgIcons {
   public static final int FACE_BLUR = 27;
   public static final int SELF_DESTRUCT = 28;
   public static final int CHAT_LOCK = 29;
+  public static final int AI_SPARK = 30;
+  public static final int KEYBOARD = 31;
+  public static final int MIC = 32;
 
   public static int adaptiveColor() {
     try {
@@ -452,6 +455,33 @@ public class DrgIcons {
             c.drawRoundRect(new RectF(cx - r * 0.66f, cy - r * 0.10f, cx + r * 0.66f, cy + r * 0.82f), r * 0.22f, r * 0.22f, p);
             c.drawArc(new RectF(cx - r * 0.42f, cy - r * 0.76f, cx + r * 0.42f, cy + r * 0.08f), 180f, 180f, false, p);
             c.drawCircle(cx, cy + r * 0.36f, r * 0.11f, fillP);
+            break;
+          }
+          case AI_SPARK: {
+            path.moveTo(cx, cy - r * 0.88f);
+            path.quadTo(cx + r * 0.06f, cy - r * 0.06f, cx + r * 0.88f, cy);
+            path.quadTo(cx + r * 0.06f, cy + r * 0.06f, cx, cy + r * 0.88f);
+            path.quadTo(cx - r * 0.06f, cy + r * 0.06f, cx - r * 0.88f, cy);
+            path.quadTo(cx - r * 0.06f, cy - r * 0.06f, cx, cy - r * 0.88f);
+            path.close();
+            c.drawPath(path, fillP);
+            break;
+          }
+          case KEYBOARD: {
+            c.drawRoundRect(new RectF(cx - r * 0.86f, cy - r * 0.56f, cx + r * 0.86f, cy + r * 0.56f), r * 0.18f, r * 0.18f, p);
+            float[] xs = {-0.52f, -0.18f, 0.18f, 0.52f};
+            for (float kx : xs) {
+              c.drawCircle(cx + r * kx, cy - r * 0.18f, r * 0.08f, fillP);
+              c.drawCircle(cx + r * kx, cy + r * 0.08f, r * 0.08f, fillP);
+            }
+            c.drawLine(cx - r * 0.36f, cy + r * 0.32f, cx + r * 0.36f, cy + r * 0.32f, p);
+            break;
+          }
+          case MIC: {
+            c.drawRoundRect(new RectF(cx - r * 0.30f, cy - r * 0.82f, cx + r * 0.30f, cy + r * 0.16f), r * 0.30f, r * 0.30f, p);
+            c.drawArc(new RectF(cx - r * 0.62f, cy - r * 0.32f, cx + r * 0.62f, cy + r * 0.48f), 0f, 180f, false, p);
+            c.drawLine(cx, cy + r * 0.48f, cx, cy + r * 0.82f, p);
+            c.drawLine(cx - r * 0.32f, cy + r * 0.82f, cx + r * 0.32f, cy + r * 0.82f, p);
             break;
           }
           case CHECK:
