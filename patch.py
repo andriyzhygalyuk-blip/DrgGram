@@ -620,7 +620,7 @@ patch("ui/ProfileActivity.java", r"(public\s+void\s+onBecomeFullyVisible\s*\(\s*
 patch("ui/SettingsActivity.java", r"(return\s+fragmentView\s*;)", r"org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L); \1", 0)
 patch("ui/SettingsActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L);", 0)
 patch("ui/SettingsActivity.java", r"(public\s+void\s+onBecomeFullyVisible\s*\(\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L);", 0)
-patch("ui/LaunchActivity.java", r"(super\.onCreate\s*\([^)]*\)\s*;)", r'\1 if (org.telegram.messenger.DrgCrash.checkAndShowOnLaunch(this)) { finish(); return; } org.telegram.messenger.DrgCrash.stage("launch_onCreate"); org.telegram.messenger.DrgAccessGuard.checkOfflineNow(this);', 1)
+patch("ui/LaunchActivity.java", r"(super\.onCreate\s*\([^)]*\)\s*;)", r'\1 org.telegram.messenger.DrgDisguise.ensureCloneSeedLoaded(this); if (org.telegram.messenger.DrgCrash.checkAndShowOnLaunch(this)) { finish(); return; } org.telegram.messenger.DrgCrash.stage("launch_onCreate"); org.telegram.messenger.DrgAccessGuard.checkOfflineNow(this);', 1)
 patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onResume\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("launch_onResume"); org.telegram.messenger.DrgDisguise.onActivityResume(this); org.telegram.messenger.DrgPluginManager.onLaunchResume(this); org.telegram.messenger.DrgPluginManager.H.postDelayed(() -> org.telegram.messenger.DrgTdata.syncImportedUserIfNeeded(org.telegram.messenger.UserConfig.selectedAccount), 2500L);', 0)
 patch("ui/LaunchActivity.java", r"(public\s+void\s+checkAppUpdate\s*\(\s*boolean\s+(\w+)\s*,\s*Browser\.Progress\s+(\w+)\s*\)\s*\{)", r"\1 if (\3 != null) { \3.end(); } org.telegram.messenger.DrgUpdate.checkOnLaunch(this, \2); if (true) return;", 1)
 patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onActivityResult\s*\(\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*int\s+(\w+)\s*,\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*int\s+(\w+)\s*,\s*(?:(?:final|@[A-Za-z0-9_.]+)\s+)*Intent\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgDisguise.onActivityResult(this, \2, \3, \4)) return; if (org.telegram.messenger.DrgTdata.onActivityResult(this, \2, \3, \4)) return;", 0)
@@ -960,6 +960,29 @@ sec_log["da_click"] = patch("ui/DialogsActivity.java", r"(if\s*\(\s*dialogId\s*=
 sec_log["da_prev_guard"] = patch("ui/DialogsActivity.java", r"(if\s*\(\s*cell\.isPointInsideAvatar\s*\(\s*x\s*,\s*y\s*\)\s*\))", r"if (cell.isPointInsideAvatar(x, y) && !org.telegram.messenger.DrgSecurity.isChatLocked(currentAccount, cell.getDialogId()))", 1)
 sec_log["da_prev_menu"] = patch("ui/DialogsActivity.java", r"(ActionBarMenuSubItem\s+deleteItem\s*=\s*new\s+ActionBarMenuSubItem\s*\(\s*getParentActivity\(\)\s*,\s*false\s*,\s*)true(\s*\)\s*;.*?previewMenu\[0\]\.addView\s*\(\s*deleteItem\s*\)\s*;)", r'\1false\2 { final boolean _drgPL = org.telegram.messenger.DrgSecurity.isChatLocked(currentAccount, dialogId); ActionBarMenuSubItem _drgLockPrev = new ActionBarMenuSubItem(getParentActivity(), false, true); _drgLockPrev.setTextAndIcon(_drgPL ? org.telegram.messenger.DrgLang.get("lock_manage") : org.telegram.messenger.DrgLang.get("lock_set"), R.drawable.msg_secret); _drgLockPrev.setMinimumWidth(160); _drgLockPrev.setOnClickListener(_ev -> { finishPreviewFragment(); org.telegram.messenger.DrgSecurity.openChatLockMenu(getParentActivity(), currentAccount, dialogId); }); previewMenu[0].addView(_drgLockPrev); }', 1)
 print("[DrgSecurity] hooks:", sec_log)
+
+# === DrgApkCloner: apksig dependency + R8 keep + dynamic getPackageName() for clones ===
+_bg_path = "TMessagesProj/build.gradle"
+if os.path.exists(_bg_path):
+  with open(_bg_path, "r", encoding="utf-8") as _f: _bg = _f.read()
+  if "com.android.tools.build:apksig" not in _bg:
+    _bg = re.sub(r"(dependencies\s*\{)", r"\1\n    implementation 'com.android.tools.build:apksig:9.5.2'", _bg, count=1)
+    with open(_bg_path, "w", encoding="utf-8") as _f: _f.write(_bg)
+    print("[DrgApkCloner] Added apksig:9.5.2 to TMessagesProj/build.gradle")
+_pg_path = "TMessagesProj/proguard-rules.pro"
+if os.path.exists(_pg_path):
+  with open(_pg_path, "r", encoding="utf-8") as _f: _pg = _f.read()
+  if "com.android.apksig" not in _pg:
+    _pg += "\n-keep class com.android.apksig.** { *; }\n-dontwarn com.android.apksig.**\n"
+    with open(_pg_path, "w", encoding="utf-8") as _f: _f.write(_pg)
+    print("[DrgApkCloner] Added apksig keep rules to proguard-rules.pro")
+_al_impl = "TMessagesProj_AppStandalone/src/main/java/org/telegram/messenger/ApplicationLoaderImpl.java"
+if os.path.exists(_al_impl):
+  with open(_al_impl, "r", encoding="utf-8") as _f: _ai = _f.read()
+  _ai2, _ak = re.subn(r"(protected\s+String\s+onGetApplicationId\s*\(\s*\)\s*\{\s*)return\s+BuildConfig\.APPLICATION_ID\s*;", r"\1return getPackageName();", _ai, count=1)
+  if _ak > 0:
+    with open(_al_impl, "w", encoding="utf-8") as _f: _f.write(_ai2)
+    print("[DrgApkCloner] Patched ApplicationLoaderImpl.onGetApplicationId() -> getPackageName()")
 
 # === DrgCore: 100-Account C++ Core (tgnet) ===
 if os.environ.get("FAST_BUILD") != "1":

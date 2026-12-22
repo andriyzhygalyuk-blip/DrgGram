@@ -183,9 +183,10 @@ public class DrgUpdate {
       File[] files = dir.listFiles();
       if (files == null) return;
       String keepName = (keepRelId > 0L) ? ("DrgGram_update_" + keepRelId + ".apk") : "";
+      String keepClone = (keepRelId > 0L) ? ("DrgClone_update_" + keepRelId + ".apk") : "";
       for (File f : files) {
         String n = f.getName();
-        if (n.startsWith("DrgGram_update_") && !n.equals(keepName)) {
+        if ((n.startsWith("DrgGram_update_") && !n.equals(keepName)) || (n.startsWith("DrgClone_update_") && !n.equals(keepClone))) {
           if (!downloading.get() || !n.endsWith(".part")) {
             try { f.delete(); } catch (Throwable ignored) {}
           }
@@ -481,11 +482,17 @@ public class DrgUpdate {
     }
   }
 
+  private static File getTargetCloneApkFile(long relId) {
+    File dir = getUpdateCacheDir();
+    if (dir == null || relId <= 0L) return null;
+    return new File(dir, "DrgClone_update_" + relId + ".apk");
+  }
+
   public static void installDownloadedApk(final Activity activity) {
     try {
-      Activity act = (activity != null && !activity.isFinishing()) ? activity : LaunchActivity.instance;
+      final Activity act = (activity != null && !activity.isFinishing()) ? activity : LaunchActivity.instance;
       if (act == null || act.isFinishing()) return;
-      File apk = getTargetApkFile(targetRelId);
+      final File apk = getTargetApkFile(targetRelId);
       if (!isValidApkFile(apk, targetApkSize)) {
         if (apk != null && apk.exists()) apk.delete();
         notifyUiUpdateAvailable();
@@ -496,6 +503,40 @@ public class DrgUpdate {
           !ApplicationLoader.applicationLoaderInstance.checkApkInstallPermissions(act)) {
         return;
       }
+      // If running inside a disguised clone, automatically repack & re-sign with the clone's own key/name/icon/package!
+      if (DrgDisguise.isCloneApp()) {
+        final File cloneApk = getTargetCloneApkFile(targetRelId);
+        if (cloneApk != null && isValidApkFile(cloneApk, 0L)) {
+          launchApkInstaller(act, cloneApk);
+          return;
+        }
+        if (cloneApk == null) return;
+        DrgPluginManager.toast(DrgLang.get("dg_upd_repack"));
+        new Thread(() -> {
+          try {
+            DrgApkCloner.repackForUpdate(act, apk, cloneApk, null);
+            AndroidUtilities.runOnUIThread(() -> launchApkInstaller(act, cloneApk));
+          } catch (Throwable t) {
+            AndroidUtilities.runOnUIThread(() -> {
+              try {
+                Toast.makeText(act, "Update repack error: " + t.getMessage(), Toast.LENGTH_LONG).show();
+              } catch (Throwable ignored) {}
+            });
+          }
+        }, "DrgUpdateRepack").start();
+        return;
+      }
+      launchApkInstaller(act, apk);
+    } catch (Throwable t) {
+      try {
+        Context ctx = ApplicationLoader.applicationContext;
+        if (ctx != null) Toast.makeText(ctx, "Install error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  private static void launchApkInstaller(final Activity act, final File apk) {
+    try {
       SharedPreferences sp = prefs();
       if (sp != null && targetRelId > 0L) {
         sp.edit()
@@ -507,7 +548,7 @@ public class DrgUpdate {
       intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
       Uri uri;
       if (Build.VERSION.SDK_INT >= 24) {
-        uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", apk);
+        uri = FileProvider.getUriForFile(act, act.getPackageName() + ".provider", apk);
       } else {
         uri = Uri.fromFile(apk);
       }

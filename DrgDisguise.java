@@ -35,13 +35,18 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import androidx.core.content.FileProvider;
+import org.json.JSONObject;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.LaunchActivity;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -56,7 +61,12 @@ public class DrgDisguise {
   private static final String K_PIN_HASH = "dg_pin_hash";
   private static final String K_NOTIF_ALLOWED = "dg_notif_allowed";
   private static final String K_DRAWER_ALIAS = "dg_drawer_alias";
+  private static final String K_IS_CLONE = "dg_is_clone";
+  private static final String K_CLONE_PKG = "dg_clone_pkg";
+  private static final String K_CLEAR_CACHE_EXIT = "dg_clear_cache_exit";
+  private static final String K_SEED_LOADED = "dg_seed_loaded";
   private static final String ICON_FILE = "drg_disguise_icon.png";
+  private static final String KEY_FILE = "drg_clone_key.bin";
   private static final String SHORTCUT_ID = "drg_disguise_launcher";
   private static final String OVERLAY_TAG = "drg_calc_gate_overlay";
   private static final String CALC_ALIAS = "org.telegram.messenger.DrgCalcIcon";
@@ -64,6 +74,9 @@ public class DrgDisguise {
   private static volatile boolean sessionUnlocked = false;
   private static volatile boolean pickingIcon = false;
   private static volatile boolean weAddedFlagSecure = false;
+  private static volatile boolean seedChecked = false;
+  private static volatile boolean cloningInFlight = false;
+  private static volatile File pendingInstallCloneApk = null;
 
   // Wizard transient state
   private static Bitmap pendingIconBmp = null;
@@ -100,7 +113,176 @@ public class DrgDisguise {
     catch (Throwable ignored) { return 0xFF141B24; }
   }
 
+  public static void ensureCloneSeedLoaded(Context rawCtx) {
+    if (seedChecked) return;
+    Context c = rawCtx != null ? rawCtx : ApplicationLoader.applicationContext;
+    if (c == null) return;
+    seedChecked = true;
+    try {
+      SharedPreferences s = c.getSharedPreferences(PREF, 0);
+      if (s.getBoolean(K_SEED_LOADED, false)) return;
+      byte[] seedBytes = readAssetBytes(c, "drg_clone_seed.json");
+      if (seedBytes == null || seedBytes.length == 0) return;
+      JSONObject j = new JSONObject(new String(seedBytes, StandardCharsets.UTF_8));
+      boolean isClone = j.optBoolean("is_clone", false);
+      if (!isClone) return;
+      SharedPreferences.Editor ed = s.edit();
+      ed.putBoolean(K_SEED_LOADED, true);
+      ed.putBoolean(K_IS_CLONE, true);
+      ed.putBoolean(K_ENABLED, true);
+      ed.putString(K_CLONE_PKG, j.optString("pkg", c.getPackageName()));
+      ed.putString(K_NAME, j.optString("name", "Calculator"));
+      ed.putString(K_PIN_HASH, j.optString("pin_hash", ""));
+      ed.putBoolean(K_NOTIF_ALLOWED, j.optBoolean("notif_allowed", false));
+      ed.putBoolean(K_CLEAR_CACHE_EXIT, j.optBoolean("clear_cache_exit", true));
+      ed.commit();
+
+      byte[] keyBytes = readAssetBytes(c, "drg_clone_key.bin");
+      if (keyBytes != null && keyBytes.length > 0) {
+        writeFileBytes(new File(c.getFilesDir(), KEY_FILE), keyBytes);
+      }
+      byte[] iconBytes = readAssetBytes(c, "drg_clone_icon.png");
+      if (iconBytes != null && iconBytes.length > 0) {
+        writeFileBytes(new File(c.getFilesDir(), ICON_FILE), iconBytes);
+      }
+      if (!j.optBoolean("notif_allowed", false)) {
+        cancelAllNotificationsNow(c);
+      }
+    } catch (Throwable ignored) {}
+  }
+
+  private static byte[] readAssetBytes(Context ctx, String assetName) {
+    try (InputStream is = ctx.getAssets().open(assetName); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+      byte[] buf = new byte[8192];
+      int r;
+      while ((r = is.read(buf)) != -1) bos.write(buf, 0, r);
+      return bos.toByteArray();
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  private static byte[] readFileBytes(File f) {
+    if (f == null || !f.exists() || !f.isFile()) return null;
+    try (FileInputStream fis = new FileInputStream(f); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+      byte[] buf = new byte[8192];
+      int r;
+      while ((r = fis.read(buf)) != -1) bos.write(buf, 0, r);
+      return bos.toByteArray();
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  private static void writeFileBytes(File f, byte[] data) {
+    try (FileOutputStream fos = new FileOutputStream(f)) {
+      fos.write(data);
+      fos.flush();
+    } catch (Throwable ignored) {}
+  }
+
+  public static boolean isCloneApp() {
+    ensureCloneSeedLoaded(null);
+    try {
+      SharedPreferences s = sp();
+      return s != null && s.getBoolean(K_IS_CLONE, false);
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  public static boolean isClearCacheOnExit() {
+    ensureCloneSeedLoaded(null);
+    try {
+      SharedPreferences s = sp();
+      return s != null && s.getBoolean(K_CLEAR_CACHE_EXIT, false);
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  public static DrgApkCloner.CloneConfig buildCurrentCloneConfig(Context rawCtx) {
+    Context c = rawCtx != null ? rawCtx : ApplicationLoader.applicationContext;
+    if (c == null) return null;
+    ensureCloneSeedLoaded(c);
+    SharedPreferences s = c.getSharedPreferences(PREF, 0);
+    if (!s.getBoolean(K_IS_CLONE, false)) return null;
+    byte[] keyBytes = readFileBytes(new File(c.getFilesDir(), KEY_FILE));
+    if (keyBytes == null || keyBytes.length == 0) keyBytes = readAssetBytes(c, "drg_clone_key.bin");
+    if (keyBytes == null || keyBytes.length == 0) return null;
+    byte[] iconBytes = readFileBytes(new File(c.getFilesDir(), ICON_FILE));
+    if (iconBytes == null || iconBytes.length == 0) iconBytes = readAssetBytes(c, "drg_clone_icon.png");
+
+    DrgApkCloner.CloneConfig cfg = new DrgApkCloner.CloneConfig();
+    cfg.newPackageName = c.getPackageName();
+    cfg.customName = getCustomName();
+    cfg.pinHash = s.getString(K_PIN_HASH, "");
+    cfg.notifAllowed = s.getBoolean(K_NOTIF_ALLOWED, false);
+    cfg.clearCacheOnExit = s.getBoolean(K_CLEAR_CACHE_EXIT, true);
+    cfg.iconPng256 = iconBytes;
+    cfg.keyBundleBytes = keyBytes;
+    return cfg;
+  }
+
+  public static void clearAllCacheNow(final Context rawCtx) {
+    final Context c = rawCtx != null ? rawCtx.getApplicationContext() : ApplicationLoader.applicationContext;
+    if (c == null) return;
+    try {
+      AndroidUtilities.runOnUIThread(() -> {
+        try { ImageLoader.getInstance().clearMemory(); } catch (Throwable ignored) {}
+      });
+    } catch (Throwable ignored) {}
+    new Thread(() -> {
+      try {
+        wipeDirContents(c.getCacheDir(), false);
+        wipeDirContents(c.getExternalCacheDir(), false);
+        File filesCache = new File(c.getFilesDir(), "cache");
+        wipeDirContents(filesCache, true);
+        int[] mediaTypes = new int[]{
+            FileLoader.MEDIA_DIR_CACHE,
+            FileLoader.MEDIA_DIR_IMAGE,
+            FileLoader.MEDIA_DIR_AUDIO,
+            FileLoader.MEDIA_DIR_VIDEO,
+            FileLoader.MEDIA_DIR_DOCUMENT,
+            FileLoader.MEDIA_DIR_STORIES
+        };
+        for (int t : mediaTypes) {
+          try {
+            File d = FileLoader.checkDirectory(t);
+            if (d != null && d.exists()) {
+              String p = d.getAbsolutePath().toLowerCase(Locale.US);
+              if (p.contains(c.getPackageName().toLowerCase(Locale.US))) {
+                wipeDirContents(d, false);
+              }
+            }
+          } catch (Throwable ignored) {}
+        }
+      } catch (Throwable ignored) {}
+    }, "DrgClearCache").start();
+  }
+
+  private static void wipeDirContents(File dir, boolean keepActiveUpdates) {
+    if (dir == null || !dir.exists() || !dir.isDirectory()) return;
+    File[] children = dir.listFiles();
+    if (children == null) return;
+    for (File ch : children) {
+      try {
+        String n = ch.getName();
+        if (keepActiveUpdates && (n.startsWith("DrgGram_update_") || n.startsWith("DrgClone_update_") || n.startsWith("DrgClone_install_"))) {
+          continue;
+        }
+        if (ch.isDirectory()) {
+          wipeDirContents(ch, false);
+          ch.delete();
+        } else {
+          ch.delete();
+        }
+      } catch (Throwable ignored) {}
+    }
+  }
+
   public static boolean isEnabled() {
+    ensureCloneSeedLoaded(null);
     try {
       SharedPreferences s = sp();
       return s != null && s.getBoolean(K_ENABLED, false) && !s.getString(K_PIN_HASH, "").isEmpty();
@@ -307,9 +489,10 @@ public class DrgDisguise {
             .putBoolean(K_ENABLED, false)
             .remove(K_PIN_HASH)
             .putBoolean(K_NOTIF_ALLOWED, true)
+            .putBoolean(K_CLEAR_CACHE_EXIT, false)
             .apply();
       }
-      setDrawerDisguised(c, false);
+      if (!isCloneApp()) setDrawerDisguised(c, false);
       sessionUnlocked = true;
       if (LaunchActivity.instance != null) {
         hideGate(LaunchActivity.instance);
@@ -743,58 +926,183 @@ public class DrgDisguise {
     }
     refreshOpts.run();
 
-    // Toggle for switching launcher drawer icon to built-in Calculator
-    LinearLayout drawerRow = new LinearLayout(ctx);
-    drawerRow.setOrientation(LinearLayout.HORIZONTAL);
-    drawerRow.setGravity(Gravity.CENTER_VERTICAL);
-    drawerRow.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(14), AndroidUtilities.dp(4), AndroidUtilities.dp(4));
-    TextView dtv = new TextView(ctx);
-    dtv.setText(DrgLang.get("dg_switch_drawer_opt"));
-    dtv.setTextColor(subColor());
-    dtv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
-    drawerRow.addView(dtv, new LinearLayout.LayoutParams(0, -2, 1f));
-    final Switch sw = new Switch(ctx);
-    sw.setChecked(pendingSwitchDrawer);
-    drawerRow.addView(sw);
-    root.addView(drawerRow);
+    // Toggle for clearing cache on every exit (always ON by default for clones)
+    LinearLayout clearRow = new LinearLayout(ctx);
+    clearRow.setOrientation(LinearLayout.HORIZONTAL);
+    clearRow.setGravity(Gravity.CENTER_VERTICAL);
+    clearRow.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(2));
+    TextView ctv = new TextView(ctx);
+    ctv.setText(DrgLang.get("dg_clear_cache_opt"));
+    ctv.setTextColor(textColor());
+    ctv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
+    clearRow.addView(ctv, new LinearLayout.LayoutParams(0, -2, 1f));
+    final Switch swClear = new Switch(ctx);
+    swClear.setChecked(true);
+    clearRow.addView(swClear);
+    root.addView(clearRow);
+
+    // Clone mode info banner (parallel APK with real icon/name + auto-update + clear cache + can delete old app)
+    LinearLayout cloneNoteBox = new LinearLayout(ctx);
+    cloneNoteBox.setOrientation(LinearLayout.VERTICAL);
+    GradientDrawable cnbg = new GradientDrawable();
+    cnbg.setCornerRadius(AndroidUtilities.dp(12));
+    cnbg.setColor(Theme.isCurrentThemeDark() ? 0x222ECC71 : 0x162ECC71);
+    cnbg.setStroke(AndroidUtilities.dp(1), 0x552ECC71);
+    cloneNoteBox.setBackground(cnbg);
+    cloneNoteBox.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+    TextView cntv = new TextView(ctx);
+    cntv.setText(DrgLang.get("dg_clone_note"));
+    cntv.setTextColor(Theme.isCurrentThemeDark() ? 0xFFA7F3D0 : 0xFF065F46);
+    cntv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.2f);
+    cntv.setLineSpacing(AndroidUtilities.dp(2), 1f);
+    cloneNoteBox.addView(cntv);
+    LinearLayout.LayoutParams cnlp = new LinearLayout.LayoutParams(-1, -2);
+    cnlp.topMargin = AndroidUtilities.dp(10);
+    root.addView(cloneNoteBox, cnlp);
 
     AlertDialog.Builder b = new AlertDialog.Builder(ctx);
     b.setTitle(DrgLang.get("pl_disguise"));
     b.setView(root);
-    b.setPositiveButton(DrgLang.get("dg_finish_btn"), (d, w) -> {
+    b.setPositiveButton(DrgLang.get("dg_create_clone_btn"), (d, w) -> {
       pendingNotifAllowed = !blockAll[0];
-      pendingSwitchDrawer = sw.isChecked();
-      applyWizardConfig(ctx);
+      boolean clearOnExit = swClear.isChecked();
+      startCreateCloneApk(ctx, clearOnExit);
     });
     b.setNegativeButton(DrgLang.get("dg_back"), (d, w) -> showStep3Password(ctx));
     b.create().show();
   }
 
-  private static void applyWizardConfig(final Context ctx) {
+  private static void startCreateCloneApk(final Context rawCtx, final boolean clearOnExit) {
+    final Context ctx = safeCtx(rawCtx);
+    final Activity act = (ctx instanceof Activity) ? (Activity) ctx : LaunchActivity.instance;
+    if (act == null || act.isFinishing()) return;
+    if (cloningInFlight) return;
+    cloningInFlight = true;
+
+    LinearLayout box = new LinearLayout(act);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(14), AndroidUtilities.dp(20), AndroidUtilities.dp(14));
+    final TextView stageTv = new TextView(act);
+    stageTv.setText(DrgLang.get("dg_cl_step_read"));
+    stageTv.setTextColor(textColor());
+    stageTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+    box.addView(stageTv);
+    final ProgressBar pb = new ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal);
+    pb.setMax(100);
+    pb.setProgress(5);
+    LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(-1, -2);
+    pblp.topMargin = AndroidUtilities.dp(12);
+    box.addView(pb, pblp);
+
+    AlertDialog.Builder b = new AlertDialog.Builder(act);
+    b.setTitle(DrgLang.get("dg_create_clone_btn"));
+    b.setView(box);
+    b.setCancelable(false);
+    final AlertDialog progDlg = b.create();
+    progDlg.setCancelable(false);
+    progDlg.setCanceledOnTouchOutside(false);
+    try { progDlg.show(); } catch (Throwable ignored) {}
+
+    new Thread(() -> {
+      try {
+        Bitmap iconBmp = pendingIconBmp != null ? pendingIconBmp : loadSavedIcon(act);
+        if (iconBmp == null) iconBmp = createFallbackCalcBitmap(256);
+        ByteArrayOutputStream ibos = new ByteArrayOutputStream();
+        iconBmp.compress(Bitmap.CompressFormat.PNG, 100, ibos);
+        byte[] iconPng = ibos.toByteArray();
+
+        DrgApkCloner.CloneConfig cfg = new DrgApkCloner.CloneConfig();
+        // If already running inside a clone, keep same packageName & key so it updates cleanly in place!
+        if (isCloneApp()) {
+          DrgApkCloner.CloneConfig existing = buildCurrentCloneConfig(act);
+          cfg.newPackageName = act.getPackageName();
+          cfg.keyBundleBytes = existing != null ? existing.keyBundleBytes : DrgApkCloner.generateKeyBundle();
+        } else {
+          cfg.newPackageName = DrgApkCloner.generateClonePackageName();
+          cfg.keyBundleBytes = DrgApkCloner.generateKeyBundle();
+        }
+        cfg.customName = pendingName;
+        cfg.pinHash = sha256Pin(pendingPin);
+        cfg.notifAllowed = pendingNotifAllowed;
+        cfg.clearCacheOnExit = clearOnExit;
+        cfg.iconPng256 = iconPng;
+
+        File inputApk = new File(act.getApplicationInfo().sourceDir);
+        File cacheDir = new File(act.getFilesDir(), "cache");
+        if (!cacheDir.exists()) cacheDir.mkdirs();
+        File outApk = new File(cacheDir, "DrgClone_install_" + System.currentTimeMillis() + ".apk");
+
+        DrgApkCloner.cloneApk(inputApk, outApk, cfg, (pct, st) -> AndroidUtilities.runOnUIThread(() -> {
+          try {
+            pb.setProgress(pct);
+            stageTv.setText(st + " (" + pct + "%)");
+          } catch (Throwable ignored) {}
+        }));
+
+        // If updating an existing clone config directly, save locally too
+        if (isCloneApp()) {
+          saveIconBitmap(act, iconBmp);
+          writeFileBytes(new File(act.getFilesDir(), KEY_FILE), cfg.keyBundleBytes);
+          SharedPreferences s = sp();
+          if (s != null) {
+            s.edit()
+                .putBoolean(K_ENABLED, true)
+                .putString(K_NAME, pendingName)
+                .putString(K_PIN_HASH, cfg.pinHash)
+                .putBoolean(K_NOTIF_ALLOWED, pendingNotifAllowed)
+                .putBoolean(K_CLEAR_CACHE_EXIT, clearOnExit)
+                .apply();
+          }
+          if (!pendingNotifAllowed) cancelAllNotificationsNow(act);
+        }
+
+        AndroidUtilities.runOnUIThread(() -> {
+          cloningInFlight = false;
+          try { progDlg.dismiss(); } catch (Throwable ignored) {}
+          pendingInstallCloneApk = outApk;
+          promptInstallClone(act, outApk);
+        });
+      } catch (Throwable t) {
+        AndroidUtilities.runOnUIThread(() -> {
+          cloningInFlight = false;
+          try { progDlg.dismiss(); } catch (Throwable ignored) {}
+          AlertDialog.Builder eb = new AlertDialog.Builder(act);
+          eb.setTitle("Clone Error");
+          eb.setMessage(String.valueOf(t.getMessage()));
+          eb.setPositiveButton("OK", null);
+          try { eb.show(); } catch (Throwable ignored) {}
+        });
+      }
+    }, "DrgCloneBuilder").start();
+  }
+
+  private static void promptInstallClone(final Activity act, final File apkFile) {
+    AlertDialog.Builder b = new AlertDialog.Builder(act);
+    b.setTitle(DrgLang.get("dg_cl_ready_title"));
+    b.setMessage(DrgLang.get("dg_cl_ready_msg"));
+    b.setPositiveButton(DrgLang.get("dg_cl_install_btn"), (d, w) -> launchInstallerForFile(act, apkFile));
+    b.setNegativeButton(DrgPluginManager.tgStr("Close", "Закрити", "Закрыть", "Close"), null);
+    b.show();
+  }
+
+  public static void launchInstallerForFile(final Activity act, final File apkFile) {
     try {
-      if (pendingIconBmp != null) {
-        saveIconBitmap(ctx, pendingIconBmp);
-      } else if (!iconFile(ctx).exists()) {
-        saveIconBitmap(ctx, createFallbackCalcBitmap(256));
+      if (ApplicationLoader.applicationLoaderInstance != null &&
+          !ApplicationLoader.applicationLoaderInstance.checkApkInstallPermissions(act)) {
+        return;
       }
-      SharedPreferences s = sp();
-      if (s != null) {
-        s.edit()
-            .putBoolean(K_ENABLED, true)
-            .putString(K_NAME, pendingName)
-            .putString(K_PIN_HASH, sha256Pin(pendingPin))
-            .putBoolean(K_NOTIF_ALLOWED, pendingNotifAllowed)
-            .apply();
+      Intent intent = new Intent(Intent.ACTION_VIEW);
+      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+      Uri uri;
+      if (Build.VERSION.SDK_INT >= 24) {
+        uri = FileProvider.getUriForFile(act, act.getPackageName() + ".provider", apkFile);
+      } else {
+        uri = Uri.fromFile(apkFile);
       }
-      if (!pendingNotifAllowed) {
-        cancelAllNotificationsNow(ctx);
-      }
-      setDrawerDisguised(ctx, pendingSwitchDrawer);
-      sessionUnlocked = true;
-      pinCustomShortcut(ctx);
-      DrgPluginManager.toast(DrgLang.get("dg_enabled_toast"));
+      intent.setDataAndType(uri, "application/vnd.android.package-archive");
+      act.startActivity(intent);
     } catch (Throwable t) {
-      DrgPluginManager.toast("Error: " + t.getMessage());
+      DrgPluginManager.toast("Install error: " + t.getMessage());
     }
   }
 
@@ -803,6 +1111,7 @@ public class DrgDisguise {
   public static void onActivityResume(final LaunchActivity la) {
     if (la == null) return;
     try {
+      ensureCloneSeedLoaded(la);
       if (isEnabled() && !sessionUnlocked) {
         showGate(la);
       } else {
@@ -814,9 +1123,15 @@ public class DrgDisguise {
   public static void onActivityPause(final LaunchActivity la) {
     if (la == null) return;
     try {
-      if (!la.isChangingConfigurations() && !pickingIcon && isEnabled()) {
-        sessionUnlocked = false;
-        showGate(la);
+      ensureCloneSeedLoaded(la);
+      if (!la.isChangingConfigurations() && !pickingIcon && !cloningInFlight) {
+        if (isClearCacheOnExit()) {
+          clearAllCacheNow(la);
+        }
+        if (isEnabled()) {
+          sessionUnlocked = false;
+          showGate(la);
+        }
       }
     } catch (Throwable ignored) {}
   }
