@@ -457,19 +457,21 @@ public class DrgIcons {
             break;
           }
           case DEAD_MAN: {
-            // Hourglass silhouette
-            c.drawLine(cx - r * 0.58f, cy - r * 0.80f, cx + r * 0.58f, cy - r * 0.80f, p);
-            c.drawLine(cx - r * 0.58f, cy + r * 0.80f, cx + r * 0.58f, cy + r * 0.80f, p);
-            path.moveTo(cx - r * 0.48f, cy - r * 0.80f);
-            path.cubicTo(cx - r * 0.48f, cy - r * 0.28f, cx - r * 0.12f, cy - r * 0.10f, cx, cy);
-            path.cubicTo(cx + r * 0.12f, cy - r * 0.10f, cx + r * 0.48f, cy - r * 0.28f, cx + r * 0.48f, cy - r * 0.80f);
-            c.drawPath(path, p);
-            path.reset();
-            path.moveTo(cx - r * 0.48f, cy + r * 0.80f);
-            path.cubicTo(cx - r * 0.48f, cy + r * 0.28f, cx - r * 0.12f, cy + r * 0.10f, cx, cy);
-            path.cubicTo(cx + r * 0.12f, cy + r * 0.10f, cx + r * 0.48f, cy + r * 0.28f, cx + r * 0.48f, cy + r * 0.80f);
-            c.drawPath(path, p);
-            c.drawCircle(cx, cy + r * 0.52f, r * 0.12f, fillP);
+            // Nuclear / radiation trefoil symbol
+            c.drawCircle(cx, cy, r * 0.86f, p);
+            float innerR = r * 0.25f;
+            float outerR = r * 0.66f;
+            RectF outerOval = new RectF(cx - outerR, cy - outerR, cx + outerR, cy + outerR);
+            RectF innerOval = new RectF(cx - innerR, cy - innerR, cx + innerR, cy + innerR);
+            float[] startAngles = {-120f, 0f, 120f};
+            for (float sa : startAngles) {
+              path.reset();
+              path.arcTo(outerOval, sa, 60f, true);
+              path.arcTo(innerOval, sa + 60f, -60f, false);
+              path.close();
+              c.drawPath(path, fillP);
+            }
+            c.drawCircle(cx, cy, r * 0.14f, fillP);
             break;
           }
           case DISGUISE: {
