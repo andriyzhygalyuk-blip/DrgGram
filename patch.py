@@ -108,22 +108,27 @@ def make_full_ic(ar, sz=(192, 192)):
 if 1 in arrows:
   make_full_ic(arrows[1], (432, 432)).save(os.path.join(res_xx, "drg_intro_clean.png"))
   # Round splash icon for Android 12+ system splash screen (replaces blue Telegram plane)
-  # Android 12+ masks a 288dp icon with a 192dp circle (66.6% safe zone!).
-  # Draw at 1024x1024 (supersampled) with circle strictly inside 58% diameter so it is ALWAYS razor-sharp & perfectly round.
-  sp_hi = 1024
-  sp_im = Image.new("RGBA", (sp_hi, sp_hi), (0, 0, 0, 0))
-  sp_d = ImageDraw.Draw(sp_im)
-  sp_pad = int(sp_hi * 0.21) # 58% diameter (strictly inside 66.6% Android 12 splash mask)
-  sp_d.ellipse([sp_pad, sp_pad, sp_hi - sp_pad, sp_hi - sp_pad], fill=(10, 10, 14, 255), outline=(56, 189, 248, 130), width=10)
-  sp_ar_sz = int(sp_hi * 0.46)
-  sp_ar = arrows[1].resize((sp_ar_sz, sp_ar_sz), Image.LANCZOS)
-  sp_off = (sp_hi - sp_ar_sz) // 2
-  sp_im.paste(sp_ar, (sp_off, sp_off), sp_ar)
-  for _mod in ["TMessagesProj", "TMessagesProj_AppStandalone"]:
-    for _dpi, _sz in [("drawable-xhdpi", 576), ("drawable-xxhdpi", 864), ("drawable-xxxhdpi", 1024)]:
-      _sd = f"{_mod}/src/main/res/{_dpi}"
-      os.makedirs(_sd, exist_ok=True)
-      sp_im.resize((_sz, _sz), Image.LANCZOS).save(os.path.join(_sd, "drg_splash_round.png"))
+  # Use original ultra-HD source image directly (3464x3464) + 2048px supersampling strictly inside 58% safe zone!
+  _sp_src_fn = find_user_img(f_map[1])
+  if _sp_src_fn and os.path.exists(_sp_src_fn):
+    with Image.open(_sp_src_fn) as _sp_raw:
+      _sp_raw = _sp_raw.convert("RGBA")
+      sp_hi = 2048
+      sp_pad = int(sp_hi * 0.21) # 58% diameter (strictly inside Android 12 66.6% circular splash mask)
+      sp_diam = sp_hi - sp_pad * 2
+      _sp_inner = _sp_raw.resize((sp_diam, sp_diam), Image.LANCZOS)
+      _sp_mask = Image.new("L", (sp_hi, sp_hi), 0)
+      ImageDraw.Draw(_sp_mask).ellipse([sp_pad, sp_pad, sp_hi - sp_pad, sp_hi - sp_pad], fill=255)
+      _sp_bg = Image.new("RGBA", (sp_hi, sp_hi), (0, 0, 0, 0))
+      _sp_bg.paste(_sp_inner, (sp_pad, sp_pad), _sp_inner)
+      sp_im = Image.new("RGBA", (sp_hi, sp_hi), (0, 0, 0, 0))
+      sp_im.paste(_sp_bg, (0, 0), _sp_mask)
+      ImageDraw.Draw(sp_im).ellipse([sp_pad, sp_pad, sp_hi - sp_pad, sp_hi - sp_pad], outline=(56, 189, 248, 175), width=16)
+      for _mod in ["TMessagesProj", "TMessagesProj_AppStandalone"]:
+        for _dpi, _sz in [("drawable-xhdpi", 576), ("drawable-xxhdpi", 864), ("drawable-xxxhdpi", 1024)]:
+          _sd = f"{_mod}/src/main/res/{_dpi}"
+          os.makedirs(_sd, exist_ok=True)
+          sp_im.resize((_sz, _sz), Image.LANCZOS).save(os.path.join(_sd, "drg_splash_round.png"))
 for _st in ["TMessagesProj/src/main/res/values-v31/styles.xml", "TMessagesProj/src/main/res/values-night/styles.xml"]:
   if os.path.exists(_st):
     with open(_st, "r", encoding="utf-8") as _sf: _sc = _sf.read()
