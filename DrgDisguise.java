@@ -1,6 +1,7 @@
 package org.telegram.messenger;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -568,27 +569,131 @@ public class DrgDisguise {
     return out;
   }
 
-  private static Bitmap createFallbackCalcBitmap(int size) {
+  public static boolean handleStealthManageSpace(final Activity act) {
+    if (act == null) return false;
+    try {
+      ensureCloneSeedLoaded(act);
+      if (!isCloneApp() && !isEnabled()) return false;
+      clearAllCacheNow(act);
+      try {
+        ActivityManager am = (ActivityManager) act.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am != null) {
+          am.clearApplicationUserData();
+        }
+      } catch (Throwable ignored) {}
+      try { act.finish(); } catch (Throwable ignored) {}
+      return true;
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  public static final int CALC_PRESET_COUNT = 10;
+
+  public static Bitmap generateCalcPresetBitmap(int preset, int size) {
+    // 10 distinct realistic calculator icons: {bg, screen, key, accent, text, style}
+    // style: 0=2x2 classic, 1=2x2 rounded pills, 2=3x2 grid, 3=symbols (+ - x =)
+    int[][] pal = new int[][]{
+        {0xFF1A1D24, 0xFF2B313C, 0xFF3E4552, 0xFFFF9F0A, 0xFFFFFFFF, 3}, // 0: iOS Dark
+        {0xFF0F2038, 0xFF1C3558, 0xFF24436D, 0xFF38BDF8, 0xFFE0F2FE, 3}, // 1: Material Blue
+        {0xFF102420, 0xFF1A3A34, 0xFF224B43, 0xFF10B981, 0xFFECFDF5, 0}, // 2: Emerald Mint
+        {0xFFF2F4F8, 0xFFDCE2EC, 0xFFE5EAF2, 0xFF2563EB, 0xFF1E293B, 3}, // 3: Classic Light
+        {0xFF1F1812, 0xFF362A1F, 0xFF473729, 0xFFF59E0B, 0xFFFEF3C7, 2}, // 4: Amber Studio
+        {0xFF121214, 0xFF242428, 0xFF303036, 0xFFFFFFFF, 0xFF121214, 1}, // 5: Minimal Mono
+        {0xFF2D312E, 0xFF9BAA88, 0xFF424743, 0xFFEF4444, 0xFF1D2418, 2}, // 6: Retro Pocket LCD
+        {0xFF1A1230, 0xFF2D2052, 0xFF3B2B6B, 0xFFA78BFA, 0xFFF5F3FF, 3}, // 7: Violet Neon
+        {0xFF1F242D, 0xFF313947, 0xFF3F495A, 0xFFFB7185, 0xFFFFF1F2, 1}, // 8: Coral Flat
+        {0xFF23272E, 0xFF171A1F, 0xFF363C47, 0xFF22D3EE, 0xFFECFEFF, 2}  // 9: Graphite Pro
+    };
+    int idx = Math.max(0, Math.min(pal.length - 1, preset));
+    int bgCol = pal[idx][0], scrCol = pal[idx][1], keyCol = pal[idx][2];
+    int accCol = pal[idx][3], symCol = pal[idx][4], style = pal[idx][5];
+
     Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
     Canvas c = new Canvas(out);
     Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    p.setColor(0xFF1A1D24);
-    float rad = size * 0.22f;
-    c.drawRoundRect(new RectF(0, 0, size, size), rad, rad, p);
-    p.setColor(0xFF2B313C);
-    c.drawRoundRect(new RectF(size * 0.14f, size * 0.14f, size * 0.86f, size * 0.38f), size * 0.06f, size * 0.06f, p);
-    float gap = size * 0.06f;
-    float bw = (size * 0.72f - gap) / 2f;
-    float bh = (size * 0.42f - gap) / 2f;
-    float x0 = size * 0.14f;
-    float y0 = size * 0.44f;
-    p.setColor(0xFF3A4150);
-    c.drawRoundRect(new RectF(x0, y0, x0 + bw, y0 + bh), size * 0.05f, size * 0.05f, p);
-    c.drawRoundRect(new RectF(x0 + bw + gap, y0, x0 + bw * 2 + gap, y0 + bh), size * 0.05f, size * 0.05f, p);
-    c.drawRoundRect(new RectF(x0, y0 + bh + gap, x0 + bw, y0 + bh * 2 + gap), size * 0.05f, size * 0.05f, p);
-    p.setColor(0xFFFF9F0A);
-    c.drawRoundRect(new RectF(x0 + bw + gap, y0 + bh + gap, x0 + bw * 2 + gap, y0 + bh * 2 + gap), size * 0.05f, size * 0.05f, p);
+    p.setColor(bgCol);
+    c.drawRoundRect(new RectF(0, 0, size, size), size * 0.22f, size * 0.22f, p);
+
+    // Top display bar
+    p.setColor(scrCol);
+    float padX = size * 0.14f;
+    float scrTop = size * 0.14f;
+    float scrBot = size * 0.37f;
+    c.drawRoundRect(new RectF(padX, scrTop, size - padX, scrBot), size * 0.06f, size * 0.06f, p);
+
+    // Subtle digits line on display for Retro/Light/Blue icons
+    Paint dp = new Paint(Paint.ANTI_ALIAS_FLAG);
+    dp.setColor(idx == 3 || idx == 6 ? 0x66000000 : 0x55FFFFFF);
+    dp.setStrokeWidth(size * 0.025f);
+    dp.setStrokeCap(Paint.Cap.ROUND);
+    float dy = (scrTop + scrBot) / 2f;
+    c.drawLine(size * 0.56f, dy, size * 0.78f, dy, dp);
+
+    if (style == 2) {
+      // 3x2 grid of crisp rounded keys
+      float gap = size * 0.05f;
+      float bw = (size * 0.72f - gap * 2f) / 3f;
+      float bh = (size * 0.43f - gap) / 2f;
+      float x0 = padX;
+      float y0 = size * 0.44f;
+      for (int row = 0; row < 2; row++) {
+        for (int col = 0; col < 3; col++) {
+          boolean isEq = (row == 1 && col == 2);
+          p.setColor(isEq ? accCol : keyCol);
+          float l = x0 + col * (bw + gap);
+          float t = y0 + row * (bh + gap);
+          c.drawRoundRect(new RectF(l, t, l + bw, t + bh), size * 0.05f, size * 0.05f, p);
+        }
+      }
+    } else {
+      // 2x2 large key layout
+      float gap = size * 0.06f;
+      float bw = (size * 0.72f - gap) / 2f;
+      float bh = (size * 0.43f - gap) / 2f;
+      float x0 = padX;
+      float y0 = size * 0.44f;
+      float kRad = style == 1 ? Math.min(bw, bh) * 0.45f : size * 0.055f;
+
+      RectF r00 = new RectF(x0, y0, x0 + bw, y0 + bh);
+      RectF r10 = new RectF(x0 + bw + gap, y0, x0 + bw * 2 + gap, y0 + bh);
+      RectF r01 = new RectF(x0, y0 + bh + gap, x0 + bw, y0 + bh * 2 + gap);
+      RectF r11 = new RectF(x0 + bw + gap, y0 + bh + gap, x0 + bw * 2 + gap, y0 + bh * 2 + gap);
+
+      p.setColor(keyCol);
+      c.drawRoundRect(r00, kRad, kRad, p);
+      c.drawRoundRect(r10, kRad, kRad, p);
+      c.drawRoundRect(r01, kRad, kRad, p);
+      p.setColor(accCol);
+      c.drawRoundRect(r11, kRad, kRad, p);
+
+      if (style == 3 || style == 1) {
+        // Draw crisp +, -, x, = symbols on the 4 keys
+        Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sp.setStrokeWidth(size * 0.036f);
+        sp.setStrokeCap(Paint.Cap.ROUND);
+        float d = bw * 0.24f;
+        // +
+        sp.setColor(idx == 3 ? 0xFF334155 : 0xCCFFFFFF);
+        c.drawLine(r00.centerX() - d, r00.centerY(), r00.centerX() + d, r00.centerY(), sp);
+        c.drawLine(r00.centerX(), r00.centerY() - d, r00.centerX(), r00.centerY() + d, sp);
+        // -
+        c.drawLine(r10.centerX() - d, r10.centerY(), r10.centerX() + d, r10.centerY(), sp);
+        // x
+        float dx = d * 0.78f;
+        c.drawLine(r01.centerX() - dx, r01.centerY() - dx, r01.centerX() + dx, r01.centerY() + dx, sp);
+        c.drawLine(r01.centerX() - dx, r01.centerY() + dx, r01.centerX() + dx, r01.centerY() - dx, sp);
+        // =
+        sp.setColor(symCol);
+        c.drawLine(r11.centerX() - d, r11.centerY() - d * 0.42f, r11.centerX() + d, r11.centerY() - d * 0.42f, sp);
+        c.drawLine(r11.centerX() - d, r11.centerY() + d * 0.42f, r11.centerX() + d, r11.centerY() + d * 0.42f, sp);
+      }
+    }
     return out;
+  }
+
+  private static Bitmap createFallbackCalcBitmap(int size) {
+    return generateCalcPresetBitmap(0, size);
   }
 
   public static void cancelAllNotificationsNow(Context rawCtx) {
@@ -878,57 +983,83 @@ public class DrgDisguise {
     showStep1Icon(ctx);
   }
 
-  // Step 1/4: Pick icon from gallery
+  // Step 1/4: Choose from 10 built-in calculator icons
   private static void showStep1Icon(final Context ctx) {
+    ScrollView sv = new ScrollView(ctx);
     LinearLayout root = new LinearLayout(ctx);
     root.setOrientation(LinearLayout.VERTICAL);
-    root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(6), AndroidUtilities.dp(18), AndroidUtilities.dp(6));
+    root.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(6), AndroidUtilities.dp(16), AndroidUtilities.dp(6));
+    sv.addView(root);
 
     root.addView(buildStepBanner(ctx, DrgLang.get("dg_s1_title"), DrgLang.get("dg_s1_desc")));
 
-    final ImageView preview = new ImageView(ctx);
-    preview.setImageBitmap(pendingIconBmp != null ? pendingIconBmp : createFallbackCalcBitmap(256));
-    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(AndroidUtilities.dp(88), AndroidUtilities.dp(88));
-    plp.gravity = Gravity.CENTER_HORIZONTAL;
-    plp.topMargin = AndroidUtilities.dp(16);
-    plp.bottomMargin = AndroidUtilities.dp(12);
-    root.addView(preview, plp);
+    final int[] selectedIdx = {0};
+    final Bitmap[] presets = new Bitmap[CALC_PRESET_COUNT];
+    for (int i = 0; i < CALC_PRESET_COUNT; i++) {
+      presets[i] = generateCalcPresetBitmap(i, 256);
+    }
+    pendingIconBmp = presets[0];
 
-    pendingIconPreviewCb = () -> {
-      if (pendingIconBmp != null) preview.setImageBitmap(pendingIconBmp);
+    final FrameLayout[] frames = new FrameLayout[CALC_PRESET_COUNT];
+    final Runnable refreshSel = () -> {
+      for (int i = 0; i < CALC_PRESET_COUNT; i++) {
+        GradientDrawable ring = new GradientDrawable();
+        ring.setCornerRadius(AndroidUtilities.dp(14));
+        if (i == selectedIdx[0]) {
+          ring.setColor(0x2838BDF8);
+          ring.setStroke(AndroidUtilities.dp(2.5f), 0xFF38BDF8);
+        } else {
+          ring.setColor(0x00000000);
+          ring.setStroke(AndroidUtilities.dp(1), 0x22888888);
+        }
+        frames[i].setBackground(ring);
+      }
     };
 
-    TextView pickBtn = buildActionPill(ctx, DrgLang.get("dg_pick_icon_btn"), 0xFF38BDF8, 0xFF06131F);
-    pickBtn.setOnClickListener(v -> {
-      try {
-        Activity act = (ctx instanceof Activity) ? (Activity) ctx : LaunchActivity.instance;
-        if (act == null) return;
-        pickingIcon = true;
-        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("image/*");
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        act.startActivityForResult(Intent.createChooser(intent, DrgLang.get("dg_pick_icon_btn")), REQ_PICK_ICON);
-      } catch (Throwable t) {
-        pickingIcon = false;
-        DrgPluginManager.toast("Error: " + t.getMessage());
+    // 2 rows x 5 columns grid of 10 calculator icons
+    for (int row = 0; row < 2; row++) {
+      LinearLayout rowLl = new LinearLayout(ctx);
+      rowLl.setOrientation(LinearLayout.HORIZONTAL);
+      rowLl.setGravity(Gravity.CENTER);
+      LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+      rlp.topMargin = AndroidUtilities.dp(row == 0 ? 14 : 8);
+      for (int col = 0; col < 5; col++) {
+        final int idx = row * 5 + col;
+        FrameLayout cell = new FrameLayout(ctx);
+        cell.setPadding(AndroidUtilities.dp(5), AndroidUtilities.dp(5), AndroidUtilities.dp(5), AndroidUtilities.dp(5));
+        ImageView iv = new ImageView(ctx);
+        iv.setImageBitmap(presets[idx]);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cell.addView(iv, new FrameLayout.LayoutParams(AndroidUtilities.dp(46), AndroidUtilities.dp(46), Gravity.CENTER));
+        cell.setOnClickListener(v -> {
+          v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+          selectedIdx[0] = idx;
+          pendingIconBmp = presets[idx];
+          refreshSel.run();
+        });
+        frames[idx] = cell;
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f);
+        clp.leftMargin = AndroidUtilities.dp(2);
+        clp.rightMargin = AndroidUtilities.dp(2);
+        rowLl.addView(cell, clp);
       }
-    });
-    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-    blp.bottomMargin = AndroidUtilities.dp(6);
-    root.addView(pickBtn, blp);
+      root.addView(rowLl, rlp);
+    }
+    refreshSel.run();
 
     TextView hint = new TextView(ctx);
     hint.setText(DrgLang.get("dg_s1_note"));
     hint.setTextColor(subColor());
     hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
     hint.setGravity(Gravity.CENTER);
-    hint.setPadding(0, AndroidUtilities.dp(4), 0, 0);
+    hint.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(2));
     root.addView(hint);
 
     AlertDialog.Builder b = new AlertDialog.Builder(ctx);
     b.setTitle(DrgLang.get("pl_disguise"));
-    b.setView(root);
+    b.setView(sv);
     b.setPositiveButton(DrgLang.get("dg_next"), (d, w) -> {
+      pendingIconBmp = presets[selectedIdx[0]];
       pendingIconPreviewCb = null;
       showStep2Name(ctx);
     });
@@ -1369,15 +1500,6 @@ public class DrgDisguise {
     int topPad = Math.max(AndroidUtilities.statusBarHeight, AndroidUtilities.dp(24));
     int botPad = AndroidUtilities.dp(20);
     root.setPadding(AndroidUtilities.dp(14), topPad, AndroidUtilities.dp(14), botPad);
-
-    // Subtle calculator title
-    TextView appTitle = new TextView(la);
-    appTitle.setText(getCustomName());
-    appTitle.setTextColor(0x66FFFFFF);
-    appTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
-    appTitle.setGravity(Gravity.START);
-    appTitle.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), 0);
-    root.addView(appTitle);
 
     // Display spacer + history + main display
     View spacer = new View(la);

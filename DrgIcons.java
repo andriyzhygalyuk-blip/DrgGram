@@ -436,18 +436,20 @@ public class DrgIcons {
             break;
           }
           case SELF_DESTRUCT: {
-            path.moveTo(cx - r * 0.42f, cy + r * 0.42f);
-            path.cubicTo(cx - r * 0.84f, cy + r * 0.24f, cx - r * 0.82f, cy - r * 0.84f, cx, cy - r * 0.84f);
-            path.cubicTo(cx + r * 0.82f, cy - r * 0.84f, cx + r * 0.84f, cy + r * 0.24f, cx + r * 0.42f, cy + r * 0.42f);
-            path.lineTo(cx + r * 0.42f, cy + r * 0.80f);
-            path.lineTo(cx - r * 0.42f, cy + r * 0.80f);
+            // Smooth, rounded skull silhouette
+            path.moveTo(cx - r * 0.44f, cy + r * 0.36f);
+            path.cubicTo(cx - r * 0.86f, cy + r * 0.22f, cx - r * 0.86f, cy - r * 0.82f, cx, cy - r * 0.82f);
+            path.cubicTo(cx + r * 0.86f, cy - r * 0.82f, cx + r * 0.86f, cy + r * 0.22f, cx + r * 0.44f, cy + r * 0.36f);
+            path.cubicTo(cx + r * 0.44f, cy + r * 0.72f, cx + r * 0.36f, cy + r * 0.80f, cx + r * 0.20f, cy + r * 0.80f);
+            path.lineTo(cx - r * 0.20f, cy + r * 0.80f);
+            path.cubicTo(cx - r * 0.36f, cy + r * 0.80f, cx - r * 0.44f, cy + r * 0.72f, cx - r * 0.44f, cy + r * 0.36f);
             path.close();
             c.drawPath(path, p);
-            c.drawCircle(cx - r * 0.30f, cy - r * 0.04f, r * 0.16f, fillP);
-            c.drawCircle(cx + r * 0.30f, cy - r * 0.04f, r * 0.16f, fillP);
-            c.drawLine(cx, cy + r * 0.18f, cx, cy + r * 0.32f, p);
-            c.drawLine(cx - r * 0.18f, cy + r * 0.54f, cx - r * 0.18f, cy + r * 0.80f, p);
-            c.drawLine(cx + r * 0.18f, cy + r * 0.54f, cx + r * 0.18f, cy + r * 0.80f, p);
+            c.drawCircle(cx - r * 0.30f, cy - r * 0.04f, r * 0.17f, fillP);
+            c.drawCircle(cx + r * 0.30f, cy - r * 0.04f, r * 0.17f, fillP);
+            c.drawCircle(cx, cy + r * 0.22f, r * 0.08f, fillP);
+            c.drawLine(cx - r * 0.16f, cy + r * 0.56f, cx - r * 0.16f, cy + r * 0.76f, p);
+            c.drawLine(cx + r * 0.16f, cy + r * 0.56f, cx + r * 0.16f, cy + r * 0.76f, p);
             break;
           }
           case CHAT_LOCK: {

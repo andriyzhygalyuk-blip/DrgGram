@@ -980,73 +980,35 @@ public class DrgProxy {
           dgItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgDisguise.openDisguiseMenu(ctx);});
           target.addView(dgItem);
         }
-        ActionBarMenuSubItem sdRef=null,dmsRef=null;
-        for(View v:all){
-          if("drg_sd_sub".equals(v.getTag())&&v instanceof ActionBarMenuSubItem)sdRef=(ActionBarMenuSubItem)v;
-          if("drg_dms_sub".equals(v.getTag())&&v instanceof ActionBarMenuSubItem)dmsRef=(ActionBarMenuSubItem)v;
-        }
         if(!hasSdSub){
           int acc=UserConfig.selectedAccount;
-          long rem=DrgSecurity.getSelfDestructRemainingSec(acc);
+          boolean sdOn=DrgSecurity.getSelfDestructRemainingSec(acc)>0L;
           ActionBarMenuSubItem sdItem=new ActionBarMenuSubItem(ctx,false,false);
           sdItem.setTag("drg_sd_sub");
-          if(rem>0L){
+          if(sdOn){
             sdItem.setTextColor(0xFFE74C3C);
-            sdItem.setTextAndIcon(DrgLang.get("pl_self_destruct")+" ("+DrgSecurity.formatRemaining(rem)+")",0,DrgIcons.makeSvg(DrgIcons.SELF_DESTRUCT,0xFFE74C3C));
+            sdItem.setTextAndIcon(DrgLang.get("pl_self_destruct"),0,DrgIcons.makeSvg(DrgIcons.SELF_DESTRUCT,0xFFE74C3C));
           }else{
             sdItem.setTextAndIcon(DrgLang.get("pl_self_destruct"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.SELF_DESTRUCT));
           }
           clearSubItemIconFilter(sdItem);
           sdItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgSecurity.openSelfDestructSheet(ctx,UserConfig.selectedAccount);});
           target.addView(sdItem);
-          sdRef=sdItem;
         }
         if(!hasDmsSub){
           int acc=UserConfig.selectedAccount;
-          long dmsRem=DrgSecurity.getDeadManRemainingSec(acc);
+          boolean dmsOn=DrgSecurity.getDeadManRemainingSec(acc)>0L;
           ActionBarMenuSubItem dmsItem=new ActionBarMenuSubItem(ctx,false,true);
           dmsItem.setTag("drg_dms_sub");
-          if(dmsRem>0L){
+          if(dmsOn){
             dmsItem.setTextColor(0xFFF59E0B);
-            dmsItem.setTextAndIcon(DrgLang.get("pl_dead_man")+" ("+DrgSecurity.formatRemaining(dmsRem)+")",0,DrgIcons.makeSvg(DrgIcons.DEAD_MAN,0xFFF59E0B));
+            dmsItem.setTextAndIcon(DrgLang.get("pl_dead_man"),0,DrgIcons.makeSvg(DrgIcons.DEAD_MAN,0xFFF59E0B));
           }else{
             dmsItem.setTextAndIcon(DrgLang.get("pl_dead_man"),0,DrgIcons.makeAdaptiveSvg(DrgIcons.DEAD_MAN));
           }
           clearSubItemIconFilter(dmsItem);
           dmsItem.setOnClickListener(v->{try{pw.dismiss();}catch(Throwable ignored){}DrgSecurity.openDeadManSheet(ctx,UserConfig.selectedAccount);});
           target.addView(dmsItem);
-          dmsRef=dmsItem;
-        }
-        if(sdRef!=null||dmsRef!=null){
-          final ActionBarMenuSubItem fSd=sdRef,fDms=dmsRef;
-          final Runnable tick=new Runnable(){
-            @Override public void run(){
-              try{
-                if(!pw.isShowing())return;
-                int acc=UserConfig.selectedAccount;
-                if(fSd!=null){
-                  long sr=DrgSecurity.getSelfDestructRemainingSec(acc);
-                  if(sr>0L){
-                    fSd.setText(DrgLang.get("pl_self_destruct")+" ("+DrgSecurity.formatRemaining(sr)+")");
-                    fSd.setTextColor(0xFFE74C3C);
-                  }else{
-                    fSd.setText(DrgLang.get("pl_self_destruct"));
-                  }
-                }
-                if(fDms!=null){
-                  long dr=DrgSecurity.getDeadManRemainingSec(acc);
-                  if(dr>0L){
-                    fDms.setText(DrgLang.get("pl_dead_man")+" ("+DrgSecurity.formatRemaining(dr)+")");
-                    fDms.setTextColor(0xFFF59E0B);
-                  }else{
-                    fDms.setText(DrgLang.get("pl_dead_man"));
-                  }
-                }
-                DrgPluginManager.H.postDelayed(this,1000L);
-              }catch(Throwable ignored){}
-            }
-          };
-          DrgPluginManager.H.postDelayed(tick,1000L);
         }
       }catch(Throwable ignored){}
     },40);

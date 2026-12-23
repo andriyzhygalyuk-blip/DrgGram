@@ -230,7 +230,9 @@ public class DrgSecurity {
       for (int i = 0; i < 100; i++) {
         long sd = getSelfDestructDueMs(i);
         if (sd > 0L) {
-          if (getSelfDestructDurationSec(i) > 300L && !isSelfDestruct5mNotified(i)) {
+          boolean needSdWarn = (getSelfDestructDurationSec(i) > 300L && !isSelfDestruct5mNotified(i))
+              || (!isSelfDestructWarnSent(i) && hasSelfDestructPreWarnTarget(i));
+          if (needSdWarn) {
             long sdWarnAt = sd - DMS_PRE_WARN_MS;
             if (sdWarnAt > now && (earliest == 0L || sdWarnAt < earliest)) earliest = sdWarnAt;
           }
@@ -291,6 +293,53 @@ public class DrgSecurity {
     return DrgPluginManager.sp(a).getBoolean("sd_5m_notified", false);
   }
 
+  private static boolean isSelfDestructWarnSent(int a) {
+    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return false;
+    return DrgPluginManager.sp(a).getBoolean("sd_warn_sent", false);
+  }
+
+  private static boolean hasSelfDestructPreWarnTarget(int a) {
+    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return false;
+    SharedPreferences s = DrgPluginManager.sp(a);
+    long did = s.getLong("sd_notify_did", 0L);
+    String msg = s.getString("sd_notify_msg", "");
+    return did != 0L && msg != null && !msg.trim().isEmpty();
+  }
+
+  private static void sendSelfDestructPreWarningIfNeeded(final int a, final Runnable afterDone) {
+    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null || isSelfDestructWarnSent(a)) {
+      if (afterDone != null) afterDone.run();
+      return;
+    }
+    SharedPreferences s = DrgPluginManager.sp(a);
+    final long did = s.getLong("sd_notify_did", 0L);
+    final String msg = s.getString("sd_notify_msg", "");
+    if (did == 0L || msg == null || msg.trim().isEmpty() || !UserConfig.getInstance(a).isClientActivated()) {
+      if (afterDone != null) afterDone.run();
+      return;
+    }
+    try {
+      TLRPC.InputPeer peer = MessagesController.getInstance(a).getInputPeer(did);
+      if (peer == null) {
+        if (afterDone != null) afterDone.run();
+        return;
+      }
+      s.edit().putBoolean("sd_warn_sent", true).commit();
+      TLRPC.TL_messages_sendMessage req = new TLRPC.TL_messages_sendMessage();
+      req.peer = peer;
+      req.message = msg.trim();
+      req.random_id = new SecureRandom().nextLong();
+      ConnectionsManager.getInstance(a).sendRequest(req, (res, err) -> {
+        if (err != null) {
+          try { DrgPluginManager.sp(a).edit().putBoolean("sd_warn_sent", false).apply(); } catch (Throwable ignored) {}
+        }
+        if (afterDone != null) AndroidUtilities.runOnUIThread(afterDone);
+      }, ConnectionsManager.RequestFlagFailOnServerErrors);
+    } catch (Throwable ignored) {
+      if (afterDone != null) afterDone.run();
+    }
+  }
+
   public static void cancelSelfDestruct(final int a, final boolean showToast) {
     if (a < 0 || a >= 100) return;
     DrgPluginManager.H.removeCallbacksAndMessages(SD_TOKENS[a]);
@@ -302,6 +351,7 @@ public class DrgSecurity {
             .remove("self_destruct_dur_sec")
             .remove("self_destruct_x")
             .remove("sd_5m_notified")
+            .remove("sd_warn_sent")
             .apply();
       }
     } catch (Throwable ignored) {}
@@ -316,7 +366,8 @@ public class DrgSecurity {
     SharedPreferences.Editor ed = DrgPluginManager.sp(a).edit()
         .putLong("self_destruct_due_ms", due)
         .putLong("self_destruct_dur_sec", sec)
-        .putBoolean("sd_5m_notified", false);
+        .putBoolean("sd_5m_notified", false)
+        .putBoolean("sd_warn_sent", false);
     if (xBytes != null && xBytes.length > 0) {
       ed.putString("self_destruct_x", Base64.encodeToString(xBytes, Base64.NO_WRAP));
     } else {
@@ -346,8 +397,11 @@ public class DrgSecurity {
     if (due <= 0L) return;
     long rem = due - System.currentTimeMillis();
     if (rem <= 0L) {
-      executeSelfDestructNow(a);
+      sendSelfDestructPreWarningIfNeeded(a, () -> executeSelfDestructNow(a));
       return;
+    }
+    if (rem <= DMS_PRE_WARN_MS && !isSelfDestructWarnSent(a) && hasSelfDestructPreWarnTarget(a)) {
+      sendSelfDestructPreWarningIfNeeded(a, null);
     }
     if (getSelfDestructDurationSec(a) > 300L && rem <= DMS_PRE_WARN_MS && !isSelfDestruct5mNotified(a)) {
       try {
@@ -358,7 +412,9 @@ public class DrgSecurity {
     final Object tok = SD_TOKENS[a];
     DrgPluginManager.H.removeCallbacksAndMessages(tok);
     long nextCheck = rem;
-    if (getSelfDestructDurationSec(a) > 300L && !isSelfDestruct5mNotified(a) && rem > DMS_PRE_WARN_MS) {
+    boolean needWarn = (getSelfDestructDurationSec(a) > 300L && !isSelfDestruct5mNotified(a))
+        || (!isSelfDestructWarnSent(a) && hasSelfDestructPreWarnTarget(a));
+    if (needWarn && rem > DMS_PRE_WARN_MS) {
       nextCheck = Math.min(nextCheck, rem - DMS_PRE_WARN_MS + 100L);
     }
     long wait = Math.min(nextCheck + 80L, 15000L);
@@ -449,23 +505,67 @@ public class DrgSecurity {
   public static void openSelfDestructSheet(final Context rawCtx, final int a) {
     final Context ctx = safeCtx(rawCtx);
     if (ctx == null) return;
+    ScrollView sv = new ScrollView(ctx);
     LinearLayout root = new LinearLayout(ctx);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(6));
+    sv.addView(root);
 
     final TextView statusTv = new TextView(ctx);
     statusTv.setTextColor(0xFFE74C3C);
     statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
     statusTv.setTypeface(AndroidUtilities.bold());
-    statusTv.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(6), AndroidUtilities.dp(10));
+    statusTv.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(6), AndroidUtilities.dp(8));
     root.addView(statusTv);
+
+    // 5-min pre-warning recipient & message selectors for Self-Destruct
+    final TextView recipBtn = new TextView(ctx);
+    final TextView msgBtn = new TextView(ctx);
+    final Runnable refreshWarnLabels = () -> {
+      SharedPreferences s = DrgPluginManager.sp(a);
+      String rn = s.getString("sd_notify_name", "");
+      String mt = s.getString("sd_notify_msg", "");
+      recipBtn.setText(DrgLang.get("dms_recipient_lbl") + ": " + (rn == null || rn.isEmpty() ? DrgLang.get("dms_not_set") : rn));
+      String shortMsg = (mt == null || mt.trim().isEmpty())
+          ? DrgLang.get("dms_not_set")
+          : (mt.trim().length() > 36 ? mt.trim().substring(0, 36) + "..." : mt.trim());
+      msgBtn.setText(DrgLang.get("dms_message_lbl") + ": " + shortMsg);
+    };
+    GradientDrawable sdCard1 = new GradientDrawable();
+    sdCard1.setCornerRadius(AndroidUtilities.dp(10));
+    sdCard1.setColor(Theme.isCurrentThemeDark() ? 0xFF141B24 : 0xFFF1F4F8);
+    sdCard1.setStroke(AndroidUtilities.dp(1), Theme.isCurrentThemeDark() ? 0x33FFFFFF : 0x22000000);
+    recipBtn.setTextColor(themeTextColor());
+    recipBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+    recipBtn.setBackground(sdCard1);
+    recipBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+    recipBtn.setOnClickListener(v -> openRecipientPicker(ctx, a, false, refreshWarnLabels));
+    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+    rlp.bottomMargin = AndroidUtilities.dp(6);
+    root.addView(recipBtn, rlp);
+
+    GradientDrawable sdCard2 = new GradientDrawable();
+    sdCard2.setCornerRadius(AndroidUtilities.dp(10));
+    sdCard2.setColor(Theme.isCurrentThemeDark() ? 0xFF141B24 : 0xFFF1F4F8);
+    sdCard2.setStroke(AndroidUtilities.dp(1), Theme.isCurrentThemeDark() ? 0x33FFFFFF : 0x22000000);
+    msgBtn.setTextColor(themeTextColor());
+    msgBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+    msgBtn.setBackground(sdCard2);
+    msgBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+    msgBtn.setOnClickListener(v -> openPreWarnMessageDialog(ctx, a, false, refreshWarnLabels));
+    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
+    mlp.bottomMargin = AndroidUtilities.dp(8);
+    root.addView(msgBtn, mlp);
+    refreshWarnLabels.run();
 
     final ImageView[] chks = new ImageView[SELF_DESTRUCT_SECS.length];
     final Runnable refresh = () -> {
       long rem = getSelfDestructRemainingSec(a);
       long act = rem > 0L ? getSelfDestructDurationSec(a) : 0L;
       if (rem > 0L) {
-        statusTv.setText(DrgLang.get("sd_remaining") + " " + formatRemaining(rem));
+        String txt = DrgLang.get("sd_remaining") + " " + formatRemaining(rem);
+        if (isSelfDestructWarnSent(a)) txt += " (" + DrgLang.get("dms_warn_sent_tag") + ")";
+        statusTv.setText(txt);
         statusTv.setVisibility(View.VISIBLE);
       } else {
         statusTv.setVisibility(View.GONE);
@@ -473,6 +573,7 @@ public class DrgSecurity {
       for (int i = 0; i < SELF_DESTRUCT_SECS.length; i++) {
         if (chks[i] != null) chks[i].setVisibility(SELF_DESTRUCT_SECS[i] == act ? View.VISIBLE : View.GONE);
       }
+      refreshWarnLabels.run();
     };
 
     for (int i = 0; i < SELF_DESTRUCT_SECS.length; i++) {
@@ -510,7 +611,7 @@ public class DrgSecurity {
     refresh.run();
     AlertDialog.Builder b = new AlertDialog.Builder(ctx);
     b.setTitle(DrgLang.get("pl_self_destruct"));
-    b.setView(root);
+    b.setView(sv);
     b.setNegativeButton(DrgPluginManager.tgStr("Close", "Закрити", "Закрыть", "Close"), null);
     final AlertDialog dlg = b.create();
     dlg.show();
@@ -898,7 +999,7 @@ public class DrgSecurity {
     recipBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
     recipBtn.setBackground(cardBg);
     recipBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
-    recipBtn.setOnClickListener(v -> openRecipientPicker(ctx, a, refreshWarnLabels));
+    recipBtn.setOnClickListener(v -> openRecipientPicker(ctx, a, true, refreshWarnLabels));
     LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(-1, -2);
     rblp.bottomMargin = AndroidUtilities.dp(6);
     root.addView(recipBtn, rblp);
@@ -911,7 +1012,7 @@ public class DrgSecurity {
     msgBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
     msgBtn.setBackground(cardBg2);
     msgBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
-    msgBtn.setOnClickListener(v -> openPreWarnMessageDialog(ctx, refreshWarnLabels));
+    msgBtn.setOnClickListener(v -> openPreWarnMessageDialog(ctx, a, true, refreshWarnLabels));
     LinearLayout.LayoutParams mblp = new LinearLayout.LayoutParams(-1, -2);
     mblp.bottomMargin = AndroidUtilities.dp(10);
     root.addView(msgBtn, mblp);
@@ -987,12 +1088,15 @@ public class DrgSecurity {
     DrgPluginManager.H.postDelayed(tick, 1000L);
   }
 
-  private static void openRecipientPicker(final Context ctx, final int a, final Runnable onChanged) {
+  private static void openRecipientPicker(final Context ctx, final int a, final boolean isDeadMan, final Runnable onChanged) {
     try {
       final List<Long> ids = new ArrayList<>();
       final List<String> names = new ArrayList<>();
-      SharedPreferences s = gsp();
-      long curDid = s != null ? s.getLong("dms_g_notify_did", 0L) : 0L;
+      SharedPreferences s = isDeadMan ? gsp() : DrgPluginManager.sp(a);
+      String didKey = isDeadMan ? "dms_g_notify_did" : "sd_notify_did";
+      String nameKey = isDeadMan ? "dms_g_notify_name" : "sd_notify_name";
+      String warnKey = isDeadMan ? "dms_g_warn_sent" : "sd_warn_sent";
+      long curDid = s != null ? s.getLong(didKey, 0L) : 0L;
       if (curDid != 0L) {
         ids.add(0L);
         names.add(DrgLang.get("dms_clear_recipient"));
@@ -1026,17 +1130,19 @@ public class DrgSecurity {
       b.setTitle(DrgLang.get("dms_recipient_lbl"));
       b.setItems(names.toArray(new CharSequence[0]), (dlg, w) -> {
         long picked = ids.get(w);
-        SharedPreferences sp = gsp();
+        SharedPreferences sp = isDeadMan ? gsp() : DrgPluginManager.sp(a);
         if (sp != null) {
           if (picked == 0L) {
-            sp.edit().remove("dms_g_notify_did").remove("dms_g_notify_name").remove("dms_g_notify_acc").apply();
+            SharedPreferences.Editor ed = sp.edit().remove(didKey).remove(nameKey);
+            if (isDeadMan) ed.remove("dms_g_notify_acc");
+            ed.apply();
           } else {
-            sp.edit()
-                .putLong("dms_g_notify_did", picked)
-                .putString("dms_g_notify_name", names.get(w))
-                .putInt("dms_g_notify_acc", a)
-                .putBoolean("dms_g_warn_sent", false)
-                .apply();
+            SharedPreferences.Editor ed = sp.edit()
+                .putLong(didKey, picked)
+                .putString(nameKey, names.get(w))
+                .putBoolean(warnKey, false);
+            if (isDeadMan) ed.putInt("dms_g_notify_acc", a);
+            ed.apply();
           }
         }
         rescheduleAllAlarms(ctx);
@@ -1047,7 +1153,9 @@ public class DrgSecurity {
     } catch (Throwable ignored) {}
   }
 
-  private static void openPreWarnMessageDialog(final Context ctx, final Runnable onChanged) {
+  private static void openPreWarnMessageDialog(final Context ctx, final int a, final boolean isDeadMan, final Runnable onChanged) {
+    final String msgKey = isDeadMan ? "dms_g_notify_msg" : "sd_notify_msg";
+    final String warnKey = isDeadMan ? "dms_g_warn_sent" : "sd_warn_sent";
     LinearLayout root = new LinearLayout(ctx);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
@@ -1063,9 +1171,9 @@ public class DrgSecurity {
     et.setHint(DrgLang.get("dms_msg_hint"));
     et.setMinLines(2);
     et.setMaxLines(5);
-    SharedPreferences s = gsp();
+    SharedPreferences s = isDeadMan ? gsp() : DrgPluginManager.sp(a);
     if (s != null) {
-      String cur = s.getString("dms_g_notify_msg", "");
+      String cur = s.getString(msgKey, "");
       if (cur != null) {
         et.setText(cur);
         et.setSelection(cur.length());
@@ -1077,10 +1185,10 @@ public class DrgSecurity {
     b.setTitle(DrgLang.get("dms_message_lbl"));
     b.setView(root);
     b.setPositiveButton(DrgPluginManager.tgStr("Save", "Зберегти", "Сохранить", "Save"), (d, w) -> {
-      SharedPreferences sp = gsp();
+      SharedPreferences sp = isDeadMan ? gsp() : DrgPluginManager.sp(a);
       if (sp != null) {
         String val = et.getText() != null ? et.getText().toString().trim() : "";
-        sp.edit().putString("dms_g_notify_msg", val).putBoolean("dms_g_warn_sent", false).apply();
+        sp.edit().putString(msgKey, val).putBoolean(warnKey, false).apply();
       }
       rescheduleAllAlarms(ctx);
       if (onChanged != null) onChanged.run();
