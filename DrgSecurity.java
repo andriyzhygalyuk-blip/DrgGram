@@ -75,7 +75,6 @@ public class DrgSecurity {
   private static final Object DMS_GLOBAL_TOKEN = new Object();
   private static final AtomicBoolean DMS_GLOBAL_EXECUTING = new AtomicBoolean(false);
   private static final AtomicBoolean DMS_WARN_SENDING = new AtomicBoolean(false);
-  private static volatile long dmsLastTouchMs = 0L;
 
   static {
     for (int i = 0; i < 100; i++) {
@@ -610,7 +609,6 @@ public class DrgSecurity {
     DrgPluginManager.H.removeCallbacksAndMessages(DMS_GLOBAL_TOKEN);
     DMS_GLOBAL_EXECUTING.set(false);
     DMS_WARN_SENDING.set(false);
-    dmsLastTouchMs = 0L;
     try {
       SharedPreferences s = gsp();
       if (s != null) {
@@ -640,8 +638,6 @@ public class DrgSecurity {
         executeGlobalDeadManNow();
         return;
       }
-      if (now - dmsLastTouchMs < 30000L && (due - now) > 600000L && !isDeadManWarnSent()) return;
-      dmsLastTouchMs = now;
       long newDue = now + durSec * 1000L;
       SharedPreferences s = gsp();
       if (s != null) {
@@ -1182,7 +1178,6 @@ public class DrgSecurity {
           .putBoolean("dms_g_5m_notif_sent", false)
           .apply();
     }
-    dmsLastTouchMs = now;
     scheduleDeadManCheck(0);
     rescheduleAllAlarms(ApplicationLoader.applicationContext);
     DrgPluginManager.notify(DrgLang.get("pl_dead_man"),
