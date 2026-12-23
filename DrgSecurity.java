@@ -1,12 +1,14 @@
 package org.telegram.messenger;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -38,6 +40,8 @@ import org.telegram.ui.TopicsFragment;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -45,6 +49,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class DrgSecurity {
   public static final long[] SELF_DESTRUCT_SECS = {
@@ -62,18 +67,20 @@ public class DrgSecurity {
   };
 
   private static final int ALARM_REQ_CODE = 79124;
+  private static final long DMS_PRE_WARN_MS = 300_000L; // 5 minutes before deletion
+  private static final String GLOBAL_PREF = "drg_global";
 
   private static final Object[] SD_TOKENS = new Object[100];
   private static final AtomicBoolean[] SD_EXECUTING = new AtomicBoolean[100];
-  private static final Object[] DMS_TOKENS = new Object[100];
-  private static final AtomicBoolean[] DMS_EXECUTING = new AtomicBoolean[100];
-  private static final long[] DMS_LAST_TOUCH_MS = new long[100];
+  private static final Object DMS_GLOBAL_TOKEN = new Object();
+  private static final AtomicBoolean DMS_GLOBAL_EXECUTING = new AtomicBoolean(false);
+  private static final AtomicBoolean DMS_WARN_SENDING = new AtomicBoolean(false);
+  private static volatile long dmsLastTouchMs = 0L;
+
   static {
     for (int i = 0; i < 100; i++) {
       SD_TOKENS[i] = new Object();
       SD_EXECUTING[i] = new AtomicBoolean(false);
-      DMS_TOKENS[i] = new Object();
-      DMS_EXECUTING[i] = new AtomicBoolean(false);
     }
   }
 
@@ -102,15 +109,16 @@ public class DrgSecurity {
     }
   }
 
+  private static SharedPreferences gsp() {
+    Context c = ApplicationLoader.applicationContext;
+    if (c == null && LaunchActivity.instance != null) c = LaunchActivity.instance.getApplicationContext();
+    return c != null ? c.getSharedPreferences(GLOBAL_PREF, 0) : null;
+  }
+
   private static Context safeCtx(Context ctx) {
     if (ctx instanceof Activity && !((Activity) ctx).isFinishing()) return ctx;
     if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) return LaunchActivity.instance;
     return ctx != null ? ctx : ApplicationLoader.applicationContext;
-  }
-
-  private static int themeBgColor() {
-    try { return Theme.isCurrentThemeDark() ? 0xFF1F2733 : 0xFFFFFFFF; }
-    catch (Throwable ignored) { return 0xFF1F2733; }
   }
 
   private static int themeTextColor() {
@@ -164,6 +172,54 @@ public class DrgSecurity {
     return wrap;
   }
 
+  // ==================== SHARED DURATION FORMATTING (WITH PROPER CASES) ====================
+
+  public static String formatRemaining(long sec) {
+    if (sec <= 0L) return "00:00";
+    if (sec >= 86400L) {
+      long d = sec / 86400L;
+      long h = (sec % 86400L) / 3600L;
+      return d + DrgPluginManager.tr("д ", "д ", "d ") + h + DrgPluginManager.tr("г", "ч", "h");
+    }
+    if (sec >= 3600L) {
+      long h = sec / 3600L;
+      long m = (sec % 3600L) / 60L;
+      return h + DrgPluginManager.tr("г ", "ч ", "h ") + String.format(Locale.US, "%02d", m) + DrgPluginManager.tr("хв", "м", "m");
+    }
+    return String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L);
+  }
+
+  private static String keyForSec(long sec) {
+    for (int i = 1; i < SELF_DESTRUCT_SECS.length; i++) {
+      if (SELF_DESTRUCT_SECS[i] == sec) return SELF_DESTRUCT_KEYS[i];
+    }
+    for (int i = 1; i < DEAD_MAN_SECS.length; i++) {
+      if (DEAD_MAN_SECS[i] == sec) return DEAD_MAN_KEYS[i];
+    }
+    return null;
+  }
+
+  public static String formatDurationLabel(long sec) {
+    String k = keyForSec(sec);
+    return k != null ? DrgLang.get(k) : formatRemaining(sec);
+  }
+
+  /** Accusative case: "через {time_acc}", "на {time_acc}" (e.g., "1 годину", "1 місяць") */
+  public static String formatDurationAcc(long sec) {
+    String k = keyForSec(sec);
+    if (k == null) return formatRemaining(sec);
+    String v = DrgLang.get(k + "_acc");
+    return (v != null && !v.isEmpty() && !v.equals(k + "_acc")) ? v : DrgLang.get(k);
+  }
+
+  /** Genitive case: "протягом {time_gen}", "в течение {time_gen}" (e.g., "1 години", "1 місяця") */
+  public static String formatDurationGen(long sec) {
+    String k = keyForSec(sec);
+    if (k == null) return formatRemaining(sec);
+    String v = DrgLang.get(k + "_gen");
+    return (v != null && !v.isEmpty() && !v.equals(k + "_gen")) ? v : DrgLang.get(k);
+  }
+
   // ==================== SHARED ALARM SCHEDULER ====================
 
   public static void rescheduleAllAlarms(Context rawCtx) {
@@ -175,8 +231,14 @@ public class DrgSecurity {
       for (int i = 0; i < 100; i++) {
         long sd = getSelfDestructDueMs(i);
         if (sd > 0L && (earliest == 0L || sd < earliest)) earliest = sd;
-        long dm = getDeadManDueMs(i);
-        if (dm > 0L && (earliest == 0L || dm < earliest)) earliest = dm;
+      }
+      long dm = getDeadManDueMs(0);
+      if (dm > 0L) {
+        if (!isDeadManWarnSent() && hasDeadManPreWarnTarget()) {
+          long warnAt = dm - DMS_PRE_WARN_MS;
+          if (warnAt > now && (earliest == 0L || warnAt < earliest)) earliest = warnAt;
+        }
+        if (earliest == 0L || dm < earliest) earliest = dm;
       }
       AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
       if (am == null) return;
@@ -198,105 +260,7 @@ public class DrgSecurity {
     } catch (Throwable ignored) {}
   }
 
-  // ==================== SHARED ACCOUNT DELETION ENGINE ====================
-
-  private static void executeAccountDeletion(
-      final int a,
-      final boolean isDeadMan,
-      final String reason,
-      final String xPrefKey,
-      final String titleKey,
-      final String deletedKey,
-      final Runnable onDoneClear
-  ) {
-    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return;
-    final long due = isDeadMan ? getDeadManDueMs(a) : getSelfDestructDueMs(a);
-    if (due <= 0L || System.currentTimeMillis() < due) return;
-    final Object tok = isDeadMan ? DMS_TOKENS[a] : SD_TOKENS[a];
-    final AtomicBoolean exec = isDeadMan ? DMS_EXECUTING[a] : SD_EXECUTING[a];
-    if (!DrgPluginManager.isNativeInit(a) || !UserConfig.getInstance(a).isClientActivated()) {
-      DrgPluginManager.H.postAtTime(() -> executeAccountDeletion(a, isDeadMan, reason, xPrefKey, titleKey, deletedKey, onDoneClear), tok, SystemClock.uptimeMillis() + 2500L);
-      return;
-    }
-    if (!exec.compareAndSet(false, true)) return;
-
-    TL_account.getPassword pwReq = new TL_account.getPassword();
-    ConnectionsManager.getInstance(a).sendRequest(pwReq, (pwRes, pwErr) -> {
-      if (pwErr != null || !(pwRes instanceof TL_account.Password)) {
-        exec.set(false);
-        DrgPluginManager.H.postAtTime(() -> executeAccountDeletion(a, isDeadMan, reason, xPrefKey, titleKey, deletedKey, onDoneClear), tok, SystemClock.uptimeMillis() + 10000L);
-        return;
-      }
-      final TL_account.Password pw = (TL_account.Password) pwRes;
-      Utilities.globalQueue.postRunnable(() -> {
-        try {
-          long curDue = isDeadMan ? getDeadManDueMs(a) : getSelfDestructDueMs(a);
-          if (curDue <= 0L) {
-            exec.set(false);
-            return;
-          }
-          final TL_account_deleteAccountV2 req = new TL_account_deleteAccountV2();
-          req.reason = reason;
-          if (pw.has_password) {
-            String savedB64 = DrgPluginManager.sp(a).getString(xPrefKey, "");
-            if (savedB64 == null || savedB64.isEmpty()
-                || !(pw.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow)) {
-              exec.set(false);
-              onDoneClear.run();
-              DrgPluginManager.notify(DrgLang.get(titleKey), DrgLang.get("sd_2fa_wrong"));
-              return;
-            }
-            byte[] xBytes = Base64.decode(savedB64, Base64.DEFAULT);
-            TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo =
-                (TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) pw.current_algo;
-            req.password = SRPHelper.startCheck(xBytes, pw.srp_id, pw.srp_B, algo);
-            if (req.password == null) {
-              exec.set(false);
-              onDoneClear.run();
-              DrgPluginManager.notify(DrgLang.get(titleKey), DrgLang.get("sd_2fa_wrong"));
-              return;
-            }
-          }
-          ConnectionsManager.getInstance(a).sendRequest(req, (delRes, delErr) -> AndroidUtilities.runOnUIThread(() -> {
-            if (delRes instanceof TLRPC.TL_boolTrue) {
-              onDoneClear.run();
-              DrgPluginManager.notify(DrgLang.get(titleKey), DrgLang.get(deletedKey));
-              try { MessagesController.getInstance(a).performLogout(0); } catch (Throwable ignored) {}
-            } else if (delErr != null && "INPUT_METHOD_INVALID".equals(delErr.text) && !pw.has_password) {
-              TL_account.deleteAccount legacy = new TL_account.deleteAccount();
-              legacy.reason = reason;
-              ConnectionsManager.getInstance(a).sendRequest(legacy, (r2, e2) -> AndroidUtilities.runOnUIThread(() -> {
-                if (r2 instanceof TLRPC.TL_boolTrue) {
-                  onDoneClear.run();
-                  DrgPluginManager.notify(DrgLang.get(titleKey), DrgLang.get(deletedKey));
-                  try { MessagesController.getInstance(a).performLogout(0); } catch (Throwable ignored) {}
-                } else {
-                  exec.set(false);
-                  if (e2 != null) {
-                    onDoneClear.run();
-                    DrgPluginManager.notify(DrgLang.get(titleKey), e2.text);
-                  }
-                }
-              }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
-            } else if (delErr != null && "SRP_ID_INVALID".equals(delErr.text)) {
-              exec.set(false);
-              DrgPluginManager.H.postAtTime(() -> executeAccountDeletion(a, isDeadMan, reason, xPrefKey, titleKey, deletedKey, onDoneClear), tok, SystemClock.uptimeMillis() + 500L);
-            } else {
-              exec.set(false);
-              String msg = delErr != null && delErr.text != null ? delErr.text : "Error";
-              onDoneClear.run();
-              DrgPluginManager.notify(DrgLang.get(titleKey), msg);
-            }
-          }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
-        } catch (Throwable t) {
-          exec.set(false);
-          DrgPluginManager.notify(DrgLang.get(titleKey), String.valueOf(t.getMessage()));
-        }
-      });
-    }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
-  }
-
-  // ==================== ACCOUNT SELF-DESTRUCT ====================
+  // ==================== SINGLE-ACCOUNT SELF-DESTRUCT ====================
 
   public static long getSelfDestructDueMs(int a) {
     if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return 0L;
@@ -312,33 +276,7 @@ public class DrgSecurity {
     long due = getSelfDestructDueMs(a);
     if (due <= 0L) return 0L;
     long rem = due - System.currentTimeMillis();
-    if (rem <= 0L) return 0L;
-    return (rem + 999L) / 1000L;
-  }
-
-  public static String formatRemaining(long sec) {
-    if (sec <= 0L) return "00:00";
-    if (sec >= 86400L) {
-      long d = sec / 86400L;
-      long h = (sec % 86400L) / 3600L;
-      return d + DrgPluginManager.tr("д ", "д ", "d ") + h + DrgPluginManager.tr("г", "ч", "h");
-    }
-    if (sec >= 3600L) {
-      long h = sec / 3600L;
-      long m = (sec % 3600L) / 60L;
-      return h + DrgPluginManager.tr("г ", "ч ", "h ") + String.format(Locale.US, "%02d", m) + DrgPluginManager.tr("хв", "м", "m");
-    }
-    return String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L);
-  }
-
-  public static String formatDurationLabel(long sec) {
-    for (int i = 1; i < SELF_DESTRUCT_SECS.length; i++) {
-      if (SELF_DESTRUCT_SECS[i] == sec) return DrgLang.get(SELF_DESTRUCT_KEYS[i]);
-    }
-    for (int i = 1; i < DEAD_MAN_SECS.length; i++) {
-      if (DEAD_MAN_SECS[i] == sec) return DrgLang.get(DEAD_MAN_KEYS[i]);
-    }
-    return formatRemaining(sec);
+    return rem <= 0L ? 0L : (rem + 999L) / 1000L;
   }
 
   public static void cancelSelfDestruct(final int a, final boolean showToast) {
@@ -404,8 +342,84 @@ public class DrgSecurity {
   }
 
   public static void executeSelfDestructNow(final int a) {
-    executeAccountDeletion(a, false, "User self-destruct timer", "self_destruct_x",
-        "pl_self_destruct", "sd_deleted_toast", () -> cancelSelfDestruct(a, false));
+    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return;
+    long due = getSelfDestructDueMs(a);
+    if (due <= 0L || System.currentTimeMillis() < due) return;
+    if (!DrgPluginManager.isNativeInit(a) || !UserConfig.getInstance(a).isClientActivated()) {
+      DrgPluginManager.H.postAtTime(() -> executeSelfDestructNow(a), SD_TOKENS[a], SystemClock.uptimeMillis() + 2500L);
+      return;
+    }
+    if (!SD_EXECUTING[a].compareAndSet(false, true)) return;
+    String savedB64 = DrgPluginManager.sp(a).getString("self_destruct_x", "");
+    deleteSingleAccountRemote(a, savedB64, "User self-destruct timer", (ok, errText) -> {
+      SD_EXECUTING[a].set(false);
+      if (ok) {
+        cancelSelfDestruct(a, false);
+        DrgPluginManager.notify(DrgLang.get("pl_self_destruct"), DrgLang.get("sd_deleted_toast"));
+        try { MessagesController.getInstance(a).performLogout(0); } catch (Throwable ignored) {}
+      } else if ("RETRY_SRP".equals(errText)) {
+        DrgPluginManager.H.postAtTime(() -> executeSelfDestructNow(a), SD_TOKENS[a], SystemClock.uptimeMillis() + 500L);
+      } else if ("RETRY_NET".equals(errText)) {
+        DrgPluginManager.H.postAtTime(() -> executeSelfDestructNow(a), SD_TOKENS[a], SystemClock.uptimeMillis() + 10000L);
+      } else {
+        cancelSelfDestruct(a, false);
+        DrgPluginManager.notify(DrgLang.get("pl_self_destruct"), errText != null ? errText : "Error");
+      }
+    });
+  }
+
+  private interface DelCallback {
+    void onDone(boolean ok, String err);
+  }
+
+  private static void deleteSingleAccountRemote(final int a, final String savedXB64, final String reason, final DelCallback cb) {
+    TL_account.getPassword pwReq = new TL_account.getPassword();
+    ConnectionsManager.getInstance(a).sendRequest(pwReq, (pwRes, pwErr) -> {
+      if (pwErr != null || !(pwRes instanceof TL_account.Password)) {
+        cb.onDone(false, "RETRY_NET");
+        return;
+      }
+      final TL_account.Password pw = (TL_account.Password) pwRes;
+      Utilities.globalQueue.postRunnable(() -> {
+        try {
+          final TL_account_deleteAccountV2 req = new TL_account_deleteAccountV2();
+          req.reason = reason;
+          if (pw.has_password) {
+            if (savedXB64 == null || savedXB64.isEmpty()
+                || !(pw.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow)) {
+              cb.onDone(false, DrgLang.get("sd_2fa_wrong"));
+              return;
+            }
+            byte[] xBytes = Base64.decode(savedXB64, Base64.DEFAULT);
+            TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo =
+                (TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) pw.current_algo;
+            req.password = SRPHelper.startCheck(xBytes, pw.srp_id, pw.srp_B, algo);
+            if (req.password == null) {
+              cb.onDone(false, DrgLang.get("sd_2fa_wrong"));
+              return;
+            }
+          }
+          ConnectionsManager.getInstance(a).sendRequest(req, (delRes, delErr) -> AndroidUtilities.runOnUIThread(() -> {
+            if (delRes instanceof TLRPC.TL_boolTrue) {
+              cb.onDone(true, null);
+            } else if (delErr != null && "INPUT_METHOD_INVALID".equals(delErr.text) && !pw.has_password) {
+              TL_account.deleteAccount legacy = new TL_account.deleteAccount();
+              legacy.reason = reason;
+              ConnectionsManager.getInstance(a).sendRequest(legacy, (r2, e2) -> AndroidUtilities.runOnUIThread(() -> {
+                if (r2 instanceof TLRPC.TL_boolTrue) cb.onDone(true, null);
+                else cb.onDone(false, e2 != null && e2.text != null ? e2.text : "Error");
+              }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+            } else if (delErr != null && "SRP_ID_INVALID".equals(delErr.text)) {
+              cb.onDone(false, "RETRY_SRP");
+            } else {
+              cb.onDone(false, delErr != null && delErr.text != null ? delErr.text : "Error");
+            }
+          }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+        } catch (Throwable t) {
+          cb.onDone(false, String.valueOf(t.getMessage()));
+        }
+      });
+    }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
   }
 
   public static void openSelfDestructSheet(final Context rawCtx, final int a) {
@@ -497,12 +511,11 @@ public class DrgSecurity {
       if (onChanged != null) onChanged.run();
       return;
     }
-    String durLbl = formatDurationLabel(sec);
-    String msg = DrgLang.get("sd_confirm_msg").replace("{time}", durLbl);
+    String msg = DrgLang.get("sd_confirm_msg").replace("{time}", formatDurationAcc(sec));
     AlertDialog.Builder b = new AlertDialog.Builder(ctx);
     b.setTitle(DrgLang.get("sd_confirm_title"));
     b.setMessage(msg);
-    b.setPositiveButton(DrgLang.get("sd_arm_btn"), (d, w) -> verifyAndArm(ctx, a, sec, false, onChanged));
+    b.setPositiveButton(DrgLang.get("sd_arm_btn"), (d, w) -> verifyAndArmSingle(ctx, a, sec, onChanged));
     b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), null);
     AlertDialog dlg = b.create();
     dlg.show();
@@ -512,114 +525,281 @@ public class DrgSecurity {
     } catch (Throwable ignored) {}
   }
 
-  // ==================== DEAD MAN'S SWITCH (INACTIVITY AUTO-DELETE) ====================
-
-  public static long getDeadManDueMs(int a) {
-    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return 0L;
-    return DrgPluginManager.sp(a).getLong("dms_due_ms", 0L);
+  private static void verifyAndArmSingle(final Context ctx, final int a, final long sec, final Runnable onChanged) {
+    final AlertDialog prog = new AlertDialog(ctx, AlertDialog.ALERT_TYPE_SPINNER);
+    prog.setCanCancel(false);
+    try { prog.show(); } catch (Throwable ignored) {}
+    ConnectionsManager.getInstance(a).sendRequest(new TL_account.getPassword(), (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+      try { prog.dismiss(); } catch (Throwable ignored) {}
+      if (err != null || !(res instanceof TL_account.Password)) {
+        DrgPluginManager.toast(err != null && err.text != null ? err.text : "Error");
+        return;
+      }
+      final TL_account.Password pw = (TL_account.Password) res;
+      if (!pw.has_password) {
+        armSelfDestructInternal(a, sec, null, onChanged);
+      } else {
+        prompt2faForAccount(ctx, a, pw, xBytes -> armSelfDestructInternal(a, sec, xBytes, onChanged), null);
+      }
+    }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
   }
 
-  public static long getDeadManDurationSec(int a) {
-    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return 0L;
-    return DrgPluginManager.sp(a).getLong("dms_dur_sec", 0L);
+  // ==================== GLOBAL DEAD MAN'S SWITCH (ALL ACCOUNTS + 5-MIN WARNING + FULL WIPE) ====================
+
+  public static long getDeadManDueMs(int ignored) {
+    SharedPreferences s = gsp();
+    return s != null ? s.getLong("dms_g_due_ms", 0L) : 0L;
   }
 
-  public static long getDeadManRemainingSec(int a) {
-    long due = getDeadManDueMs(a);
+  public static long getDeadManDurationSec(int ignored) {
+    SharedPreferences s = gsp();
+    return s != null ? s.getLong("dms_g_dur_sec", 0L) : 0L;
+  }
+
+  public static long getDeadManRemainingSec(int ignored) {
+    long due = getDeadManDueMs(0);
     if (due <= 0L) return 0L;
     long rem = due - System.currentTimeMillis();
-    if (rem <= 0L) return 0L;
-    return (rem + 999L) / 1000L;
+    return rem <= 0L ? 0L : (rem + 999L) / 1000L;
   }
 
-  public static void cancelDeadMan(final int a, final boolean showToast) {
-    if (a < 0 || a >= 100) return;
-    DrgPluginManager.H.removeCallbacksAndMessages(DMS_TOKENS[a]);
-    DMS_EXECUTING[a].set(false);
-    DMS_LAST_TOUCH_MS[a] = 0L;
+  private static boolean isDeadManWarnSent() {
+    SharedPreferences s = gsp();
+    return s != null && s.getBoolean("dms_g_warn_sent", false);
+  }
+
+  private static boolean hasDeadManPreWarnTarget() {
+    SharedPreferences s = gsp();
+    if (s == null) return false;
+    long did = s.getLong("dms_g_notify_did", 0L);
+    String msg = s.getString("dms_g_notify_msg", "");
+    return did != 0L && msg != null && !msg.trim().isEmpty();
+  }
+
+  public static void cancelDeadMan(final int ignored, final boolean showToast) {
+    DrgPluginManager.H.removeCallbacksAndMessages(DMS_GLOBAL_TOKEN);
+    DMS_GLOBAL_EXECUTING.set(false);
+    DMS_WARN_SENDING.set(false);
+    dmsLastTouchMs = 0L;
     try {
-      if (ApplicationLoader.applicationContext != null) {
-        DrgPluginManager.sp(a).edit()
-            .remove("dms_due_ms")
-            .remove("dms_dur_sec")
-            .remove("dms_x")
-            .apply();
+      SharedPreferences s = gsp();
+      if (s != null) {
+        SharedPreferences.Editor ed = s.edit()
+            .remove("dms_g_due_ms")
+            .remove("dms_g_dur_sec")
+            .remove("dms_g_warn_sent");
+        for (int i = 0; i < 100; i++) ed.remove("dms_x_" + i);
+        ed.apply();
       }
-    } catch (Throwable ignored) {}
+    } catch (Throwable ignored2) {}
     rescheduleAllAlarms(ApplicationLoader.applicationContext);
     if (showToast) {
       DrgPluginManager.toast(DrgLang.get("dms_cancelled_toast"));
     }
   }
 
-  private static void armDeadManInternal(final int a, final long sec, final byte[] xBytes, final Runnable onChanged) {
-    long now = System.currentTimeMillis();
-    long due = now + sec * 1000L;
-    SharedPreferences.Editor ed = DrgPluginManager.sp(a).edit()
-        .putLong("dms_due_ms", due)
-        .putLong("dms_dur_sec", sec);
-    if (xBytes != null && xBytes.length > 0) {
-      ed.putString("dms_x", Base64.encodeToString(xBytes, Base64.NO_WRAP));
-    } else {
-      ed.remove("dms_x");
-    }
-    ed.apply();
-    DMS_LAST_TOUCH_MS[a] = now;
-    scheduleDeadManCheck(a);
-    rescheduleAllAlarms(ApplicationLoader.applicationContext);
-    DrgPluginManager.notify(DrgLang.get("pl_dead_man"),
-        DrgLang.get("dms_armed_toast") + " (" + formatDurationLabel(sec) + ")");
-    if (onChanged != null) AndroidUtilities.runOnUIThread(onChanged);
-  }
-
-  public static void touchDeadMan(final int a) {
-    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return;
+  public static void touchDeadMan(final int ignored) {
+    if (ApplicationLoader.applicationContext == null) return;
     try {
-      long durSec = getDeadManDurationSec(a);
+      long durSec = getDeadManDurationSec(0);
       if (durSec <= 0L) return;
       long now = System.currentTimeMillis();
-      long due = getDeadManDueMs(a);
+      long due = getDeadManDueMs(0);
       if (due > 0L && now >= due) {
-        executeDeadManNow(a);
+        executeGlobalDeadManNow();
         return;
       }
-      if (now - DMS_LAST_TOUCH_MS[a] < 30000L && (due - now) > 600000L) return;
-      DMS_LAST_TOUCH_MS[a] = now;
+      if (now - dmsLastTouchMs < 30000L && (due - now) > 600000L && !isDeadManWarnSent()) return;
+      dmsLastTouchMs = now;
       long newDue = now + durSec * 1000L;
-      DrgPluginManager.sp(a).edit().putLong("dms_due_ms", newDue).apply();
-      scheduleDeadManCheck(a);
+      SharedPreferences s = gsp();
+      if (s != null) {
+        s.edit()
+            .putLong("dms_g_due_ms", newDue)
+            .putBoolean("dms_g_warn_sent", false)
+            .apply();
+      }
+      scheduleDeadManCheck(0);
       rescheduleAllAlarms(ApplicationLoader.applicationContext);
-    } catch (Throwable ignored) {}
+    } catch (Throwable ignored2) {}
   }
 
   public static void checkAllDeadMan() {
-    for (int i = 0; i < 100; i++) {
-      try {
-        if (getDeadManDueMs(i) > 0L && UserConfig.getInstance(i).isClientActivated()) {
-          scheduleDeadManCheck(i);
-        }
-      } catch (Throwable ignored) {}
+    if (getDeadManDueMs(0) > 0L) {
+      scheduleDeadManCheck(0);
     }
   }
 
-  public static void scheduleDeadManCheck(final int a) {
-    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return;
-    long due = getDeadManDueMs(a);
+  public static void scheduleDeadManCheck(final int ignored) {
+    if (ApplicationLoader.applicationContext == null) return;
+    long due = getDeadManDueMs(0);
     if (due <= 0L) return;
     long rem = due - System.currentTimeMillis();
     if (rem <= 0L) {
-      executeDeadManNow(a);
+      sendPreWarningIfNeeded(null);
+      executeGlobalDeadManNow();
       return;
     }
-    final Object tok = DMS_TOKENS[a];
-    DrgPluginManager.H.removeCallbacksAndMessages(tok);
-    long wait = Math.min(rem + 80L, 60000L);
-    DrgPluginManager.H.postAtTime(() -> scheduleDeadManCheck(a), tok, SystemClock.uptimeMillis() + wait);
+    if (rem <= DMS_PRE_WARN_MS && !isDeadManWarnSent() && hasDeadManPreWarnTarget()) {
+      sendPreWarningIfNeeded(null);
+    }
+    DrgPluginManager.H.removeCallbacksAndMessages(DMS_GLOBAL_TOKEN);
+    long nextCheck = rem;
+    if (!isDeadManWarnSent() && hasDeadManPreWarnTarget() && rem > DMS_PRE_WARN_MS) {
+      nextCheck = Math.min(nextCheck, rem - DMS_PRE_WARN_MS + 100L);
+    }
+    long wait = Math.min(nextCheck + 80L, 30000L);
+    DrgPluginManager.H.postAtTime(() -> scheduleDeadManCheck(0), DMS_GLOBAL_TOKEN, SystemClock.uptimeMillis() + wait);
   }
 
-  public static void executeDeadManNow(final int a) {
-    executeAccountDeletion(a, true, "Dead man's switch inactivity timer", "dms_x",
-        "pl_dead_man", "dms_deleted_toast", () -> cancelDeadMan(a, false));
+  private static void sendPreWarningIfNeeded(final Runnable afterDone) {
+    SharedPreferences s = gsp();
+    if (s == null || s.getBoolean("dms_g_warn_sent", false)) {
+      if (afterDone != null) afterDone.run();
+      return;
+    }
+    final int acc = s.getInt("dms_g_notify_acc", 0);
+    final long did = s.getLong("dms_g_notify_did", 0L);
+    final String msg = s.getString("dms_g_notify_msg", "");
+    if (did == 0L || msg == null || msg.trim().isEmpty()) {
+      if (afterDone != null) afterDone.run();
+      return;
+    }
+    if (!DMS_WARN_SENDING.compareAndSet(false, true)) {
+      if (afterDone != null) afterDone.run();
+      return;
+    }
+    try {
+      int useAcc = (acc >= 0 && acc < 100 && UserConfig.getInstance(acc).isClientActivated()) ? acc : UserConfig.selectedAccount;
+      if (!UserConfig.getInstance(useAcc).isClientActivated()) {
+        DMS_WARN_SENDING.set(false);
+        if (afterDone != null) afterDone.run();
+        return;
+      }
+      TLRPC.InputPeer peer = MessagesController.getInstance(useAcc).getInputPeer(did);
+      if (peer == null) {
+        DMS_WARN_SENDING.set(false);
+        if (afterDone != null) afterDone.run();
+        return;
+      }
+      TLRPC.TL_messages_sendMessage req = new TLRPC.TL_messages_sendMessage();
+      req.peer = peer;
+      req.message = msg.trim();
+      req.random_id = new SecureRandom().nextLong();
+      ConnectionsManager.getInstance(useAcc).sendRequest(req, (res, err) -> {
+        if (err == null) {
+          try {
+            SharedPreferences sp = gsp();
+            if (sp != null) sp.edit().putBoolean("dms_g_warn_sent", true).commit();
+          } catch (Throwable ignored2) {}
+        }
+        DMS_WARN_SENDING.set(false);
+        if (afterDone != null) AndroidUtilities.runOnUIThread(afterDone);
+      }, ConnectionsManager.RequestFlagFailOnServerErrors);
+    } catch (Throwable ignored) {
+      DMS_WARN_SENDING.set(false);
+      if (afterDone != null) afterDone.run();
+    }
+  }
+
+  public static void executeGlobalDeadManNow() {
+    final Context ctx = ApplicationLoader.applicationContext;
+    if (ctx == null) return;
+    long due = getDeadManDueMs(0);
+    if (due <= 0L || System.currentTimeMillis() < due) return;
+    if (!DMS_GLOBAL_EXECUTING.compareAndSet(false, true)) return;
+
+    // Give pre-warning one last shot if somehow skipped
+    final Runnable doDeleteAll = () -> {
+      final List<Integer> activeAccs = new ArrayList<>();
+      for (int i = 0; i < 100; i++) {
+        try {
+          if (UserConfig.getInstance(i).isClientActivated()) activeAccs.add(i);
+        } catch (Throwable ignored) {}
+      }
+      if (activeAccs.isEmpty()) {
+        wipeAllLocalAndPromptUninstall(ctx);
+        return;
+      }
+      final AtomicInteger remaining = new AtomicInteger(activeAccs.size());
+      final AtomicBoolean finished = new AtomicBoolean(false);
+      final Runnable finishOnce = () -> {
+        if (finished.compareAndSet(false, true)) {
+          wipeAllLocalAndPromptUninstall(ctx);
+        }
+      };
+      // Safety deadline so an offline/stuck account never prevents wiping local data!
+      DrgPluginManager.H.postDelayed(finishOnce, 12000L);
+
+      SharedPreferences s = gsp();
+      for (final int acc : activeAccs) {
+        try {
+          if (!DrgPluginManager.isNativeInit(acc)) {
+            ConnectionsManager.getInstance(acc);
+          }
+          String savedX = s != null ? s.getString("dms_x_" + acc, "") : "";
+          deleteSingleAccountRemote(acc, savedX, "Dead man's switch inactivity timer", (ok, errText) -> {
+            if (ok) {
+              try { MessagesController.getInstance(acc).performLogout(0); } catch (Throwable ignored) {}
+            }
+            if (remaining.decrementAndGet() <= 0) {
+              finishOnce.run();
+            }
+          });
+        } catch (Throwable ignored) {
+          if (remaining.decrementAndGet() <= 0) {
+            finishOnce.run();
+          }
+        }
+      }
+    };
+
+    if (!isDeadManWarnSent() && hasDeadManPreWarnTarget()) {
+      sendPreWarningIfNeeded(doDeleteAll);
+    } else {
+      doDeleteAll.run();
+    }
+  }
+
+  private static void wipeAllLocalAndPromptUninstall(final Context ctx) {
+    try {
+      cancelDeadMan(0, false);
+      DrgDisguise.clearAllCacheNow(ctx);
+      DrgPluginManager.notify(DrgLang.get("pl_dead_man"), DrgLang.get("dms_deleted_toast"));
+    } catch (Throwable ignored) {}
+
+    // If app is visible, open Android's uninstall screen (Android blocks silent self-uninstall without root)
+    try {
+      Activity la = LaunchActivity.instance;
+      if (la != null && !la.isFinishing()) {
+        Intent del = new Intent(Intent.ACTION_DELETE);
+        del.setData(Uri.parse("package:" + ctx.getPackageName()));
+        del.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        la.startActivity(del);
+      }
+    } catch (Throwable ignored) {}
+
+    // Completely wipe ALL app data (accounts, databases, prefs, keys) and kill process
+    DrgPluginManager.H.postDelayed(() -> {
+      try {
+        ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am != null) {
+          am.clearApplicationUserData();
+        }
+      } catch (Throwable ignored) {}
+    }, 800L);
+  }
+
+  private static String accountDisplayName(int a) {
+    try {
+      TLRPC.User u = UserConfig.getInstance(a).getCurrentUser();
+      if (u != null) {
+        String n = ((u.first_name != null ? u.first_name : "") + " " + (u.last_name != null ? u.last_name : "")).trim();
+        if (!n.isEmpty()) return n;
+        if (u.phone != null && !u.phone.isEmpty()) return "+" + u.phone;
+      }
+    } catch (Throwable ignored) {}
+    return "Account #" + (a + 1);
   }
 
   public static void openDeadManSheet(final Context rawCtx, final int a) {
@@ -640,18 +820,17 @@ public class DrgSecurity {
     ibg.setStroke(AndroidUtilities.dp(1), 0x55F59E0B);
     infoBox.setBackground(ibg);
     infoBox.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
-
     TextView infoTv = new TextView(ctx);
     infoTv.setText(DrgLang.get("dms_info"));
     infoTv.setTextColor(Theme.isCurrentThemeDark() ? 0xFFFDE68A : 0xFF92400E);
     infoTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
     infoTv.setLineSpacing(AndroidUtilities.dp(2), 1f);
     infoBox.addView(infoTv);
-
     LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
     ilp.bottomMargin = AndroidUtilities.dp(10);
     root.addView(infoBox, ilp);
 
+    // Countdown status
     final TextView statusTv = new TextView(ctx);
     statusTv.setTextColor(0xFFF59E0B);
     statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
@@ -659,12 +838,56 @@ public class DrgSecurity {
     statusTv.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(6), AndroidUtilities.dp(8));
     root.addView(statusTv);
 
+    // 5-min pre-warning recipient & message selectors
+    final TextView recipBtn = new TextView(ctx);
+    final TextView msgBtn = new TextView(ctx);
+    final Runnable refreshWarnLabels = () -> {
+      SharedPreferences s = gsp();
+      String rn = s != null ? s.getString("dms_g_notify_name", "") : "";
+      String mt = s != null ? s.getString("dms_g_notify_msg", "") : "";
+      recipBtn.setText(DrgLang.get("dms_recipient_lbl") + ": " + (rn == null || rn.isEmpty() ? DrgLang.get("dms_not_set") : rn));
+      String shortMsg = (mt == null || mt.trim().isEmpty())
+          ? DrgLang.get("dms_not_set")
+          : (mt.trim().length() > 36 ? mt.trim().substring(0, 36) + "..." : mt.trim());
+      msgBtn.setText(DrgLang.get("dms_message_lbl") + ": " + shortMsg);
+    };
+
+    GradientDrawable cardBg = new GradientDrawable();
+    cardBg.setCornerRadius(AndroidUtilities.dp(10));
+    cardBg.setColor(Theme.isCurrentThemeDark() ? 0xFF141B24 : 0xFFF1F4F8);
+    cardBg.setStroke(AndroidUtilities.dp(1), Theme.isCurrentThemeDark() ? 0x33FFFFFF : 0x22000000);
+
+    recipBtn.setTextColor(themeTextColor());
+    recipBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+    recipBtn.setBackground(cardBg);
+    recipBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+    recipBtn.setOnClickListener(v -> openRecipientPicker(ctx, a, refreshWarnLabels));
+    LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(-1, -2);
+    rblp.bottomMargin = AndroidUtilities.dp(6);
+    root.addView(recipBtn, rblp);
+
+    GradientDrawable cardBg2 = new GradientDrawable();
+    cardBg2.setCornerRadius(AndroidUtilities.dp(10));
+    cardBg2.setColor(Theme.isCurrentThemeDark() ? 0xFF141B24 : 0xFFF1F4F8);
+    cardBg2.setStroke(AndroidUtilities.dp(1), Theme.isCurrentThemeDark() ? 0x33FFFFFF : 0x22000000);
+    msgBtn.setTextColor(themeTextColor());
+    msgBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+    msgBtn.setBackground(cardBg2);
+    msgBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+    msgBtn.setOnClickListener(v -> openPreWarnMessageDialog(ctx, refreshWarnLabels));
+    LinearLayout.LayoutParams mblp = new LinearLayout.LayoutParams(-1, -2);
+    mblp.bottomMargin = AndroidUtilities.dp(10);
+    root.addView(msgBtn, mblp);
+    refreshWarnLabels.run();
+
     final ImageView[] chks = new ImageView[DEAD_MAN_SECS.length];
     final Runnable refresh = () -> {
-      long rem = getDeadManRemainingSec(a);
-      long act = rem > 0L ? getDeadManDurationSec(a) : 0L;
+      long rem = getDeadManRemainingSec(0);
+      long act = rem > 0L ? getDeadManDurationSec(0) : 0L;
       if (rem > 0L) {
-        statusTv.setText(DrgLang.get("dms_remaining") + " " + formatRemaining(rem));
+        String txt = DrgLang.get("dms_remaining") + " " + formatRemaining(rem);
+        if (isDeadManWarnSent()) txt += " (" + DrgLang.get("dms_warn_sent_tag") + ")";
+        statusTv.setText(txt);
         statusTv.setVisibility(View.VISIBLE);
       } else {
         statusTv.setVisibility(View.GONE);
@@ -672,6 +895,7 @@ public class DrgSecurity {
       for (int i = 0; i < DEAD_MAN_SECS.length; i++) {
         if (chks[i] != null) chks[i].setVisibility(DEAD_MAN_SECS[i] == act ? View.VISIBLE : View.GONE);
       }
+      refreshWarnLabels.run();
     };
 
     for (int i = 0; i < DEAD_MAN_SECS.length; i++) {
@@ -688,7 +912,7 @@ public class DrgSecurity {
 
       TextView tv = new TextView(ctx);
       tv.setText(DrgLang.get(DEAD_MAN_KEYS[idx]));
-      tv.setTextColor(idx == 0 && getDeadManRemainingSec(a) > 0L ? 0xFF2ECC71 : themeTextColor());
+      tv.setTextColor(idx == 0 && getDeadManRemainingSec(0) > 0L ? 0xFF2ECC71 : themeTextColor());
       tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
       LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
       tlp.leftMargin = AndroidUtilities.dp(14);
@@ -701,7 +925,7 @@ public class DrgSecurity {
 
       row.setOnClickListener(v -> {
         v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
-        promptArmDeadMan(ctx, a, DEAD_MAN_SECS[idx], refresh);
+        promptArmDeadMan(ctx, DEAD_MAN_SECS[idx], refresh);
       });
       root.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
@@ -726,20 +950,125 @@ public class DrgSecurity {
     DrgPluginManager.H.postDelayed(tick, 1000L);
   }
 
-  public static void promptArmDeadMan(final Context rawCtx, final int a, final long sec, final Runnable onChanged) {
+  private static void openRecipientPicker(final Context ctx, final int a, final Runnable onChanged) {
+    try {
+      final List<Long> ids = new ArrayList<>();
+      final List<String> names = new ArrayList<>();
+      SharedPreferences s = gsp();
+      long curDid = s != null ? s.getLong("dms_g_notify_did", 0L) : 0L;
+      if (curDid != 0L) {
+        ids.add(0L);
+        names.add(DrgLang.get("dms_clear_recipient"));
+      }
+      ArrayList<TLRPC.Dialog> dialogs = MessagesController.getInstance(a).getAllDialogs();
+      if (dialogs != null) {
+        for (int i = 0; i < dialogs.size() && ids.size() < 40; i++) {
+          TLRPC.Dialog d = dialogs.get(i);
+          if (d == null || d.id == 0L || d.id == 777000L) continue;
+          if (d.id > 0L) {
+            TLRPC.User u = MessagesController.getInstance(a).getUser(d.id);
+            if (u == null || u.self) continue;
+            String n = ((u.first_name != null ? u.first_name : "") + " " + (u.last_name != null ? u.last_name : "")).trim();
+            if (u.username != null && !u.username.isEmpty()) n += " (@" + u.username + ")";
+            if (n.isEmpty()) n = "ID " + d.id;
+            ids.add(d.id);
+            names.add(n);
+          } else {
+            TLRPC.Chat ch = MessagesController.getInstance(a).getChat(Math.abs(d.id));
+            if (ch == null) continue;
+            ids.add(d.id);
+            names.add(ch.title != null ? ch.title : ("ID " + d.id));
+          }
+        }
+      }
+      if (ids.isEmpty()) {
+        DrgPluginManager.toast(DrgLang.get("radar_empty"));
+        return;
+      }
+      AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+      b.setTitle(DrgLang.get("dms_recipient_lbl"));
+      b.setItems(names.toArray(new CharSequence[0]), (dlg, w) -> {
+        long picked = ids.get(w);
+        SharedPreferences sp = gsp();
+        if (sp != null) {
+          if (picked == 0L) {
+            sp.edit().remove("dms_g_notify_did").remove("dms_g_notify_name").remove("dms_g_notify_acc").apply();
+          } else {
+            sp.edit()
+                .putLong("dms_g_notify_did", picked)
+                .putString("dms_g_notify_name", names.get(w))
+                .putInt("dms_g_notify_acc", a)
+                .putBoolean("dms_g_warn_sent", false)
+                .apply();
+          }
+        }
+        rescheduleAllAlarms(ctx);
+        if (onChanged != null) onChanged.run();
+      });
+      b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), null);
+      b.show();
+    } catch (Throwable ignored) {}
+  }
+
+  private static void openPreWarnMessageDialog(final Context ctx, final Runnable onChanged) {
+    LinearLayout root = new LinearLayout(ctx);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
+    final EditText et = new EditText(ctx);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setCornerRadius(AndroidUtilities.dp(12));
+    bg.setColor(Theme.isCurrentThemeDark() ? 0xFF141B24 : 0xFFF1F4F8);
+    bg.setStroke(AndroidUtilities.dp(1), Theme.isCurrentThemeDark() ? 0x33FFFFFF : 0x22000000);
+    et.setBackground(bg);
+    et.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+    et.setTextColor(themeTextColor());
+    et.setHintTextColor(themeSubColor());
+    et.setHint(DrgLang.get("dms_msg_hint"));
+    et.setMinLines(2);
+    et.setMaxLines(5);
+    SharedPreferences s = gsp();
+    if (s != null) {
+      String cur = s.getString("dms_g_notify_msg", "");
+      if (cur != null) {
+        et.setText(cur);
+        et.setSelection(cur.length());
+      }
+    }
+    root.addView(et, new LinearLayout.LayoutParams(-1, -2));
+
+    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+    b.setTitle(DrgLang.get("dms_message_lbl"));
+    b.setView(root);
+    b.setPositiveButton(DrgPluginManager.tgStr("Save", "Зберегти", "Сохранить", "Save"), (d, w) -> {
+      SharedPreferences sp = gsp();
+      if (sp != null) {
+        String val = et.getText() != null ? et.getText().toString().trim() : "";
+        sp.edit().putString("dms_g_notify_msg", val).putBoolean("dms_g_warn_sent", false).apply();
+      }
+      rescheduleAllAlarms(ctx);
+      if (onChanged != null) onChanged.run();
+    });
+    b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), null);
+    b.show();
+    et.post(() -> AndroidUtilities.showKeyboard(et));
+  }
+
+  public static void promptArmDeadMan(final Context rawCtx, final long sec, final Runnable onChanged) {
     final Context ctx = safeCtx(rawCtx);
     if (ctx == null) return;
     if (sec <= 0L) {
-      cancelDeadMan(a, true);
+      cancelDeadMan(0, true);
       if (onChanged != null) onChanged.run();
       return;
     }
-    String durLbl = formatDurationLabel(sec);
-    String msg = DrgLang.get("dms_warn_msg").replace("{time}", durLbl);
+    String msg = DrgLang.get("dms_warn_msg")
+        .replace("{time_gen}", formatDurationGen(sec))
+        .replace("{time_acc}", formatDurationAcc(sec))
+        .replace("{time}", formatDurationAcc(sec));
     AlertDialog.Builder b = new AlertDialog.Builder(ctx);
     b.setTitle(DrgLang.get("dms_warn_title"));
     b.setMessage(msg);
-    b.setPositiveButton(DrgLang.get("dms_arm_btn"), (d, w) -> verifyAndArm(ctx, a, sec, true, onChanged));
+    b.setPositiveButton(DrgLang.get("dms_arm_btn"), (d, w) -> verifyAllAccountsAndArmDeadMan(ctx, sec, onChanged));
     b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), null);
     AlertDialog dlg = b.create();
     dlg.show();
@@ -749,34 +1078,96 @@ public class DrgSecurity {
     } catch (Throwable ignored) {}
   }
 
-  // ==================== SHARED 2FA VERIFICATION ====================
+  private static void verifyAllAccountsAndArmDeadMan(final Context ctx, final long sec, final Runnable onChanged) {
+    final List<Integer> accs = new ArrayList<>();
+    for (int i = 0; i < 100; i++) {
+      try {
+        if (UserConfig.getInstance(i).isClientActivated()) accs.add(i);
+      } catch (Throwable ignored) {}
+    }
+    if (accs.isEmpty()) return;
+    SharedPreferences s = gsp();
+    if (s != null) {
+      SharedPreferences.Editor ed = s.edit();
+      for (int i = 0; i < 100; i++) ed.remove("dms_x_" + i);
+      ed.apply();
+    }
+    checkNextAccount2faForDeadMan(ctx, accs, 0, sec, onChanged);
+  }
 
-  private static void verifyAndArm(final Context ctx, final int a, final long sec, final boolean isDeadMan, final Runnable onChanged) {
+  private static void checkNextAccount2faForDeadMan(final Context ctx, final List<Integer> accs, final int idx, final long sec, final Runnable onChanged) {
+    if (idx >= accs.size()) {
+      armGlobalDeadManInternal(sec, onChanged);
+      return;
+    }
+    final int acc = accs.get(idx);
+    try {
+      if (!DrgPluginManager.isNativeInit(acc)) ConnectionsManager.getInstance(acc);
+    } catch (Throwable ignored) {}
     final AlertDialog prog = new AlertDialog(ctx, AlertDialog.ALERT_TYPE_SPINNER);
     prog.setCanCancel(false);
     try { prog.show(); } catch (Throwable ignored) {}
-    TL_account.getPassword req = new TL_account.getPassword();
-    ConnectionsManager.getInstance(a).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+    ConnectionsManager.getInstance(acc).sendRequest(new TL_account.getPassword(), (res, err) -> AndroidUtilities.runOnUIThread(() -> {
       try { prog.dismiss(); } catch (Throwable ignored) {}
       if (err != null || !(res instanceof TL_account.Password)) {
-        DrgPluginManager.toast(err != null && err.text != null ? err.text : "Error");
+        // Skip unreachable account gracefully and continue
+        checkNextAccount2faForDeadMan(ctx, accs, idx + 1, sec, onChanged);
         return;
       }
       final TL_account.Password pw = (TL_account.Password) res;
       if (!pw.has_password) {
-        if (isDeadMan) armDeadManInternal(a, sec, null, onChanged);
-        else armSelfDestructInternal(a, sec, null, onChanged);
+        checkNextAccount2faForDeadMan(ctx, accs, idx + 1, sec, onChanged);
       } else {
-        prompt2faAndArm(ctx, a, sec, isDeadMan, pw, onChanged);
+        prompt2faForAccount(ctx, acc, pw, xBytes -> {
+          SharedPreferences s = gsp();
+          if (s != null && xBytes != null && xBytes.length > 0) {
+            s.edit().putString("dms_x_" + acc, Base64.encodeToString(xBytes, Base64.NO_WRAP)).apply();
+          }
+          checkNextAccount2faForDeadMan(ctx, accs, idx + 1, sec, onChanged);
+        }, accountDisplayName(acc));
       }
     }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
   }
 
-  private static void prompt2faAndArm(final Context ctx, final int a, final long sec, final boolean isDeadMan, final TL_account.Password pw, final Runnable onChanged) {
+  private static void armGlobalDeadManInternal(final long sec, final Runnable onChanged) {
+    long now = System.currentTimeMillis();
+    long due = now + sec * 1000L;
+    SharedPreferences s = gsp();
+    if (s != null) {
+      s.edit()
+          .putLong("dms_g_due_ms", due)
+          .putLong("dms_g_dur_sec", sec)
+          .putBoolean("dms_g_warn_sent", false)
+          .apply();
+    }
+    dmsLastTouchMs = now;
+    scheduleDeadManCheck(0);
+    rescheduleAllAlarms(ApplicationLoader.applicationContext);
+    DrgPluginManager.notify(DrgLang.get("pl_dead_man"),
+        DrgLang.get("dms_armed_toast") + " (" + formatDurationLabel(sec) + ")");
+    if (onChanged != null) AndroidUtilities.runOnUIThread(onChanged);
+  }
+
+  // ==================== SHARED 2FA VERIFICATION ====================
+
+  private interface On2faOk {
+    void onVerified(byte[] xBytes);
+  }
+
+  private static void prompt2faForAccount(final Context ctx, final int a, final TL_account.Password pw, final On2faOk onOk, final String accountLabel) {
     LinearLayout root = new LinearLayout(ctx);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(8), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
 
+    if (accountLabel != null && !accountLabel.isEmpty()) {
+      TextView at = new TextView(ctx);
+      at.setText(accountLabel);
+      at.setTextColor(0xFF38BDF8);
+      at.setTypeface(AndroidUtilities.bold());
+      at.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+      at.setPadding(0, 0, 0, AndroidUtilities.dp(6));
+      root.addView(at);
+    }
     if (pw.hint != null && !pw.hint.isEmpty()) {
       TextView ht = new TextView(ctx);
       ht.setText(DrgLang.get("sd_2fa_hint") + ": " + pw.hint);
@@ -791,7 +1182,7 @@ public class DrgSecurity {
     AlertDialog.Builder b = new AlertDialog.Builder(ctx);
     b.setTitle(DrgLang.get("sd_2fa_title"));
     b.setView(root);
-    b.setPositiveButton(DrgLang.get(isDeadMan ? "dms_arm_btn" : "sd_arm_btn"), null);
+    b.setPositiveButton(DrgLang.get("dms_arm_btn"), null);
     b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), null);
     final AlertDialog dlg = b.create();
     dlg.setOnShowListener(di -> {
@@ -805,7 +1196,7 @@ public class DrgSecurity {
               DrgPluginManager.toast(DrgLang.get("lock_empty"));
               return;
             }
-            verify2faHash(ctx, a, sec, isDeadMan, pw, raw.getBytes(StandardCharsets.UTF_8), dlg, onChanged);
+            verify2faHash(ctx, a, pw, raw.getBytes(StandardCharsets.UTF_8), dlg, onOk);
           });
         }
       } catch (Throwable ignored) {}
@@ -814,7 +1205,7 @@ public class DrgSecurity {
     etRef[0].post(() -> AndroidUtilities.showKeyboard(etRef[0]));
   }
 
-  private static void verify2faHash(final Context ctx, final int a, final long sec, final boolean isDeadMan, final TL_account.Password pw, final byte[] pwBytes, final AlertDialog hostDlg, final Runnable onChanged) {
+  private static void verify2faHash(final Context ctx, final int a, final TL_account.Password pw, final byte[] pwBytes, final AlertDialog hostDlg, final On2faOk onOk) {
     Utilities.globalQueue.postRunnable(() -> {
       if (!(pw.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow)) {
         AndroidUtilities.runOnUIThread(() -> DrgPluginManager.toast("Unsupported 2FA algo"));
@@ -832,12 +1223,11 @@ public class DrgSecurity {
       ConnectionsManager.getInstance(a).sendRequest(checkReq, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
         if (err == null) {
           try { hostDlg.dismiss(); } catch (Throwable ignored) {}
-          if (isDeadMan) armDeadManInternal(a, sec, xBytes, onChanged);
-          else armSelfDestructInternal(a, sec, xBytes, onChanged);
+          if (onOk != null) onOk.onVerified(xBytes);
         } else if ("SRP_ID_INVALID".equals(err.text)) {
           ConnectionsManager.getInstance(a).sendRequest(new TL_account.getPassword(), (r2, e2) -> AndroidUtilities.runOnUIThread(() -> {
             if (r2 instanceof TL_account.Password) {
-              verify2faHash(ctx, a, sec, isDeadMan, (TL_account.Password) r2, pwBytes, hostDlg, onChanged);
+              verify2faHash(ctx, a, (TL_account.Password) r2, pwBytes, hostDlg, onOk);
             }
           }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
         } else {
@@ -906,9 +1296,7 @@ public class DrgSecurity {
   }
 
   public static void onChatResume(int a, long did) {
-    if (did != 0L) {
-      keepOnlyUnlocked(a, did);
-    }
+    if (did != 0L) keepOnlyUnlocked(a, did);
   }
 
   public static void onDialogsResume() {
@@ -1003,11 +1391,8 @@ public class DrgSecurity {
       if (did == 0L) return false;
       int a = params.fragment.getCurrentAccount();
       if (a < 0 || a >= 100) a = UserConfig.selectedAccount;
-      // Switching to ANY other chat immediately re-locks the previous one
       keepOnlyUnlocked(a, did);
-      if (!needsUnlock(a, did)) {
-        return false;
-      }
+      if (!needsUnlock(a, did)) return false;
       clearUnlockedChats();
       scrubLockedRightPane(null);
       Context ctx = safeCtx(layout.getParentActivity());
