@@ -541,6 +541,7 @@ public class DrgApkCloner {
       if (s == null) return null;
       if (s.equals(oldPkg)) return newPkg;
       if (s.startsWith(oldPkg + ".")) return newPkg + s.substring(oldPkg.length());
+      if ("android.app.shortcuts".equals(s)) return "drg.no.shortcuts";
       if ("DrgGram".equals(s) || "DrgGram Beta".equals(s) || "Calculator".equals(s)) return customName;
       return s;
     });

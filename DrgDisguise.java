@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -148,7 +149,22 @@ public class DrgDisguise {
       if (!j.optBoolean("notif_allowed", false)) {
         cancelAllNotificationsNow(c);
       }
+      if (Build.VERSION.SDK_INT >= 25) {
+        try {
+          ShortcutManager sm = c.getSystemService(ShortcutManager.class);
+          if (sm != null) sm.removeAllDynamicShortcuts();
+        } catch (Throwable ignored) {}
+      }
     } catch (Throwable ignored) {}
+  }
+
+  public static boolean isGateLocked() {
+    ensureCloneSeedLoaded(null);
+    try {
+      return isEnabled() && !sessionUnlocked;
+    } catch (Throwable ignored) {
+      return false;
+    }
   }
 
   private static byte[] readAssetBytes(Context ctx, String assetName) {
@@ -977,6 +993,13 @@ public class DrgDisguise {
     clearRow.addView(ctv, new LinearLayout.LayoutParams(0, -2, 1f));
     final Switch swClear = new Switch(ctx);
     swClear.setChecked(true);
+    try {
+      if (Build.VERSION.SDK_INT >= 23) {
+        int[][] states = new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}};
+        swClear.setThumbTintList(new ColorStateList(states, new int[]{0xFF2ECC71, 0xFFB0B8C4}));
+        swClear.setTrackTintList(new ColorStateList(states, new int[]{0x662ECC71, 0x44888888}));
+      }
+    } catch (Throwable ignored) {}
     clearRow.addView(swClear);
     root.addView(clearRow);
 
@@ -1344,6 +1367,7 @@ public class DrgDisguise {
               sessionUnlocked = true;
               hideGate(la);
               DrgSecurity.touchDeadMan(UserConfig.selectedAccount);
+              DrgPluginManager.onLaunchResume(la);
               return;
             }
             if (!prev[0].isEmpty() && !op[0].isEmpty() && !cur[0].isEmpty()) {

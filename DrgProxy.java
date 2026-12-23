@@ -1442,7 +1442,7 @@ public class DrgProxy {
     String cached=countryCache.get(addr);
     if(cached!=null){tv.setText(cached);return;}
     new Thread(()->{
-      String cName="—";
+      String cName="-";
       try{
         String ip=addr.trim();
         try{InetAddress ia=InetAddress.getByName(ip);if(ia!=null&&ia.getHostAddress()!=null)ip=ia.getHostAddress();}catch(Throwable ignored){}
@@ -1468,7 +1468,7 @@ public class DrgProxy {
         }
       }catch(Throwable ignored){}
       final String fc=cName;
-      if(!"—".equals(fc))countryCache.put(addr,fc);
+      if(!"-".equals(fc))countryCache.put(addr,fc);
       DrgPluginManager.H.post(()->{try{tv.setText(fc);}catch(Throwable ignored){}});
     }).start();}
 }
