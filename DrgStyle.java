@@ -471,6 +471,156 @@ public class DrgStyle {
       glow.setFocusable(false);
       glow.setVisibility(dark ? View.VISIBLE : View.GONE);
       fl.addView(glow, 0, new FrameLayout.LayoutParams(-1, targetH, Gravity.TOP));
+      attachHeaderTimerPills(fl);
+    } catch (Throwable ignored) {}
+  }
+
+  private static String compactTimer(long sec) {
+    if (sec <= 0L) return "00:00";
+    if (sec >= 86400L) {
+      long d = sec / 86400L;
+      long h = (sec % 86400L) / 3600L;
+      return d + DrgPluginManager.tr("д", "д", "d") + (h > 0L ? (h + DrgPluginManager.tr("г", "ч", "h")) : "");
+    }
+    if (sec >= 3600L) {
+      long h = sec / 3600L;
+      long m = (sec % 3600L) / 60L;
+      return h + DrgPluginManager.tr("г", "ч", "h") + String.format(java.util.Locale.US, "%02d", m);
+    }
+    return String.format(java.util.Locale.US, "%02d:%02d", sec / 60L, sec % 60L);
+  }
+
+  private static LinearLayout makeTimerPill(final android.content.Context ctx, final int iconId, final int accentCol, final int textDark, final int textLight, final android.widget.TextView[] outTv) {
+    LinearLayout pill = new LinearLayout(ctx);
+    pill.setOrientation(LinearLayout.HORIZONTAL);
+    pill.setGravity(Gravity.CENTER_VERTICAL);
+    pill.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(7), AndroidUtilities.dp(2));
+    android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+    bg.setCornerRadius(AndroidUtilities.dp(11));
+    bg.setColor((accentCol & 0x00FFFFFF) | 0x26000000);
+    bg.setStroke(AndroidUtilities.dp(1.2f), (accentCol & 0x00FFFFFF) | 0xCC000000);
+    pill.setBackground(bg);
+
+    android.widget.ImageView iv = new android.widget.ImageView(ctx);
+    iv.setImageDrawable(DrgIcons.makeSvg(iconId, accentCol));
+    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+    ilp.rightMargin = AndroidUtilities.dp(3);
+    pill.addView(iv, ilp);
+
+    TextView tv = new TextView(ctx);
+    tv.setTextColor(Theme.isCurrentThemeDark() ? textDark : textLight);
+    tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+    tv.setTypeface(AndroidUtilities.bold());
+    tv.setSingleLine(true);
+    try { tv.setFontFeatureSettings("tnum"); } catch (Throwable ignored) {}
+    pill.addView(tv, new LinearLayout.LayoutParams(-2, -2));
+    outTv[0] = tv;
+    return pill;
+  }
+
+  private static void attachHeaderTimerPills(final FrameLayout fl) {
+    try {
+      View existing = fl.findViewWithTag("drg_timer_pills");
+      if (existing != null) {
+        existing.bringToFront();
+        if (existing.getTag(0x7F000012) instanceof Runnable) {
+          ((Runnable) existing.getTag(0x7F000012)).run();
+        }
+        return;
+      }
+      final android.content.Context ctx = fl.getContext();
+      final LinearLayout bar = new LinearLayout(ctx);
+      bar.setTag("drg_timer_pills");
+      bar.setOrientation(LinearLayout.HORIZONTAL);
+      bar.setGravity(Gravity.CENTER_VERTICAL);
+
+      final TextView[] sdTv = new TextView[1];
+      final TextView[] dmTv = new TextView[1];
+      final LinearLayout sdPill = makeTimerPill(ctx, DrgIcons.SELF_DESTRUCT, 0xFFE74C3C, 0xFFFF7B6B, 0xFFC0392B, sdTv);
+      final LinearLayout dmPill = makeTimerPill(ctx, DrgIcons.DEAD_MAN, 0xFFF59E0B, 0xFFFBBF24, 0xFFB45309, dmTv);
+
+      sdPill.setOnClickListener(v -> DrgSecurity.openSelfDestructSheet(ctx, org.telegram.messenger.UserConfig.selectedAccount));
+      dmPill.setOnClickListener(v -> DrgSecurity.openDeadManSheet(ctx, org.telegram.messenger.UserConfig.selectedAccount));
+
+      LinearLayout.LayoutParams sdlp = new LinearLayout.LayoutParams(-2, AndroidUtilities.dp(22));
+      LinearLayout.LayoutParams dmlp = new LinearLayout.LayoutParams(-2, AndroidUtilities.dp(22));
+      dmlp.leftMargin = AndroidUtilities.dp(4);
+      bar.addView(sdPill, sdlp);
+      bar.addView(dmPill, dmlp);
+
+      int pillH = AndroidUtilities.dp(22);
+      int abH = AndroidUtilities.dp(56);
+      int topMargin = AndroidUtilities.statusBarHeight + (abH - pillH) / 2;
+      FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, pillH, Gravity.TOP | Gravity.END);
+      blp.topMargin = topMargin;
+      blp.rightMargin = AndroidUtilities.dp(48);
+      fl.addView(bar, blp);
+
+      final Runnable[] tickRef = new Runnable[1];
+      final Runnable refresh = () -> {
+        try {
+          if (DrgDisguise.isGateLocked()) {
+            bar.setVisibility(View.GONE);
+            return;
+          }
+          int acc = org.telegram.messenger.UserConfig.selectedAccount;
+          long sr = DrgSecurity.getSelfDestructRemainingSec(acc);
+          long dr = DrgSecurity.getDeadManRemainingSec(acc);
+          boolean both = sr > 0L && dr > 0L;
+          if (sr > 0L) {
+            sdTv[0].setText(compactTimer(sr));
+            sdTv[0].setTextSize(TypedValue.COMPLEX_UNIT_DIP, both ? 9.5f : 10.5f);
+            sdPill.setPadding(AndroidUtilities.dp(both ? 4.5f : 6f), AndroidUtilities.dp(1.5f), AndroidUtilities.dp(both ? 5.5f : 7f), AndroidUtilities.dp(1.5f));
+            sdPill.setVisibility(View.VISIBLE);
+          } else {
+            sdPill.setVisibility(View.GONE);
+          }
+          if (dr > 0L) {
+            dmTv[0].setText(compactTimer(dr));
+            dmTv[0].setTextSize(TypedValue.COMPLEX_UNIT_DIP, both ? 9.5f : 10.5f);
+            dmPill.setPadding(AndroidUtilities.dp(both ? 4.5f : 6f), AndroidUtilities.dp(1.5f), AndroidUtilities.dp(both ? 5.5f : 7f), AndroidUtilities.dp(1.5f));
+            dmPill.setVisibility(View.VISIBLE);
+          } else {
+            dmPill.setVisibility(View.GONE);
+          }
+          boolean any = sr > 0L || dr > 0L;
+          bar.setVisibility(any ? View.VISIBLE : View.GONE);
+          if (any) {
+            // Re-align vertically with actual ActionBar height when measured
+            int actualTop = AndroidUtilities.statusBarHeight + (AndroidUtilities.dp(56) - pillH) / 2;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bar.getLayoutParams();
+            if (lp != null && lp.topMargin != actualTop) {
+              lp.topMargin = actualTop;
+              bar.setLayoutParams(lp);
+            }
+            bar.bringToFront();
+          }
+        } catch (Throwable ignored) {}
+      };
+      bar.setTag(0x7F000012, refresh);
+
+      final Runnable tick = new Runnable() {
+        @Override public void run() {
+          try {
+            if (!bar.isAttachedToWindow()) return;
+            refresh.run();
+            DrgPluginManager.H.postDelayed(this, 1000L);
+          } catch (Throwable ignored) {}
+        }
+      };
+      tickRef[0] = tick;
+      bar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View v) {
+          DrgPluginManager.H.removeCallbacks(tick);
+          refresh.run();
+          DrgPluginManager.H.postDelayed(tick, 1000L);
+        }
+        @Override public void onViewDetachedFromWindow(View v) {
+          DrgPluginManager.H.removeCallbacks(tick);
+        }
+      });
+      refresh.run();
+      DrgPluginManager.H.postDelayed(tick, 1000L);
     } catch (Throwable ignored) {}
   }
 

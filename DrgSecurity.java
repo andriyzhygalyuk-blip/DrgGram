@@ -230,11 +230,19 @@ public class DrgSecurity {
       long earliest = 0L;
       for (int i = 0; i < 100; i++) {
         long sd = getSelfDestructDueMs(i);
-        if (sd > 0L && (earliest == 0L || sd < earliest)) earliest = sd;
+        if (sd > 0L) {
+          if (getSelfDestructDurationSec(i) > 300L && !isSelfDestruct5mNotified(i)) {
+            long sdWarnAt = sd - DMS_PRE_WARN_MS;
+            if (sdWarnAt > now && (earliest == 0L || sdWarnAt < earliest)) earliest = sdWarnAt;
+          }
+          if (earliest == 0L || sd < earliest) earliest = sd;
+        }
       }
       long dm = getDeadManDueMs(0);
       if (dm > 0L) {
-        if (!isDeadManWarnSent() && hasDeadManPreWarnTarget()) {
+        boolean needDmWarn = (!isDeadManWarnSent() && hasDeadManPreWarnTarget())
+            || (getDeadManDurationSec(0) > 300L && !isDeadMan5mNotified());
+        if (needDmWarn) {
           long warnAt = dm - DMS_PRE_WARN_MS;
           if (warnAt > now && (earliest == 0L || warnAt < earliest)) earliest = warnAt;
         }
@@ -279,6 +287,11 @@ public class DrgSecurity {
     return rem <= 0L ? 0L : (rem + 999L) / 1000L;
   }
 
+  private static boolean isSelfDestruct5mNotified(int a) {
+    if (a < 0 || a >= 100 || ApplicationLoader.applicationContext == null) return false;
+    return DrgPluginManager.sp(a).getBoolean("sd_5m_notified", false);
+  }
+
   public static void cancelSelfDestruct(final int a, final boolean showToast) {
     if (a < 0 || a >= 100) return;
     DrgPluginManager.H.removeCallbacksAndMessages(SD_TOKENS[a]);
@@ -289,6 +302,7 @@ public class DrgSecurity {
             .remove("self_destruct_due_ms")
             .remove("self_destruct_dur_sec")
             .remove("self_destruct_x")
+            .remove("sd_5m_notified")
             .apply();
       }
     } catch (Throwable ignored) {}
@@ -302,7 +316,8 @@ public class DrgSecurity {
     long due = System.currentTimeMillis() + sec * 1000L;
     SharedPreferences.Editor ed = DrgPluginManager.sp(a).edit()
         .putLong("self_destruct_due_ms", due)
-        .putLong("self_destruct_dur_sec", sec);
+        .putLong("self_destruct_dur_sec", sec)
+        .putBoolean("sd_5m_notified", false);
     if (xBytes != null && xBytes.length > 0) {
       ed.putString("self_destruct_x", Base64.encodeToString(xBytes, Base64.NO_WRAP));
     } else {
@@ -335,9 +350,19 @@ public class DrgSecurity {
       executeSelfDestructNow(a);
       return;
     }
+    if (getSelfDestructDurationSec(a) > 300L && rem <= DMS_PRE_WARN_MS && !isSelfDestruct5mNotified(a)) {
+      try {
+        DrgPluginManager.sp(a).edit().putBoolean("sd_5m_notified", true).apply();
+        DrgPluginManager.notify(DrgLang.get("pl_self_destruct"), DrgLang.get("sd_5m_notif"));
+      } catch (Throwable ignored) {}
+    }
     final Object tok = SD_TOKENS[a];
     DrgPluginManager.H.removeCallbacksAndMessages(tok);
-    long wait = Math.min(rem + 80L, 15000L);
+    long nextCheck = rem;
+    if (getSelfDestructDurationSec(a) > 300L && !isSelfDestruct5mNotified(a) && rem > DMS_PRE_WARN_MS) {
+      nextCheck = Math.min(nextCheck, rem - DMS_PRE_WARN_MS + 100L);
+    }
+    long wait = Math.min(nextCheck + 80L, 15000L);
     DrgPluginManager.H.postAtTime(() -> scheduleSelfDestructCheck(a), tok, SystemClock.uptimeMillis() + wait);
   }
 
@@ -568,6 +593,11 @@ public class DrgSecurity {
     return s != null && s.getBoolean("dms_g_warn_sent", false);
   }
 
+  private static boolean isDeadMan5mNotified() {
+    SharedPreferences s = gsp();
+    return s != null && s.getBoolean("dms_g_5m_notif_sent", false);
+  }
+
   private static boolean hasDeadManPreWarnTarget() {
     SharedPreferences s = gsp();
     if (s == null) return false;
@@ -587,7 +617,8 @@ public class DrgSecurity {
         SharedPreferences.Editor ed = s.edit()
             .remove("dms_g_due_ms")
             .remove("dms_g_dur_sec")
-            .remove("dms_g_warn_sent");
+            .remove("dms_g_warn_sent")
+            .remove("dms_g_5m_notif_sent");
         for (int i = 0; i < 100; i++) ed.remove("dms_x_" + i);
         ed.apply();
       }
@@ -617,6 +648,7 @@ public class DrgSecurity {
         s.edit()
             .putLong("dms_g_due_ms", newDue)
             .putBoolean("dms_g_warn_sent", false)
+            .putBoolean("dms_g_5m_notif_sent", false)
             .apply();
       }
       scheduleDeadManCheck(0);
@@ -643,9 +675,18 @@ public class DrgSecurity {
     if (rem <= DMS_PRE_WARN_MS && !isDeadManWarnSent() && hasDeadManPreWarnTarget()) {
       sendPreWarningIfNeeded(null);
     }
+    if (getDeadManDurationSec(0) > 300L && rem <= DMS_PRE_WARN_MS && !isDeadMan5mNotified()) {
+      try {
+        SharedPreferences s = gsp();
+        if (s != null) s.edit().putBoolean("dms_g_5m_notif_sent", true).apply();
+        DrgPluginManager.notify(DrgLang.get("pl_dead_man"), DrgLang.get("dms_5m_notif"));
+      } catch (Throwable ignored2) {}
+    }
     DrgPluginManager.H.removeCallbacksAndMessages(DMS_GLOBAL_TOKEN);
     long nextCheck = rem;
-    if (!isDeadManWarnSent() && hasDeadManPreWarnTarget() && rem > DMS_PRE_WARN_MS) {
+    boolean needWarn = (!isDeadManWarnSent() && hasDeadManPreWarnTarget())
+        || (getDeadManDurationSec(0) > 300L && !isDeadMan5mNotified());
+    if (needWarn && rem > DMS_PRE_WARN_MS) {
       nextCheck = Math.min(nextCheck, rem - DMS_PRE_WARN_MS + 100L);
     }
     long wait = Math.min(nextCheck + 80L, 30000L);
@@ -1138,6 +1179,7 @@ public class DrgSecurity {
           .putLong("dms_g_due_ms", due)
           .putLong("dms_g_dur_sec", sec)
           .putBoolean("dms_g_warn_sent", false)
+          .putBoolean("dms_g_5m_notif_sent", false)
           .apply();
     }
     dmsLastTouchMs = now;
