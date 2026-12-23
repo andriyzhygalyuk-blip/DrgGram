@@ -138,6 +138,7 @@ public class DrgApkCloner {
     final int edgeColor = computeDominantEdgeColor(userBmp);
     final byte[] adaptiveFgPng = userBmp != null ? makeAdaptiveForegroundPng(userBmp, 432) : null;
     final byte[] solidBgPng = makeSolidColorPng(edgeColor, 432);
+    final byte[] blankSplashPng = makeTransparentPng(16);
 
     try (ZipFile zf = new ZipFile(inputApk)) {
       ZipEntry manifestEntry = zf.getEntry("AndroidManifest.xml");
@@ -163,9 +164,18 @@ public class DrgApkCloner {
       Set<String> iconPngTargets = new HashSet<>();
       Set<String> adaptiveFgTargets = new HashSet<>();
       Set<String> adaptiveBgTargets = new HashSet<>();
+      Set<String> splashPngTargets = new HashSet<>();
       byte[] newArsc = rawArsc;
       if (rawArsc != null) {
         Map<Integer, List<String>> resIdToPaths = resolveResourcePaths(rawArsc, axmlInfo.iconResIds);
+        // Resolve drg_splash_round even when shrinkResources obfuscates filenames!
+        Set<Integer> splashIds = resolveResIdsByKeyName(rawArsc, "drg_splash_round");
+        if (!splashIds.isEmpty()) {
+          Map<Integer, List<String>> spMap = resolveResourcePaths(rawArsc, splashIds);
+          for (List<String> ps : spMap.values()) {
+            for (String p : ps) if (isImagePath(p)) splashPngTargets.add(p);
+          }
+        }
         Set<Integer> childFgIds = new HashSet<>();
         Set<Integer> childBgIds = new HashSet<>();
         for (List<String> paths : resIdToPaths.values()) {
@@ -203,7 +213,9 @@ public class DrgApkCloner {
         String n = e.getName();
         if (!isImagePath(n)) continue;
         String base = n.toLowerCase(Locale.US);
-        if (base.contains("drg_ic_") || base.contains("drg_calc_ic") || base.contains("ic_launcher")) {
+        if (base.contains("drg_splash_round") || base.contains("tg_splash")) {
+          splashPngTargets.add(n);
+        } else if (base.contains("drg_ic_") || base.contains("drg_calc_ic") || base.contains("ic_launcher")) {
           iconPngTargets.add(n);
         } else if (base.contains("drg_fg_") || base.contains("foreground_sa")) {
           adaptiveFgTargets.add(n);
@@ -215,6 +227,7 @@ public class DrgApkCloner {
       // Avoid double-targeting same path
       iconPngTargets.removeAll(adaptiveFgTargets);
       iconPngTargets.removeAll(adaptiveBgTargets);
+      iconPngTargets.removeAll(splashPngTargets);
 
       // 4. Prepare embedded clone seed JSON
       JSONObject seed = new JSONObject();
@@ -259,6 +272,8 @@ public class DrgApkCloner {
             overrideBytes = newArsc;
             forceStored = true;
             align = 4;
+          } else if (splashPngTargets.contains(name)) {
+            overrideBytes = blankSplashPng;
           } else if (userBmp != null && adaptiveFgTargets.contains(name)) {
             overrideBytes = adaptiveFgPng;
           } else if (userBmp != null && adaptiveBgTargets.contains(name)) {
@@ -429,6 +444,14 @@ public class DrgApkCloner {
     return bos.toByteArray();
   }
 
+  private static byte[] makeTransparentPng(int size) {
+    Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+    out.eraseColor(0x00000000);
+    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+    out.compress(Bitmap.CompressFormat.PNG, 100, bos);
+    return bos.toByteArray();
+  }
+
   private static byte[] renderIconMatchingSize(Bitmap userBmp, byte[] origImg) {
     int tw = 192, th = 192;
     try {
@@ -578,6 +601,81 @@ public class DrgApkCloner {
     bos.write(newPool);
     bos.write(arsc, poolPos + oldPoolSize, arsc.length - (poolPos + oldPoolSize));
     return bos.toByteArray();
+  }
+
+  private static Set<Integer> resolveResIdsByKeyName(byte[] arsc, String targetKeyName) {
+    Set<Integer> ids = new HashSet<>();
+    if (arsc == null || targetKeyName == null || targetKeyName.isEmpty()) return ids;
+    ByteBuffer bb = ByteBuffer.wrap(arsc).order(ByteOrder.LITTLE_ENDIAN);
+    int tableHdrSize = bb.getShort(2) & 0xFFFF;
+    int pos = tableHdrSize;
+    while (pos + 8 <= arsc.length) {
+      int type = bb.getShort(pos) & 0xFFFF;
+      int hdrSize = bb.getShort(pos + 2) & 0xFFFF;
+      int chunkSize = bb.getInt(pos + 4);
+      if (chunkSize <= 0 || pos + chunkSize > arsc.length) break;
+      if (type == 0x0200 && pos + 280 <= arsc.length) {
+        int pkgId = bb.getInt(pos + 8);
+        int keyStringsOff = bb.getInt(pos + 276);
+        String[] keyStrings = (keyStringsOff > 0 && pos + keyStringsOff + 8 <= pos + chunkSize)
+            ? readStringPoolStrings(arsc, pos + keyStringsOff)
+            : new String[0];
+        Set<Integer> keyIdxs = new HashSet<>();
+        for (int i = 0; i < keyStrings.length; i++) {
+          if (targetKeyName.equals(keyStrings[i])) keyIdxs.add(i);
+        }
+        if (!keyIdxs.isEmpty()) {
+          int subPos = pos + hdrSize;
+          int pkgEnd = pos + chunkSize;
+          while (subPos + 8 <= pkgEnd) {
+            int st = bb.getShort(subPos) & 0xFFFF;
+            int sh = bb.getShort(subPos + 2) & 0xFFFF;
+            int sc = bb.getInt(subPos + 4);
+            if (sc <= 0 || subPos + sc > pkgEnd) break;
+            if (st == 0x0201 && subPos + 20 <= pkgEnd) {
+              int typeId = bb.get(subPos + 8) & 0xFF;
+              int flags = bb.get(subPos + 9) & 0xFF;
+              int entryCount = bb.getInt(subPos + 12);
+              int entriesStart = bb.getInt(subPos + 16);
+              boolean isSparse = (flags & 0x01) != 0;
+              boolean isOffset16 = (flags & 0x02) != 0;
+              int offsetsPos = subPos + sh;
+              int entriesBase = subPos + entriesStart;
+              for (int i = 0; i < entryCount; i++) {
+                int entryIdx, off;
+                if (isSparse) {
+                  if (offsetsPos + (i + 1) * 4 > subPos + sc) break;
+                  entryIdx = bb.getShort(offsetsPos + i * 4) & 0xFFFF;
+                  off = (bb.getShort(offsetsPos + i * 4 + 2) & 0xFFFF) * 4;
+                } else {
+                  entryIdx = i;
+                  if (isOffset16) {
+                    if (offsetsPos + (i + 1) * 2 > subPos + sc) break;
+                    int raw16 = bb.getShort(offsetsPos + i * 2) & 0xFFFF;
+                    if (raw16 == 0xFFFF) continue;
+                    off = raw16 * 4;
+                  } else {
+                    if (offsetsPos + (i + 1) * 4 > subPos + sc) break;
+                    off = bb.getInt(offsetsPos + i * 4);
+                    if (off == -1) continue;
+                  }
+                }
+                int ep = entriesBase + off;
+                if (ep + 8 <= subPos + sc) {
+                  int keyIdx = bb.getInt(ep + 4);
+                  if (keyIdxs.contains(keyIdx)) {
+                    ids.add((pkgId << 24) | (typeId << 16) | entryIdx);
+                  }
+                }
+              }
+            }
+            subPos += sc;
+          }
+        }
+      }
+      pos += chunkSize;
+    }
+    return ids;
   }
 
   private static Map<Integer, List<String>> resolveResourcePaths(byte[] arsc, Set<Integer> targetIds) {

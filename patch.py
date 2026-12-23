@@ -105,7 +105,28 @@ def make_full_ic(ar, sz=(192, 192)):
   ImageDraw.Draw(full_ic).rounded_rectangle([16, 16, 416, 416], radius=96, fill=(10, 10, 12, 255))
   full_ic.paste(ar, (0, 0), ar)
   return full_ic.resize(sz, Image.LANCZOS)
-if 1 in arrows: make_full_ic(arrows[1], (432, 432)).save(os.path.join(res_xx, "drg_intro_clean.png"))
+if 1 in arrows:
+  make_full_ic(arrows[1], (432, 432)).save(os.path.join(res_xx, "drg_intro_clean.png"))
+  # Round splash icon for Android 12+ system splash screen (replaces blue Telegram plane)
+  sp_sz = 288
+  sp_im = Image.new("RGBA", (sp_sz, sp_sz), (0, 0, 0, 0))
+  sp_d = ImageDraw.Draw(sp_im)
+  sp_d.ellipse([18, 18, sp_sz - 18, sp_sz - 18], fill=(10, 10, 14, 255), outline=(56, 189, 248, 95), width=4)
+  sp_ar = arrows[1].resize((int(sp_sz * 0.62), int(sp_sz * 0.62)), Image.LANCZOS)
+  sp_off = (sp_sz - sp_ar.width) // 2
+  sp_im.paste(sp_ar, (sp_off, sp_off), sp_ar)
+  for _sd in [res_xx, "TMessagesProj_AppStandalone/src/main/res/drawable-xxhdpi"]:
+    os.makedirs(_sd, exist_ok=True)
+    sp_im.save(os.path.join(_sd, "drg_splash_round.png"))
+for _st in ["TMessagesProj/src/main/res/values-v31/styles.xml", "TMessagesProj/src/main/res/values-night/styles.xml"]:
+  if os.path.exists(_st):
+    with open(_st, "r", encoding="utf-8") as _sf: _sc = _sf.read()
+    _sc2 = _sc.replace("@drawable/tg_splash_320", "@drawable/drg_splash_round")
+    if "values-night" in _st:
+      _sc2 = _sc2.replace('<item name="android:windowSplashScreenBackground">#1f2732</item>', '<item name="android:windowSplashScreenBackground">#0a0a0e</item>')
+    if _sc2 != _sc:
+      with open(_st, "w", encoding="utf-8") as _sf: _sf.write(_sc2)
+      print("[DrgSplash] Patched", _st)
 
 fg_names = {1:"icon_foreground_sa.png",2:"icon_2_foreground_sa.png",3:"icon_3_foreground_sa.png",4:"icon_4_foreground_sa.png",5:"icon_5_foreground_sa.png",6:"icon_6_foreground_sa.png"}
 for idx in range(1, 7):
@@ -622,7 +643,7 @@ patch("ui/SettingsActivity.java", r"(return\s+fragmentView\s*;)", r"org.telegram
 patch("ui/SettingsActivity.java", r"(public\s+void\s+onResume\s*\(\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L);", 0)
 patch("ui/SettingsActivity.java", r"(public\s+void\s+onBecomeFullyVisible\s*\(\s*\)\s*\{)", r"\1 org.telegram.messenger.DrgStyle.attachProfileBadge(fragmentView, currentAccount, 0L);", 0)
 patch("ui/LaunchActivity.java", r"(super\.onCreate\s*\([^)]*\)\s*;)", r'\1 org.telegram.messenger.DrgDisguise.ensureCloneSeedLoaded(this); if (org.telegram.messenger.DrgCrash.checkAndShowOnLaunch(this)) { finish(); return; } org.telegram.messenger.DrgCrash.stage("launch_onCreate"); org.telegram.messenger.DrgAccessGuard.checkOfflineNow(this);', 1)
-patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onResume\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("launch_onResume"); org.telegram.messenger.DrgDisguise.onActivityResume(this); org.telegram.messenger.DrgPluginManager.onLaunchResume(this); org.telegram.messenger.DrgPluginManager.H.postDelayed(() -> org.telegram.messenger.DrgTdata.syncImportedUserIfNeeded(org.telegram.messenger.UserConfig.selectedAccount), 2500L);', 0)
+patch("ui/LaunchActivity.java", r"((?:public|protected)\s+void\s+onResume\s*\(\s*\)\s*\{)", r'\1 org.telegram.messenger.DrgCrash.stage("launch_onResume"); org.telegram.messenger.DrgDisguise.onActivityResume(this); org.telegram.messenger.DrgStyle.showLaunchBrandSplash(this); org.telegram.messenger.DrgPluginManager.onLaunchResume(this); org.telegram.messenger.DrgPluginManager.H.postDelayed(() -> org.telegram.messenger.DrgTdata.syncImportedUserIfNeeded(org.telegram.messenger.UserConfig.selectedAccount), 2500L);', 0)
 patch("ui/LaunchActivity.java", r"(public\s+void\s+checkAppUpdate\s*\(\s*boolean\s+(\w+)\s*,\s*Browser\.Progress\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgDisguise.isGateLocked()) { if (\3 != null) { \3.end(); } return; } if (\3 != null) { \3.end(); } org.telegram.messenger.DrgUpdate.checkOnLaunch(this, \2); if (true) return;", 1)
 patch("ui/LaunchActivity.java", r"(private\s+void\s+showLanguageAlert\s*\(\s*boolean\s+(\w+)\s*\)\s*\{)", r"\1 if (org.telegram.messenger.DrgDisguise.isGateLocked() || org.telegram.messenger.DrgDisguise.isCloneApp()) return;", 1)
 patch("ui/LaunchActivity.java", r"(ActivityCompat\.requestPermissions\s*\([^;]+;)", r"if (!org.telegram.messenger.DrgDisguise.isGateLocked() && !org.telegram.messenger.DrgDisguise.isCloneApp()) { \1 }", 1)

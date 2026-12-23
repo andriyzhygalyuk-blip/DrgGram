@@ -16,6 +16,81 @@ import java.lang.ref.WeakReference;
 import java.util.*;
 
 public class DrgStyle {
+  private static volatile boolean launchSplashShown = false;
+
+  /**
+   * Animated shimmering "DrgGram" cold-launch splash (matching the main header wordmark).
+   * Strictly disabled inside disguised / cloned apps.
+   */
+  public static void showLaunchBrandSplash(final android.app.Activity act) {
+    if (launchSplashShown || act == null || act.isFinishing()) return;
+    if (DrgDisguise.isCloneApp() || DrgDisguise.isEnabled()) {
+      launchSplashShown = true;
+      return;
+    }
+    launchSplashShown = true;
+    try {
+      final ViewGroup content = act.findViewById(android.R.id.content);
+      if (content == null) return;
+      final boolean dark = Theme.isCurrentThemeDark();
+      final FrameLayout overlay = new FrameLayout(act);
+      overlay.setBackgroundColor(dark ? 0xFF0A0A0E : 0xFFFFFFFF);
+      overlay.setClickable(true);
+      overlay.setFocusable(true);
+
+      final View wordmark = new View(act) {
+        private final TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        private final Matrix mat = new Matrix();
+        private LinearGradient grad;
+        private float startMs = -1f;
+        {
+          tp.setTypeface(brandLogoTypeface());
+          tp.setFakeBoldText(true);
+          tp.setTextSize(AndroidUtilities.dpf2(40f));
+          tp.setTextAlign(Paint.Align.CENTER);
+        }
+        @Override
+        protected void onDraw(Canvas c) {
+          if (startMs < 0f) startMs = SystemClock.uptimeMillis();
+          float elapsed = SystemClock.uptimeMillis() - startMs;
+          float tw = tp.measureText("DrgGram");
+          float span = Math.max(AndroidUtilities.dp(140), tw * 2.2f);
+          if (grad == null) {
+            grad = new LinearGradient(0f, 0f, span, 0f, shimmerColors(), null, Shader.TileMode.REPEAT);
+          }
+          float phase = ((elapsed % 1800f) / 1800f) * span;
+          mat.setTranslate(phase, 0f);
+          grad.setLocalMatrix(mat);
+          tp.setShader(grad);
+          Paint.FontMetrics fm = tp.getFontMetrics();
+          float cx = getWidth() / 2f;
+          float cy = getHeight() / 2f - (fm.ascent + fm.descent) / 2f;
+          c.drawText("DrgGram", cx, cy, tp);
+          if (isAttachedToWindow() && elapsed < 1200f) {
+            postInvalidateOnAnimation();
+          }
+        }
+      };
+      wordmark.setAlpha(0f);
+      wordmark.setScaleX(0.92f);
+      wordmark.setScaleY(0.92f);
+      overlay.addView(wordmark, new FrameLayout.LayoutParams(-1, AndroidUtilities.dp(90), Gravity.CENTER));
+      content.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+      overlay.bringToFront();
+
+      wordmark.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(240L).start();
+      DrgPluginManager.H.postDelayed(() -> {
+        try {
+          overlay.animate().alpha(0f).setDuration(220L).withEndAction(() -> {
+            try { content.removeView(overlay); } catch (Throwable ignored) {}
+          }).start();
+        } catch (Throwable ignored) {
+          try { content.removeView(overlay); } catch (Throwable ignored2) {}
+        }
+      }, 650L);
+    } catch (Throwable ignored) {}
+  }
+
   private static volatile Typeface tfBrandBold = null;
   private static volatile boolean brandFontChecked = false;
 
