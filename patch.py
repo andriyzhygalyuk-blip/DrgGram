@@ -108,16 +108,22 @@ def make_full_ic(ar, sz=(192, 192)):
 if 1 in arrows:
   make_full_ic(arrows[1], (432, 432)).save(os.path.join(res_xx, "drg_intro_clean.png"))
   # Round splash icon for Android 12+ system splash screen (replaces blue Telegram plane)
-  sp_sz = 288
-  sp_im = Image.new("RGBA", (sp_sz, sp_sz), (0, 0, 0, 0))
+  # Android 12+ masks a 288dp icon with a 192dp circle (66.6% safe zone!).
+  # Draw at 1024x1024 (supersampled) with circle strictly inside 58% diameter so it is ALWAYS razor-sharp & perfectly round.
+  sp_hi = 1024
+  sp_im = Image.new("RGBA", (sp_hi, sp_hi), (0, 0, 0, 0))
   sp_d = ImageDraw.Draw(sp_im)
-  sp_d.ellipse([18, 18, sp_sz - 18, sp_sz - 18], fill=(10, 10, 14, 255), outline=(56, 189, 248, 95), width=4)
-  sp_ar = arrows[1].resize((int(sp_sz * 0.62), int(sp_sz * 0.62)), Image.LANCZOS)
-  sp_off = (sp_sz - sp_ar.width) // 2
+  sp_pad = int(sp_hi * 0.21) # 58% diameter (strictly inside 66.6% Android 12 splash mask)
+  sp_d.ellipse([sp_pad, sp_pad, sp_hi - sp_pad, sp_hi - sp_pad], fill=(10, 10, 14, 255), outline=(56, 189, 248, 130), width=10)
+  sp_ar_sz = int(sp_hi * 0.46)
+  sp_ar = arrows[1].resize((sp_ar_sz, sp_ar_sz), Image.LANCZOS)
+  sp_off = (sp_hi - sp_ar_sz) // 2
   sp_im.paste(sp_ar, (sp_off, sp_off), sp_ar)
-  for _sd in [res_xx, "TMessagesProj_AppStandalone/src/main/res/drawable-xxhdpi"]:
-    os.makedirs(_sd, exist_ok=True)
-    sp_im.save(os.path.join(_sd, "drg_splash_round.png"))
+  for _mod in ["TMessagesProj", "TMessagesProj_AppStandalone"]:
+    for _dpi, _sz in [("drawable-xhdpi", 576), ("drawable-xxhdpi", 864), ("drawable-xxxhdpi", 1024)]:
+      _sd = f"{_mod}/src/main/res/{_dpi}"
+      os.makedirs(_sd, exist_ok=True)
+      sp_im.resize((_sz, _sz), Image.LANCZOS).save(os.path.join(_sd, "drg_splash_round.png"))
 for _st in ["TMessagesProj/src/main/res/values-v31/styles.xml", "TMessagesProj/src/main/res/values-night/styles.xml"]:
   if os.path.exists(_st):
     with open(_st, "r", encoding="utf-8") as _sf: _sc = _sf.read()
