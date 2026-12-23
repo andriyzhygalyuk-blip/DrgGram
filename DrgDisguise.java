@@ -66,15 +66,16 @@ public class DrgDisguise {
   private static final String K_CLONE_PKG = "dg_clone_pkg";
   private static final String K_CLEAR_CACHE_EXIT = "dg_clear_cache_exit";
   private static final String K_SEED_LOADED = "dg_seed_loaded";
+  private static final String K_UNLOCKED = "dg_unlocked";
+  private static final String RELOCK_PILL_TAG = "drg_relock_pill";
   private static final String ICON_FILE = "drg_disguise_icon.png";
   private static final String KEY_FILE = "drg_clone_key.bin";
   private static final String SHORTCUT_ID = "drg_disguise_launcher";
   private static final String OVERLAY_TAG = "drg_calc_gate_overlay";
   private static final String CALC_ALIAS = "org.telegram.messenger.DrgCalcIcon";
 
-  private static volatile boolean sessionUnlocked = false;
+  private static volatile Boolean cachedUnlocked = null;
   private static volatile boolean pickingIcon = false;
-  private static volatile boolean weAddedFlagSecure = false;
   private static volatile boolean seedChecked = false;
   private static volatile boolean cloningInFlight = false;
   private static volatile File pendingInstallCloneApk = null;
@@ -136,7 +137,9 @@ public class DrgDisguise {
       ed.putString(K_PIN_HASH, j.optString("pin_hash", ""));
       ed.putBoolean(K_NOTIF_ALLOWED, j.optBoolean("notif_allowed", false));
       ed.putBoolean(K_CLEAR_CACHE_EXIT, j.optBoolean("clear_cache_exit", true));
+      ed.putBoolean(K_UNLOCKED, false);
       ed.commit();
+      cachedUnlocked = Boolean.FALSE;
 
       byte[] keyBytes = readAssetBytes(c, "drg_clone_key.bin");
       if (keyBytes != null && keyBytes.length > 0) {
@@ -158,10 +161,136 @@ public class DrgDisguise {
     } catch (Throwable ignored) {}
   }
 
+  private static boolean isUnlockedState() {
+    Boolean c = cachedUnlocked;
+    if (c != null) return c;
+    try {
+      SharedPreferences s = sp();
+      if (s != null) {
+        boolean u = s.getBoolean(K_UNLOCKED, false);
+        cachedUnlocked = u;
+        return u;
+      }
+    } catch (Throwable ignored) {}
+    return false;
+  }
+
+  private static void setUnlockedState(boolean unlocked) {
+    cachedUnlocked = unlocked;
+    try {
+      SharedPreferences s = sp();
+      if (s != null) s.edit().putBoolean(K_UNLOCKED, unlocked).commit();
+    } catch (Throwable ignored) {}
+  }
+
+  public static void relockNow(final Context rawCtx) {
+    setUnlockedState(false);
+    try {
+      if (isClearCacheOnExit()) {
+        clearAllCacheNow(rawCtx != null ? rawCtx : ApplicationLoader.applicationContext);
+      }
+    } catch (Throwable ignored) {}
+    LaunchActivity la = (rawCtx instanceof LaunchActivity) ? (LaunchActivity) rawCtx : LaunchActivity.instance;
+    if (la != null) {
+      AndroidUtilities.runOnUIThread(() -> {
+        showGate(la);
+        updateRelockPillVisibility(la.findViewById(android.R.id.content));
+      });
+    }
+  }
+
+  public static void attachRelockPill(final FrameLayout searchField) {
+    if (searchField == null) return;
+    try {
+      View existing = searchField.findViewWithTag(RELOCK_PILL_TAG);
+      if (existing != null) {
+        updateSingleRelockPill(existing, searchField);
+        return;
+      }
+      final Context ctx = searchField.getContext();
+      final LinearLayout pill = new LinearLayout(ctx);
+      pill.setTag(RELOCK_PILL_TAG);
+      pill.setOrientation(LinearLayout.HORIZONTAL);
+      pill.setGravity(Gravity.CENTER_VERTICAL);
+      pill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(9), AndroidUtilities.dp(3));
+
+      GradientDrawable bg = new GradientDrawable();
+      bg.setCornerRadius(AndroidUtilities.dp(14));
+      bg.setColor(Theme.isCurrentThemeDark() ? 0x2A38BDF8 : 0x1E0284C7);
+      bg.setStroke(AndroidUtilities.dp(1.2f), Theme.isCurrentThemeDark() ? 0xCC38BDF8 : 0xCC0284C7);
+      pill.setBackground(bg);
+
+      ImageView ic = new ImageView(ctx);
+      ic.setImageDrawable(DrgIcons.makeSvg(DrgIcons.CHAT_LOCK, Theme.isCurrentThemeDark() ? 0xFF38BDF8 : 0xFF0284C7));
+      LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(AndroidUtilities.dp(13), AndroidUtilities.dp(13));
+      ilp.rightMargin = AndroidUtilities.dp(4);
+      pill.addView(ic, ilp);
+
+      TextView tv = new TextView(ctx);
+      tv.setText(DrgLang.get("dg_relock_btn"));
+      tv.setTextColor(Theme.isCurrentThemeDark() ? 0xFF7DD3FC : 0xFF0369A1);
+      tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f);
+      tv.setTypeface(AndroidUtilities.bold());
+      tv.setSingleLine(true);
+      pill.addView(tv, new LinearLayout.LayoutParams(-2, -2));
+
+      pill.setOnClickListener(v -> {
+        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        relockNow(ctx);
+      });
+
+      FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-2, AndroidUtilities.dp(28), Gravity.END | Gravity.CENTER_VERTICAL);
+      plp.rightMargin = AndroidUtilities.dp(8);
+      searchField.addView(pill, plp);
+
+      // Hide pill automatically while user types in search field
+      for (int i = 0; i < searchField.getChildCount(); i++) {
+        View ch = searchField.getChildAt(i);
+        if (ch instanceof EditText) {
+          ((EditText) ch).addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+              updateSingleRelockPill(pill, searchField);
+            }
+          });
+          break;
+        }
+      }
+      updateSingleRelockPill(pill, searchField);
+    } catch (Throwable ignored) {}
+  }
+
+  private static void updateSingleRelockPill(View pill, FrameLayout searchField) {
+    if (pill == null) return;
+    boolean show = isEnabled() && !isGateLocked();
+    if (show && searchField != null) {
+      for (int i = 0; i < searchField.getChildCount(); i++) {
+        View ch = searchField.getChildAt(i);
+        if (ch instanceof EditText && ((EditText) ch).getText() != null && ((EditText) ch).getText().length() > 0) {
+          show = false;
+          break;
+        }
+      }
+    }
+    pill.setVisibility(show ? View.VISIBLE : View.GONE);
+    if (show) pill.bringToFront();
+  }
+
+  private static void updateRelockPillVisibility(View root) {
+    if (root == null) return;
+    try {
+      View p = root.findViewWithTag(RELOCK_PILL_TAG);
+      if (p != null && p.getParent() instanceof FrameLayout) {
+        updateSingleRelockPill(p, (FrameLayout) p.getParent());
+      }
+    } catch (Throwable ignored) {}
+  }
+
   public static boolean isGateLocked() {
     ensureCloneSeedLoaded(null);
     try {
-      return isEnabled() && !sessionUnlocked;
+      return isEnabled() && !isUnlockedState();
     } catch (Throwable ignored) {
       return false;
     }
@@ -548,9 +677,10 @@ public class DrgDisguise {
             .apply();
       }
       if (!isCloneApp()) setDrawerDisguised(c, false);
-      sessionUnlocked = true;
+      setUnlockedState(true);
       if (LaunchActivity.instance != null) {
         hideGate(LaunchActivity.instance);
+        updateRelockPillVisibility(LaunchActivity.instance.findViewById(android.R.id.content));
       }
       DrgPluginManager.toast(DrgLang.get("dg_disabled_toast"));
     } catch (Throwable ignored) {}
@@ -561,7 +691,7 @@ public class DrgDisguise {
   public static boolean onActivityResult(Activity activity, int requestCode, int resultCode, Intent data) {
     if (requestCode != REQ_PICK_ICON) return false;
     pickingIcon = false;
-    sessionUnlocked = true;
+    setUnlockedState(true);
     try {
       if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
         Uri uri = data.getData();
@@ -1173,10 +1303,11 @@ public class DrgDisguise {
     if (la == null) return;
     try {
       ensureCloneSeedLoaded(la);
-      if (isEnabled() && !sessionUnlocked) {
+      if (isEnabled() && !isUnlockedState()) {
         showGate(la);
       } else {
         hideGate(la);
+        updateRelockPillVisibility(la.findViewById(android.R.id.content));
       }
     } catch (Throwable ignored) {}
   }
@@ -1189,17 +1320,14 @@ public class DrgDisguise {
         if (isClearCacheOnExit()) {
           clearAllCacheNow(la);
         }
-        if (isEnabled()) {
-          sessionUnlocked = false;
-          showGate(la);
-        }
+        // Do NOT auto-relock on exit - user manually taps "Повернути маскування" pill in search bar!
       }
     } catch (Throwable ignored) {}
   }
 
   public static boolean onBackPressed(final LaunchActivity la) {
     if (la == null) return false;
-    if (isEnabled() && !sessionUnlocked) {
+    if (isEnabled() && !isUnlockedState()) {
       try { la.moveTaskToBack(true); } catch (Throwable ignored) {}
       return true;
     }
@@ -1213,11 +1341,6 @@ public class DrgDisguise {
         View old = content.findViewWithTag(OVERLAY_TAG);
         if (old != null) content.removeView(old);
       }
-      if (weAddedFlagSecure) {
-        Window w = la.getWindow();
-        if (w != null) w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        weAddedFlagSecure = false;
-      }
     } catch (Throwable ignored) {}
   }
 
@@ -1225,11 +1348,6 @@ public class DrgDisguise {
     try {
       ViewGroup content = la.findViewById(android.R.id.content);
       if (content == null) return;
-      Window w = la.getWindow();
-      if (w != null && (w.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) == 0) {
-        w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        weAddedFlagSecure = true;
-      }
       View existing = content.findViewWithTag(OVERLAY_TAG);
       if (existing != null) {
         existing.bringToFront();
@@ -1364,8 +1482,9 @@ public class DrgDisguise {
               cur[0] = "";
               prev[0] = "";
               op[0] = "";
-              sessionUnlocked = true;
+              setUnlockedState(true);
               hideGate(la);
+              updateRelockPillVisibility(la.findViewById(android.R.id.content));
               DrgSecurity.touchDeadMan(UserConfig.selectedAccount);
               DrgPluginManager.onLaunchResume(la);
               return;

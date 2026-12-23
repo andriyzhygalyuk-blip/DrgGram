@@ -430,6 +430,7 @@ public class DrgStyle {
           fl.addView(ex, 0, new FrameLayout.LayoutParams(-1, targetH, Gravity.TOP));
         }
         ex.setVisibility(dark ? View.VISIBLE : View.GONE);
+        attachHeaderTimerPills(fl);
         return;
       }
       View glow = new View(fl.getContext()) {
