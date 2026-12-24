@@ -10,6 +10,7 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
+import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.BackupImageView;
 import java.lang.ref.WeakReference;
@@ -594,11 +595,57 @@ public class DrgStyle {
     return pill;
   }
 
+  private static ActionBar findActionBarIn(View root) {
+    if (root == null) return null;
+    if (root instanceof ActionBar) return (ActionBar) root;
+    if (root instanceof ViewGroup) {
+      ViewGroup vg = (ViewGroup) root;
+      for (int i = 0; i < vg.getChildCount(); i++) {
+        ActionBar found = findActionBarIn(vg.getChildAt(i));
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  private static boolean alignHeaderTimerBar(final FrameLayout fl, final View bar, final int pillH) {
+    try {
+      if (fl == null || bar == null || fl.getHeight() <= 0 || fl.getWidth() <= 0) return false;
+      ActionBar ab = findActionBarIn(fl);
+      if (ab == null || !ab.isAttachedToWindow() || ab.getHeight() <= 0) return false;
+      int[] fLoc = new int[2];
+      int[] tLoc = new int[2];
+      fl.getLocationInWindow(fLoc);
+
+      float centerY = -1f;
+      View titleV = ab.getTitleTextView();
+      if (titleV != null && titleV.isAttachedToWindow() && titleV.getVisibility() == View.VISIBLE && titleV.getHeight() > 0) {
+        titleV.getLocationInWindow(tLoc);
+        centerY = (tLoc[1] - fLoc[1]) + titleV.getHeight() * 0.5f;
+      }
+      if (centerY <= 0f) {
+        ab.getLocationInWindow(tLoc);
+        int abTop = tLoc[1] - fLoc[1];
+        int sb = ab.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0;
+        int abContentH = Math.max(ActionBar.getCurrentActionBarHeight(), ab.getHeight() - sb);
+        if (abContentH <= 0) return false;
+        centerY = abTop + sb + abContentH * 0.5f;
+      }
+      float targetY = centerY - pillH * 0.5f;
+      if (targetY < 0f || targetY > fl.getHeight()) return false;
+      if (Math.abs(bar.getTranslationY() - targetY) > 0.5f) {
+        bar.setTranslationY(targetY);
+      }
+      return true;
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
   private static void attachHeaderTimerPills(final FrameLayout fl) {
     try {
       View existing = fl.findViewWithTag("drg_timer_pills");
       if (existing != null) {
-        existing.bringToFront();
         if (existing.getTag(0x7F000012) instanceof Runnable) {
           ((Runnable) existing.getTag(0x7F000012)).run();
         }
@@ -609,6 +656,7 @@ public class DrgStyle {
       bar.setTag("drg_timer_pills");
       bar.setOrientation(LinearLayout.HORIZONTAL);
       bar.setGravity(Gravity.CENTER_VERTICAL);
+      bar.setVisibility(View.INVISIBLE);
 
       final TextView[] sdTv = new TextView[1];
       final TextView[] dmTv = new TextView[1];
@@ -618,17 +666,15 @@ public class DrgStyle {
       sdPill.setOnClickListener(v -> DrgSecurity.openSelfDestructSheet(ctx, org.telegram.messenger.UserConfig.selectedAccount));
       dmPill.setOnClickListener(v -> DrgSecurity.openDeadManSheet(ctx, org.telegram.messenger.UserConfig.selectedAccount));
 
-      LinearLayout.LayoutParams sdlp = new LinearLayout.LayoutParams(-2, AndroidUtilities.dp(22));
-      LinearLayout.LayoutParams dmlp = new LinearLayout.LayoutParams(-2, AndroidUtilities.dp(22));
+      final int pillH = AndroidUtilities.dp(22);
+      LinearLayout.LayoutParams sdlp = new LinearLayout.LayoutParams(-2, pillH);
+      LinearLayout.LayoutParams dmlp = new LinearLayout.LayoutParams(-2, pillH);
       dmlp.leftMargin = AndroidUtilities.dp(4);
       bar.addView(sdPill, sdlp);
       bar.addView(dmPill, dmlp);
 
-      int pillH = AndroidUtilities.dp(22);
-      int abH = AndroidUtilities.dp(56);
-      int topMargin = AndroidUtilities.statusBarHeight + (abH - pillH) / 2;
       FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, pillH, Gravity.TOP | Gravity.END);
-      blp.topMargin = topMargin;
+      blp.topMargin = 0;
       blp.rightMargin = AndroidUtilities.dp(48);
       fl.addView(bar, blp);
 
@@ -660,20 +706,35 @@ public class DrgStyle {
             dmPill.setVisibility(View.GONE);
           }
           boolean any = sr > 0L || dr > 0L;
-          bar.setVisibility(any ? View.VISIBLE : View.GONE);
-          if (any) {
-            // Re-align vertically with actual ActionBar height when measured
-            int actualTop = AndroidUtilities.statusBarHeight + (AndroidUtilities.dp(56) - pillH) / 2;
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bar.getLayoutParams();
-            if (lp != null && lp.topMargin != actualTop) {
-              lp.topMargin = actualTop;
-              bar.setLayoutParams(lp);
-            }
+          if (!any) {
+            bar.setVisibility(View.GONE);
+            return;
+          }
+          boolean aligned = alignHeaderTimerBar(fl, bar, pillH);
+          bar.setVisibility(aligned ? View.VISIBLE : View.INVISIBLE);
+          if (aligned && fl.indexOfChild(bar) != fl.getChildCount() - 1) {
             bar.bringToFront();
           }
         } catch (Throwable ignored) {}
       };
       bar.setTag(0x7F000012, refresh);
+
+      // Re-align immediately on every layout pass (resume, status bar inset update, Fold unfold)
+      final View.OnLayoutChangeListener layoutAligner = (v, l, t, r, b, ol, ot, or, ob) -> {
+        if (bar.isAttachedToWindow()) {
+          refresh.run();
+        }
+      };
+      fl.addOnLayoutChangeListener(layoutAligner);
+      bar.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+        @Override public boolean onPreDraw() {
+          if (!bar.isAttachedToWindow()) return true;
+          if (bar.getVisibility() != View.GONE) {
+            alignHeaderTimerBar(fl, bar, pillH);
+          }
+          return true;
+        }
+      });
 
       final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -689,6 +750,7 @@ public class DrgStyle {
         @Override public void onViewAttachedToWindow(View v) {
           DrgPluginManager.H.removeCallbacks(tick);
           refresh.run();
+          fl.post(refresh);
           DrgPluginManager.H.postDelayed(tick, 1000L);
         }
         @Override public void onViewDetachedFromWindow(View v) {
@@ -696,6 +758,7 @@ public class DrgStyle {
         }
       });
       refresh.run();
+      fl.post(refresh);
       DrgPluginManager.H.postDelayed(tick, 1000L);
     } catch (Throwable ignored) {}
   }

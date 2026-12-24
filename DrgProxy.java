@@ -247,19 +247,57 @@ public class DrgProxy {
     return btn;
   }
 
-  private static View findLoginBlueFab(ViewGroup searchRoot,FrameLayout host,View ignoreBtn){
-    if(searchRoot==null||host==null||host.getWidth()<=0||host.getHeight()<=0)return null;
+  private static boolean isDescendant(ViewGroup parent,View target){
+    if(parent==null||target==null)return false;
+    ViewParent p=target.getParent();
+    while(p!=null){
+      if(p==parent)return true;
+      p=p.getParent();
+    }
+    return false;
+  }
+
+  private static boolean isValidFabCandidate(View v,FrameLayout host,View ignoreBtn){
+    if(v==null||v==host||v==ignoreBtn||!v.isAttachedToWindow())return false;
+    if(v.getVisibility()!=View.VISIBLE||!v.isShown()||v.getAlpha()<0.5f||v.getScaleX()<0.5f)return false;
+    if("drg_login_proxy_btn".equals(v.getTag())||"drg_login_tdata_btn".equals(v.getTag()))return false;
+    if(v.getWidth()<=0||v.getHeight()<=0)return false;
+    return isDescendant(host,v);
+  }
+
+  private static View findLoginBlueFab(BaseFragment bf,FrameLayout host,View ignoreBtn){
+    if(host==null||host.getWidth()<=0||host.getHeight()<=0)return null;
+    // 1. Exact LoginActivity.floatingButton field inside this fragment's host
+    if(bf!=null){
+      try{
+        Field ff=findField(bf.getClass(),"floatingButton");
+        if(ff!=null){
+          Object obj=ff.get(bf);
+          if(obj instanceof View){
+            View fv=(View)obj;
+            if(isValidFabCandidate(fv,host,ignoreBtn))return fv;
+          }
+        }
+      }catch(Throwable ignored){}
+    }
     int hw=host.getWidth(),hh=host.getHeight();
-    int minSz=AndroidUtilities.dp(44),maxSz=AndroidUtilities.dp(76);
     List<View> all=new ArrayList<>();
-    collect(searchRoot,all);
+    collect(host,all);
+    // 2. Exact FragmentFloatingButton class strictly inside host (never parent/other Fold pane)
+    for(View v:all){
+      if(!isValidFabCandidate(v,host,ignoreBtn))continue;
+      if(v.getClass().getName().endsWith("FragmentFloatingButton")){
+        return v;
+      }
+    }
+    // 3. Conservative fallback strictly inside host in lower-right area
+    int minSz=AndroidUtilities.dp(44),maxSz=AndroidUtilities.dp(76);
     int[] hLoc=new int[2],vLoc=new int[2];
     host.getLocationInWindow(hLoc);
     View best=null;
     int bestRightEdge=Integer.MAX_VALUE;
     for(View v:all){
-      if(v==null||v==host||v==ignoreBtn||v.getVisibility()!=View.VISIBLE||v.getAlpha()<0.5f||v.getScaleX()<0.5f)continue;
-      if("drg_login_proxy_btn".equals(v.getTag())||"drg_login_tdata_btn".equals(v.getTag()))continue;
+      if(!isValidFabCandidate(v,host,ignoreBtn))continue;
       int vw=v.getWidth(),vh=v.getHeight();
       if(vw<minSz||vh<minSz||vw>maxSz||vh>maxSz)continue;
       if(Math.abs(vw-vh)>AndroidUtilities.dp(10))continue;
@@ -268,7 +306,7 @@ public class DrgProxy {
       int relX=vLoc[0]-hLoc[0];
       int relY=vLoc[1]-hLoc[1];
       if(relX<hw*0.65f)continue;
-      if(relY<hh*0.25f||relY>hh*0.88f)continue;
+      if(relY<hh*0.42f||relY>hh*0.96f)continue;
       int rightEdge=hw-(relX+vw);
       if(rightEdge>=0&&rightEdge<bestRightEdge){
         bestRightEdge=rightEdge;
@@ -278,18 +316,23 @@ public class DrgProxy {
     return best;
   }
 
-  private static void alignTdataNextToFab(FrameLayout host,View btn,View fab){
+  private static boolean alignTdataNextToFab(FrameLayout host,View btn,View fab){
     try{
-      if(host==null||btn==null||fab==null||fab.getWidth()<=0||fab.getHeight()<=0||host.getWidth()<=0)return;
-      if(!(btn.getLayoutParams() instanceof FrameLayout.LayoutParams))return;
+      if(host==null||btn==null||fab==null||!fab.isAttachedToWindow())return false;
+      int hw=host.getWidth(),hh=host.getHeight();
+      int fw=fab.getWidth(),fh=fab.getHeight();
+      if(hw<=0||hh<=0||fw<=0||fh<=0)return false;
+      if(!(btn.getLayoutParams() instanceof FrameLayout.LayoutParams))return false;
       int[] hLoc=new int[2],fLoc=new int[2];
       host.getLocationInWindow(hLoc);
       fab.getLocationInWindow(fLoc);
       int fabRelX=fLoc[0]-hLoc[0];
       int fabRelY=fLoc[1]-hLoc[1];
+      // Reject unlaid-out / top-area positions so the button never jumps to the top on Fold
+      if(fabRelX<hw*0.45f||fabRelY<hh*0.30f||fabRelY>hh-AndroidUtilities.dp(12))return false;
       int btnH=btn.getHeight()>0?btn.getHeight():AndroidUtilities.dp(48);
-      int newTop=Math.max(AndroidUtilities.dp(48),fabRelY+(fab.getHeight()-btnH)/2);
-      int newRight=Math.max(AndroidUtilities.dp(74),(host.getWidth()-fabRelX)+AndroidUtilities.dp(12));
+      int newTop=fabRelY+(fh-btnH)/2;
+      int newRight=Math.max(AndroidUtilities.dp(74),(hw-fabRelX)+AndroidUtilities.dp(12));
 
       View lbl=btn.findViewWithTag("drg_td_lbl");
       if(lbl instanceof TextView){
@@ -298,13 +341,19 @@ public class DrgProxy {
       }
 
       FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)btn.getLayoutParams();
-      if(Math.abs(lp.topMargin-newTop)>2||Math.abs(lp.rightMargin-newRight)>2){
-        lp.topMargin=newTop;
+      if(lp.topMargin!=0||Math.abs(lp.rightMargin-newRight)>2){
+        lp.topMargin=0;
         lp.rightMargin=newRight;
         btn.setLayoutParams(lp);
       }
+      if(Math.abs(btn.getTranslationY()-newTop)>1f){
+        btn.setTranslationY(newTop);
+      }
       btn.bringToFront();
-    }catch(Throwable ignored){}
+      return true;
+    }catch(Throwable ignored){
+      return false;
+    }
   }
 
   private static void syncLoginTdataState(BaseFragment bf,FrameLayout host,View btn){
@@ -314,14 +363,20 @@ public class DrgProxy {
         if(btn.getVisibility()!=View.GONE)btn.setVisibility(View.GONE);
         return;
       }
-      ViewGroup sr=(host.getParent() instanceof ViewGroup)?(ViewGroup)host.getParent():host;
-      View fab=findLoginBlueFab(sr,host,btn);
+      View fab=findLoginBlueFab(bf,host,btn);
       if(fab==null){
         if(btn.getVisibility()!=View.GONE)btn.setVisibility(View.GONE);
         return;
       }
-      if(btn.getVisibility()!=View.VISIBLE)btn.setVisibility(View.VISIBLE);
-      alignTdataNextToFab(host,btn,fab);
+      boolean positioned=alignTdataNextToFab(host,btn,fab);
+      if(!positioned){
+        if(btn.getVisibility()!=View.GONE)btn.setVisibility(View.GONE);
+        return;
+      }
+      if(btn.getVisibility()!=View.VISIBLE){
+        btn.setVisibility(View.VISIBLE);
+        btn.post(()->alignTdataNextToFab(host,btn,fab));
+      }
     }catch(Throwable ignored){}
   }
 
@@ -404,7 +459,7 @@ public class DrgProxy {
       btn.setTag("drg_login_tdata_btn");
       btn.setVisibility(View.GONE);
       FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);
-      lp.topMargin=host.getHeight()>0?(int)(host.getHeight()*0.62f):AndroidUtilities.dp(420);
+      lp.topMargin=0;
       lp.rightMargin=AndroidUtilities.dp(82);
       host.addView(btn,lp);
 
