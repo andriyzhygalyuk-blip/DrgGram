@@ -614,6 +614,9 @@ public class DrgLang {
     M.put("dg_relock_btn",new String[]{
       "Return disguise","Повернути маскування","Вернуть маскировку","إعادة الإخفاء","بازگشت به مخفی‌سازی","Gizlemeye dön","Tarnung aktivieren","Remettre le camouflage","Volver a camuflar","Ripristina camuffamento","Voltar ao disfarce","Przywróć maskowanie","Kembali menyamar","छद्मवेश वापस करें","恢复伪装","偽装に戻す","위장 다시 켜기","Niqobga qaytish","Жасыруға оралу","Вярнуць маскіроўку","Gizlətməyə qayıt","Quay lại ngụy trang","กลับไปซ่อนแอป","Camouflage terug","Vrátit maskování","Revino la camuflaj","החזר הסוואה"
     });
+    M.put("prof_accounts",new String[]{
+      "Accounts","Акаунти","Аккаунты","الحسابات","حساب‌ها","Hesaplar","Konten","Comptes","Cuentas","Account","Contas","Konta","Akun","खाते","账号","アカウント","계정","Hisoblar","Аккаунттар","Акаўнты","Hesablar","Tài khoản","บัญชี","Accounts","Účty","Conturi","חשבונות"
+    });
   }
 
   public static String lang(){
