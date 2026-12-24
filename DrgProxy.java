@@ -212,14 +212,14 @@ public class DrgProxy {
     btn.setGravity(Gravity.CENTER_VERTICAL);
     btn.setClickable(true);
     btn.setFocusable(true);
-    btn.setPadding(AndroidUtilities.dp(16),AndroidUtilities.dp(10),AndroidUtilities.dp(18),AndroidUtilities.dp(10));
-    btn.setMinimumHeight(AndroidUtilities.dp(48));
+    btn.setPadding(AndroidUtilities.dp(11),AndroidUtilities.dp(7),AndroidUtilities.dp(13),AndroidUtilities.dp(7));
+    btn.setMinimumHeight(AndroidUtilities.dp(40));
 
     int blue=Theme.getColor(Theme.key_chats_actionBackground);
     if(blue==0||Color.alpha(blue)<180)blue=0xFF2FA4E7;
     GradientDrawable gd=new GradientDrawable();
     gd.setColor(blue);
-    gd.setCornerRadius(AndroidUtilities.dp(24));
+    gd.setCornerRadius(AndroidUtilities.dp(20));
     if(Build.VERSION.SDK_INT>=21){
       btn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),gd,gd));
       btn.setElevation(AndroidUtilities.dp(6));
@@ -229,15 +229,15 @@ public class DrgProxy {
 
     ImageView iv=new ImageView(ctx);
     iv.setImageDrawable(DrgIcons.makeSvg(DrgIcons.TDATA_IMPORT,Color.WHITE));
-    LinearLayout.LayoutParams ilp=new LinearLayout.LayoutParams(AndroidUtilities.dp(21),AndroidUtilities.dp(21));
-    ilp.setMarginEnd(AndroidUtilities.dp(8));
+    LinearLayout.LayoutParams ilp=new LinearLayout.LayoutParams(AndroidUtilities.dp(18),AndroidUtilities.dp(18));
+    ilp.setMarginEnd(AndroidUtilities.dp(6));
     btn.addView(iv,ilp);
 
     TextView tv=new TextView(ctx);
     tv.setTag("drg_td_lbl");
     tv.setText(DrgLang.get("td_login"));
     tv.setTextColor(Color.WHITE);
-    tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP,14.5f);
+    tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP,13.5f);
     tv.setSingleLine(true);
     tv.setEllipsize(TextUtils.TruncateAt.END);
     tv.setTypeface(DrgStyle.fontMedium());
@@ -322,34 +322,44 @@ public class DrgProxy {
       int hw=host.getWidth(),hh=host.getHeight();
       int fw=fab.getWidth(),fh=fab.getHeight();
       if(hw<=0||hh<=0||fw<=0||fh<=0)return false;
-      if(!(btn.getLayoutParams() instanceof FrameLayout.LayoutParams))return false;
-      int[] hLoc=new int[2],fLoc=new int[2];
-      host.getLocationInWindow(hLoc);
-      fab.getLocationInWindow(fLoc);
-      int fabRelX=fLoc[0]-hLoc[0];
-      int fabRelY=fLoc[1]-hLoc[1];
+      // Compute exact coordinates in host space (includes translationX/Y from VerticalPositionAutoAnimator!)
+      float fabRelX=0f,fabRelY=0f;
+      View cur=fab;
+      while(cur!=null&&cur!=host){
+        fabRelX+=cur.getLeft()+cur.getTranslationX();
+        fabRelY+=cur.getTop()+cur.getTranslationY();
+        ViewParent p=cur.getParent();
+        if(!(p instanceof View)){
+          return false;
+        }
+        cur=(View)p;
+      }
+      if(cur!=host)return false;
       // Reject unlaid-out / top-area positions so the button never jumps to the top on Fold
-      if(fabRelX<hw*0.45f||fabRelY<hh*0.30f||fabRelY>hh-AndroidUtilities.dp(12))return false;
-      int btnH=btn.getHeight()>0?btn.getHeight():AndroidUtilities.dp(48);
-      int newTop=fabRelY+(fh-btnH)/2;
-      int newRight=Math.max(AndroidUtilities.dp(74),(hw-fabRelX)+AndroidUtilities.dp(12));
+      if(fabRelX<hw*0.45f||fabRelY<hh*0.28f||fabRelY>hh-AndroidUtilities.dp(8))return false;
 
-      View lbl=btn.findViewWithTag("drg_td_lbl");
-      if(lbl instanceof TextView){
-        int maxTxtW=Math.max(AndroidUtilities.dp(110),fabRelX-AndroidUtilities.dp(76));
-        ((TextView)lbl).setMaxWidth(maxTxtW);
+      int btnW=btn.getWidth();
+      int btnH=btn.getHeight();
+      if(btnW<=0||btnH<=0){
+        btn.measure(View.MeasureSpec.makeMeasureSpec(hw,View.MeasureSpec.AT_MOST),View.MeasureSpec.makeMeasureSpec(hh,View.MeasureSpec.AT_MOST));
+        btnW=btn.getMeasuredWidth();
+        btnH=btn.getMeasuredHeight();
       }
+      if(btnH<=0)btnH=AndroidUtilities.dp(40);
+      // FragmentFloatingButton has ~6dp transparent shadow padding inside its bounds on the left
+      float gap=AndroidUtilities.dp(4);
+      float targetX=Math.max(AndroidUtilities.dp(8),fabRelX-gap-btnW);
+      float targetY=fabRelY+(fh-btnH)*0.5f;
 
-      FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)btn.getLayoutParams();
-      if(lp.topMargin!=0||Math.abs(lp.rightMargin-newRight)>2){
-        lp.topMargin=0;
-        lp.rightMargin=newRight;
-        btn.setLayoutParams(lp);
+      if(Math.abs(btn.getTranslationX()-targetX)>0.5f){
+        btn.setTranslationX(targetX);
       }
-      if(Math.abs(btn.getTranslationY()-newTop)>1f){
-        btn.setTranslationY(newTop);
+      if(Math.abs(btn.getTranslationY()-targetY)>0.5f){
+        btn.setTranslationY(targetY);
       }
-      btn.bringToFront();
+      if(host.indexOfChild(btn)!=host.getChildCount()-1){
+        btn.bringToFront();
+      }
       return true;
     }catch(Throwable ignored){
       return false;
@@ -375,7 +385,6 @@ public class DrgProxy {
       }
       if(btn.getVisibility()!=View.VISIBLE){
         btn.setVisibility(View.VISIBLE);
-        btn.post(()->alignTdataNextToFab(host,btn,fab));
       }
     }catch(Throwable ignored){}
   }
@@ -445,6 +454,34 @@ public class DrgProxy {
     }catch(Throwable ignored){}
   }
 
+  private static void ensureLoginTdataPreDraw(final BaseFragment bf,final FrameLayout host,final View btn){
+    if(host==null||btn==null)return;
+    if(Boolean.TRUE.equals(btn.getTag(0x7F000012)))return;
+    btn.setTag(0x7F000012,Boolean.TRUE);
+    final ViewTreeObserver.OnPreDrawListener pdl=new ViewTreeObserver.OnPreDrawListener(){
+      @Override public boolean onPreDraw(){
+        if(!btn.isAttachedToWindow()||!host.isAttachedToWindow()){
+          return true;
+        }
+        syncLoginTdataState(bf,host,btn);
+        return true;
+      }
+    };
+    host.getViewTreeObserver().addOnPreDrawListener(pdl);
+    btn.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+      @Override public void onViewAttachedToWindow(View v){
+        syncLoginTdataState(bf,host,btn);
+      }
+      @Override public void onViewDetachedFromWindow(View v){
+        try{
+          host.getViewTreeObserver().removeOnPreDrawListener(pdl);
+        }catch(Throwable ignored){}
+        btn.setTag(0x7F000012,null);
+        btn.removeOnAttachStateChangeListener(this);
+      }
+    });
+  }
+
   private static void placeLoginTdataButton(final BaseFragment bf,final FrameLayout host){
     try{
       if(host==null)return;
@@ -452,41 +489,22 @@ public class DrgProxy {
       if(existing!=null){
         View lbl=existing.findViewWithTag("drg_td_lbl");
         if(lbl instanceof TextView)((TextView)lbl).setText(DrgLang.get("td_login"));
+        ensureLoginTdataPreDraw(bf,host,existing);
         syncLoginTdataState(bf,host,existing);
         return;
       }
       final LinearLayout btn=makeTdataBluePillButton(host.getContext());
       btn.setTag("drg_login_tdata_btn");
       btn.setVisibility(View.GONE);
-      FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);
+      FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
       lp.topMargin=0;
-      lp.rightMargin=AndroidUtilities.dp(82);
+      lp.leftMargin=0;
       host.addView(btn,lp);
 
       final Runnable syncRun=()->syncLoginTdataState(bf,host,btn);
       host.post(syncRun);
-      host.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->host.post(syncRun));
-
-      if(!Boolean.TRUE.equals(btn.getTag(0x7F000012))){
-        btn.setTag(0x7F000012,Boolean.TRUE);
-        final int[] waitAttach={0};
-        DrgPluginManager.H.postDelayed(new Runnable(){
-          @Override public void run(){
-            try{
-              if(!host.isAttachedToWindow()){
-                if(waitAttach[0]++<25)DrgPluginManager.H.postDelayed(this,150L);
-                else btn.setTag(0x7F000012,null);
-                return;
-              }
-              waitAttach[0]=30;
-              syncLoginTdataState(bf,host,btn);
-              DrgPluginManager.H.postDelayed(this,220L);
-            }catch(Throwable ignored){
-              btn.setTag(0x7F000012,null);
-            }
-          }
-        },120L);
-      }
+      host.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->syncRun.run());
+      ensureLoginTdataPreDraw(bf,host,btn);
     }catch(Throwable ignored){}
   }
 

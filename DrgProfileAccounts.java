@@ -87,8 +87,25 @@ public class DrgProfileAccounts {
         AndroidUtilities.dp(14),
         AndroidUtilities.dp(6)
     );
+
+    FrameLayout cardShell = new FrameLayout(context);
+    cardShell.setClipChildren(false);
+    cardShell.setClipToPadding(false);
+
     AccountsCard card = new AccountsCard(context, fragment);
-    outer.addView(card, new FrameLayout.LayoutParams(
+    cardShell.addView(card, new FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    ));
+
+    // Lightweight separate overlay so border animation NEVER re-draws avatars/text/rows!
+    BorderOverlayView borderOverlay = new BorderOverlayView(context);
+    cardShell.addView(borderOverlay, new FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+    ));
+
+    outer.addView(cardShell, new FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT
     ));
@@ -102,7 +119,7 @@ public class DrgProfileAccounts {
     if (tag instanceof AccountsCard) {
       AccountsCard card = (AccountsCard) tag;
       card.setFragment(fragment);
-      card.reloadAccounts();
+      card.reloadAccounts(false);
     }
   }
 
@@ -112,7 +129,7 @@ public class DrgProfileAccounts {
         List<AccountsCard> copy = new ArrayList<>(ACTIVE_CARDS);
         for (AccountsCard card : copy) {
           if (card != null && card.isAttachedToWindow()) {
-            card.reloadAccounts();
+            card.reloadAccounts(false);
           }
         }
       } catch (Throwable ignored) {}
@@ -137,16 +154,127 @@ public class DrgProfileAccounts {
     return LaunchActivity.instance;
   }
 
-  private static final class AccountsCard extends LinearLayout {
-    private WeakReference<BaseFragment> fragRef;
-    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  // Lightweight animated shimmering border drawn independently from card content
+  private static final class BorderOverlayView extends View {
     private final Paint baseRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glowRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rf = new RectF();
+    private final Rect visRect = new Rect();
     private final Matrix mat = new Matrix();
     private SweepGradient grad;
     private float lastCx = -1f, lastCy = -1f;
     private boolean animScheduled = false;
+
+    private final Runnable animTick = new Runnable() {
+      @Override public void run() {
+        animScheduled = false;
+        if (shouldAnimate()) {
+          invalidate();
+          scheduleNext();
+        }
+      }
+    };
+
+    BorderOverlayView(Context ctx) {
+      super(ctx);
+      setClickable(false);
+      setFocusable(false);
+      setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+      baseRimPaint.setStyle(Paint.Style.STROKE);
+      baseRimPaint.setStrokeWidth(AndroidUtilities.dpf2(0.8f));
+      glowRimPaint.setStyle(Paint.Style.STROKE);
+      glowRimPaint.setStrokeWidth(AndroidUtilities.dpf2(2.3f));
+    }
+
+    private boolean shouldAnimate() {
+      return isAttachedToWindow()
+          && getWindowVisibility() == VISIBLE
+          && isShown()
+          && hasWindowFocus()
+          && getWidth() > 0
+          && getHeight() > 0
+          && getLocalVisibleRect(visRect);
+    }
+
+    private void scheduleNext() {
+      if (animScheduled || !isAttachedToWindow()) return;
+      animScheduled = true;
+      // 48ms (~20fps) is silky smooth for a slow 4.8s sweep rotation and ultra-light on CPU/GPU
+      postDelayed(animTick, 48L);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+      super.onAttachedToWindow();
+      scheduleNext();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+      super.onDetachedFromWindow();
+      removeCallbacks(animTick);
+      animScheduled = false;
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+      super.onWindowVisibilityChanged(visibility);
+      if (visibility == VISIBLE) {
+        scheduleNext();
+      } else {
+        removeCallbacks(animTick);
+        animScheduled = false;
+      }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+      super.onWindowFocusChanged(hasWindowFocus);
+      if (hasWindowFocus) {
+        scheduleNext();
+      } else {
+        removeCallbacks(animTick);
+        animScheduled = false;
+      }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+      float w = getWidth();
+      float h = getHeight();
+      if (w <= 0 || h <= 0) return;
+      float ins = AndroidUtilities.dpf2(1.4f);
+      rf.set(ins, ins, w - ins, h - ins);
+      float rad = AndroidUtilities.dpf2(CARD_RADIUS_DP);
+
+      boolean dark = Theme.isCurrentThemeDark();
+      baseRimPaint.setColor(dark ? 0x383B82F6 : 0x262563EB);
+      canvas.drawRoundRect(rf, rad, rad, baseRimPaint);
+
+      float cx = rf.centerX();
+      float cy = rf.centerY();
+      if (grad == null || Math.abs(cx - lastCx) > 4f || Math.abs(cy - lastCy) > 4f) {
+        lastCx = cx;
+        lastCy = cy;
+        grad = new SweepGradient(cx, cy, DrgEffects.DEEP_BLUE_COLORS, null);
+      }
+      long now = SystemClock.uptimeMillis();
+      float deg = ((now % 4800L) / 4800f) * 360f;
+      mat.setRotate(deg, cx, cy);
+      grad.setLocalMatrix(mat);
+      glowRimPaint.setShader(grad);
+      glowRimPaint.setAlpha(dark ? 235 : 210);
+      canvas.drawRoundRect(rf, rad, rad, glowRimPaint);
+
+      if (!animScheduled && shouldAnimate()) {
+        scheduleNext();
+      }
+    }
+  }
+
+  private static final class AccountsCard extends LinearLayout {
+    private WeakReference<BaseFragment> fragRef;
+    private final GradientDrawable cardBg = new GradientDrawable();
 
     private final LinearLayout headerRow;
     private final FrameLayout avatarStack;
@@ -161,11 +289,21 @@ public class DrgProfileAccounts {
     private final View addIcon;
 
     private boolean expanded;
+    private boolean lastDark = true;
+    private int lastSelectedAcc = -999;
+    private String lastTitleText = "";
+    private final List<Integer> lastAccIds = new ArrayList<>();
     private final List<View> toggleViews = new ArrayList<>();
+
+    // Safe translation-based drag state (NO removeViewAt/addView during drag!)
     private boolean isDragging = false;
     private View draggedRow = null;
+    private final List<View> dragOrder = new ArrayList<>();
+    private int draggedOrigIdx = -1;
+    private int draggedCurIdx = -1;
     private float dragStartRawY = 0f;
     private float lastRawY = 0f;
+    private int dragStartScrollY = 0;
     private final int touchSlop;
 
     AccountsCard(Context ctx, BaseFragment fragment) {
@@ -175,17 +313,13 @@ public class DrgProfileAccounts {
       this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
 
       setOrientation(VERTICAL);
-      setWillNotDraw(false);
       setClipChildren(false);
       setClipToPadding(false);
 
-      fillPaint.setStyle(Paint.Style.FILL);
-      baseRimPaint.setStyle(Paint.Style.STROKE);
-      baseRimPaint.setStrokeWidth(AndroidUtilities.dpf2(0.8f));
-      glowRimPaint.setStyle(Paint.Style.STROKE);
-      glowRimPaint.setStrokeWidth(AndroidUtilities.dpf2(2.3f));
+      cardBg.setCornerRadius(AndroidUtilities.dpf2(CARD_RADIUS_DP));
+      setBackground(cardBg);
 
-      // Header row
+      // Header row (no grey selector box on tap)
       headerRow = new LinearLayout(ctx);
       headerRow.setOrientation(HORIZONTAL);
       headerRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -197,8 +331,7 @@ public class DrgProfileAccounts {
           AndroidUtilities.dp(8)
       );
       headerRow.setClickable(true);
-      headerRow.setBackground(Theme.createSelectorDrawable(
-          Theme.isCurrentThemeDark() ? 0x1AFFFFFF : 0x10000000, 2));
+      headerRow.setBackground(null);
       headerRow.setOnClickListener(v -> toggleExpanded());
 
       avatarStack = new FrameLayout(ctx);
@@ -239,6 +372,8 @@ public class DrgProfileAccounts {
 
       rowsContainer = new LinearLayout(ctx);
       rowsContainer.setOrientation(VERTICAL);
+      rowsContainer.setClipChildren(false);
+      rowsContainer.setClipToPadding(false);
 
       scrollView = new CappedScrollView(ctx, AndroidUtilities.dp(MAX_VISIBLE_ROWS * ROW_HEIGHT_DP));
       scrollView.setVerticalScrollBarEnabled(true);
@@ -262,7 +397,7 @@ public class DrgProfileAccounts {
       dlp.bottomMargin = AndroidUtilities.dp(2);
       bodyContainer.addView(addDivider, dlp);
 
-      // Add Account bottom button
+      // Add Account bottom button (no grey selector box on tap)
       addRow = new LinearLayout(ctx);
       addRow.setOrientation(HORIZONTAL);
       addRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -274,8 +409,7 @@ public class DrgProfileAccounts {
           AndroidUtilities.dp(6)
       );
       addRow.setClickable(true);
-      addRow.setBackground(Theme.createSelectorDrawable(
-          Theme.isCurrentThemeDark() ? 0x1AFFFFFF : 0x10000000, 2));
+      addRow.setBackground(null);
       addRow.setOnClickListener(v -> onAddAccountClick());
 
       addIcon = new View(ctx);
@@ -304,7 +438,7 @@ public class DrgProfileAccounts {
       ));
 
       bodyContainer.setVisibility(expanded ? VISIBLE : GONE);
-      reloadAccounts();
+      reloadAccounts(true);
     }
 
     void setFragment(BaseFragment fragment) {
@@ -318,9 +452,8 @@ public class DrgProfileAccounts {
       bodyContainer.setVisibility(expanded ? VISIBLE : GONE);
       performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
       if (expanded) {
-        reloadAccounts();
+        reloadAccounts(false);
       }
-      invalidate();
     }
 
     private void onAddAccountClick() {
@@ -351,17 +484,20 @@ public class DrgProfileAccounts {
         LaunchActivity la = findLaunchActivity(getContext());
         if (la != null) {
           la.switchToAccount(accId, true);
-          postDelayed(this::reloadAccounts, 120L);
+          postDelayed(() -> reloadAccounts(false), 120L);
         }
       } catch (Throwable ignored) {}
     }
 
     private void applyThemeColors() {
       boolean dark = Theme.isCurrentThemeDark();
-      fillPaint.setColor(dark ? 0xE60C1119 : 0xF5F6F8FC);
-      baseRimPaint.setColor(dark ? 0x334080FF : 0x262563EB);
+      cardBg.setColor(dark ? 0xE60C1119 : 0xF5F6F8FC);
       titleView.setTextColor(dark ? 0xFFFFFFFF : 0xFF111827);
-      titleView.setText(DrgLang.get("prof_accounts"));
+      String title = DrgLang.get("prof_accounts");
+      if (!title.equals(lastTitleText)) {
+        lastTitleText = title;
+        titleView.setText(title);
+      }
       addDivider.setBackgroundColor(dark ? 0x1AFFFFFF : 0x14000000);
       addLabel.setTextColor(dark ? ACCENT_BLUE : ACCENT_BLUE_LIGHT);
       chevronView.invalidate();
@@ -422,40 +558,52 @@ public class DrgProfileAccounts {
       return biv;
     }
 
-    void reloadAccounts() {
+    void reloadAccounts(boolean force) {
       if (isDragging) return;
       try {
-        applyThemeColors();
+        boolean dark = Theme.isCurrentThemeDark();
         List<Integer> accIds = DrgPluginManager.getSortedActiveAccounts();
         int sel = UserConfig.selectedAccount;
 
+        // Fast path: skip heavy avatar/row rebuild if nothing changed!
+        if (!force && dark == lastDark && sel == lastSelectedAcc && accIds.equals(lastAccIds)) {
+          String lbl = DrgPluginManager.formatAddAccountLabel(null);
+          if (!TextUtils.equals(addLabel.getText(), lbl)) {
+            addLabel.setText(lbl);
+          }
+          for (int i = 0; i < toggleViews.size(); i++) {
+            toggleViews.get(i).invalidate();
+          }
+          bodyContainer.setVisibility(expanded ? VISIBLE : GONE);
+          return;
+        }
+
+        lastDark = dark;
+        lastSelectedAcc = sel;
+        lastAccIds.clear();
+        lastAccIds.addAll(accIds);
+
+        applyThemeColors();
         rebuildHeaderAvatars(accIds);
         addLabel.setText(DrgPluginManager.formatAddAccountLabel(null));
 
         rowsContainer.removeAllViews();
         toggleViews.clear();
 
-        boolean dark = Theme.isCurrentThemeDark();
         int rowH = AndroidUtilities.dp(ROW_HEIGHT_DP);
         boolean canScroll = accIds.size() > MAX_VISIBLE_ROWS;
         scrollView.setScrollbarFadingEnabled(!canScroll);
-        scrollView.setAllowInterceptLock(canScroll);
+        scrollView.setHasOverflow(canScroll);
 
         for (int i = 0; i < accIds.size(); i++) {
           final int accId = accIds.get(i);
           final boolean isSelected = (accId == sel);
-
           final FrameLayout row = buildAccountRow(accId, isSelected, dark, rowH);
           rowsContainer.addView(row, new LayoutParams(
               ViewGroup.LayoutParams.MATCH_PARENT, rowH));
         }
 
-        if (expanded) {
-          bodyContainer.setVisibility(VISIBLE);
-        } else {
-          bodyContainer.setVisibility(GONE);
-        }
-        invalidate();
+        bodyContainer.setVisibility(expanded ? VISIBLE : GONE);
       } catch (Throwable ignored) {}
     }
 
@@ -486,8 +634,8 @@ public class DrgProfileAccounts {
         selBg.setStroke(Math.max(1, AndroidUtilities.dp(1.4f)), dark ? 0xCC5B9BFF : 0xCC2563EB);
         inner.setBackground(selBg);
       } else {
-        inner.setBackground(Theme.createSelectorDrawable(
-            dark ? 0x16FFFFFF : 0x0E000000, 2));
+        // No grey highlight/ripple box when tapping an account to switch!
+        inner.setBackground(null);
       }
 
       // Avatar
@@ -497,7 +645,7 @@ public class DrgProfileAccounts {
       blp.rightMargin = AndroidUtilities.dp(10);
       inner.addView(biv, blp);
 
-      // Name + active checkmark
+      // Name
       TextView nameTv = new TextView(getContext());
       nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
       nameTv.setTypeface(isSelected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -530,8 +678,8 @@ public class DrgProfileAccounts {
         boolean changed = DrgPluginManager.toggleAccountBg(dCtx, accId);
         if (changed) {
           v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-          for (View tv : toggleViews) {
-            tv.invalidate();
+          for (int i = 0; i < toggleViews.size(); i++) {
+            toggleViews.get(i).invalidate();
           }
         } else {
           v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -550,7 +698,7 @@ public class DrgProfileAccounts {
           AndroidUtilities.dp(24), AndroidUtilities.dp(32));
       inner.addView(handle, hlp);
 
-      // Tap row to switch account
+      // Tap row to switch account (no grey selector box)
       inner.setClickable(true);
       inner.setOnClickListener(v -> {
         if (!isDragging) {
@@ -558,20 +706,22 @@ public class DrgProfileAccounts {
         }
       });
 
-      // Drag from handle immediately
-      handle.setOnTouchListener((v, ev) -> handleRowDragTouch(row, ev, true, rowH));
+      // Drag from handle immediately on touch down
+      handle.setOnTouchListener((v, ev) -> {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+          if (rowsContainer.getChildCount() > 1) {
+            startDrag(row, ev.getRawY());
+            return true;
+          }
+        }
+        return isDragging && draggedRow == row;
+      });
 
-      // Long press on row to drag
+      // Long press anywhere on row to drag
       inner.setOnLongClickListener(v -> {
         if (rowsContainer.getChildCount() <= 1) return false;
         startDrag(row, lastRawY);
         return true;
-      });
-      inner.setOnTouchListener((v, ev) -> {
-        if (isDragging && draggedRow == row) {
-          return handleRowDragTouch(row, ev, false, rowH);
-        }
-        return false;
       });
 
       row.addView(inner, new FrameLayout.LayoutParams(
@@ -593,13 +743,28 @@ public class DrgProfileAccounts {
     }
 
     private void startDrag(View row, float rawY) {
-      if (rowsContainer.getChildCount() <= 1) return;
+      int count = rowsContainer.getChildCount();
+      if (count <= 1 || isDragging) return;
       isDragging = true;
       draggedRow = row;
-      if (rawY >= 0f) {
-        dragStartRawY = rawY;
+      dragStartRawY = rawY;
+      dragStartScrollY = scrollView.getScrollY();
+
+      dragOrder.clear();
+      for (int i = 0; i < count; i++) {
+        View ch = rowsContainer.getChildAt(i);
+        ch.animate().cancel();
+        ch.setTranslationY(0f);
+        dragOrder.add(ch);
       }
-      row.setAlpha(0.88f);
+      draggedOrigIdx = dragOrder.indexOf(row);
+      draggedCurIdx = draggedOrigIdx;
+      if (draggedOrigIdx < 0) {
+        cancelDragCleanup();
+        return;
+      }
+
+      row.setAlpha(0.92f);
       row.setScaleX(1.02f);
       row.setScaleY(1.02f);
       if (Build.VERSION.SDK_INT >= 21) {
@@ -618,86 +783,86 @@ public class DrgProfileAccounts {
       scrollView.requestDisallowInterceptTouchEvent(disallow);
     }
 
-    private boolean handleRowDragTouch(View row, MotionEvent ev, boolean fromHandle, int rowH) {
-      int act = ev.getActionMasked();
-      if (act == MotionEvent.ACTION_DOWN) {
-        dragStartRawY = ev.getRawY();
-        if (fromHandle && rowsContainer.getChildCount() > 1) {
-          disallowParentIntercept(true);
-          startDrag(row, ev.getRawY());
-          return true;
-        }
-        return false;
-      }
-      // Long press should stay glued where finger currently is
-      float curY = ev.getRawY();
-      if (act == MotionEvent.ACTION_MOVE) {
-        if (!isDragging && fromHandle && Math.abs(curY - dragStartRawY) > touchSlop) {
-          startDrag(row, curY);
-        }
-        if (isDragging && draggedRow == row) {
-          float dy = curY - dragStartRawY;
-          row.setTranslationY(dy);
+    private void updateDrag(float curRawY) {
+      if (!isDragging || draggedRow == null || dragOrder.isEmpty()) return;
+      int rowH = AndroidUtilities.dp(ROW_HEIGHT_DP);
+      int count = dragOrder.size();
 
-          int idx = rowsContainer.indexOfChild(row);
-          int count = rowsContainer.getChildCount();
-          if (idx > 0 && dy < -rowH * 0.5f) {
-            rowsContainer.removeViewAt(idx);
-            rowsContainer.addView(row, idx - 1);
-            dragStartRawY -= rowH;
-            row.setTranslationY(ev.getRawY() - dragStartRawY);
-            row.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-          } else if (idx >= 0 && idx < count - 1 && dy > rowH * 0.5f) {
-            rowsContainer.removeViewAt(idx);
-            rowsContainer.addView(row, idx + 1);
-            dragStartRawY += rowH;
-            row.setTranslationY(ev.getRawY() - dragStartRawY);
-            row.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-          }
+      // Auto-scroll smoothly when near top/bottom edge of capped ScrollView
+      int[] svLoc = new int[2];
+      scrollView.getLocationOnScreen(svLoc);
+      float edge = AndroidUtilities.dp(22);
+      if (curRawY < svLoc[1] + edge) {
+        scrollView.scrollBy(0, -AndroidUtilities.dp(5));
+      } else if (curRawY > svLoc[1] + scrollView.getHeight() - edge) {
+        scrollView.scrollBy(0, AndroidUtilities.dp(5));
+      }
 
-          // Auto-scroll inside capped ScrollView when dragging near edges
-          int[] svLoc = new int[2];
-          scrollView.getLocationOnScreen(svLoc);
-          float edge = AndroidUtilities.dp(24);
-          if (ev.getRawY() < svLoc[1] + edge) {
-            scrollView.scrollBy(0, -AndroidUtilities.dp(6));
-          } else if (ev.getRawY() > svLoc[1] + scrollView.getHeight() - edge) {
-            scrollView.scrollBy(0, AndroidUtilities.dp(6));
-          }
-          return true;
+      float scrollDelta = scrollView.getScrollY() - dragStartScrollY;
+      float rawDelta = (curRawY - dragStartRawY) + scrollDelta;
+
+      // Clamp dragged row inside container bounds so it never flies outside the card!
+      float minDy = -draggedOrigIdx * rowH;
+      float maxDy = (count - 1 - draggedOrigIdx) * rowH;
+      float clampedDy = Math.max(minDy, Math.min(maxDy, rawDelta));
+      draggedRow.setTranslationY(clampedDy);
+
+      // Compute exact target visual slot index without mutating LinearLayout children!
+      int newIdx = draggedOrigIdx + Math.round(clampedDy / rowH);
+      if (newIdx < 0) newIdx = 0;
+      if (newIdx >= count) newIdx = count - 1;
+
+      if (newIdx != draggedCurIdx) {
+        dragOrder.remove(draggedCurIdx);
+        dragOrder.add(newIdx, draggedRow);
+        draggedCurIdx = newIdx;
+        draggedRow.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+
+        // Smoothly translate all sibling rows to their new slots
+        for (int visualIdx = 0; visualIdx < count; visualIdx++) {
+          View ch = dragOrder.get(visualIdx);
+          if (ch == draggedRow) continue;
+          int origSlot = rowsContainer.indexOfChild(ch);
+          float targetTy = (visualIdx - origSlot) * rowH;
+          ch.animate().translationY(targetTy).setDuration(110L).start();
         }
       }
-      if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-        if (isDragging && draggedRow == row) {
-          finishDrag(row);
-          return true;
-        }
-      }
-      return false;
     }
 
-    private void finishDrag(View row) {
-      row.setTranslationY(0f);
-      row.setAlpha(1f);
-      row.setScaleX(1f);
-      row.setScaleY(1f);
-      if (Build.VERSION.SDK_INT >= 21) {
-        row.setElevation(0f);
+    private void cancelDragCleanup() {
+      for (int i = 0; i < rowsContainer.getChildCount(); i++) {
+        View ch = rowsContainer.getChildAt(i);
+        ch.animate().cancel();
+        ch.setTranslationY(0f);
+        ch.setAlpha(1f);
+        ch.setScaleX(1f);
+        ch.setScaleY(1f);
+        if (Build.VERSION.SDK_INT >= 21) {
+          ch.setElevation(0f);
+        }
       }
       isDragging = false;
       draggedRow = null;
+      dragOrder.clear();
+      draggedOrigIdx = -1;
+      draggedCurIdx = -1;
       disallowParentIntercept(false);
+    }
 
+    private void finishDrag() {
+      if (!isDragging) return;
       List<Integer> newOrder = new ArrayList<>();
-      for (int i = 0; i < rowsContainer.getChildCount(); i++) {
-        Object tag = rowsContainer.getChildAt(i).getTag();
+      for (int i = 0; i < dragOrder.size(); i++) {
+        Object tag = dragOrder.get(i).getTag();
         if (tag instanceof Integer) {
           newOrder.add((Integer) tag);
         }
       }
-      if (!newOrder.isEmpty()) {
+      boolean orderChanged = (draggedCurIdx != draggedOrigIdx && !newOrder.isEmpty());
+      cancelDragCleanup();
+      if (orderChanged) {
         DrgPluginManager.saveAccountOrder(newOrder);
-        rebuildHeaderAvatars(newOrder);
+        reloadAccounts(true);
       }
     }
 
@@ -706,9 +871,16 @@ public class DrgProfileAccounts {
       int act = ev.getActionMasked();
       if (act == MotionEvent.ACTION_DOWN) {
         lastRawY = ev.getRawY();
-      } else if (isDragging && draggedRow != null) {
-        if (act == MotionEvent.ACTION_MOVE || act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-          handleRowDragTouch(draggedRow, ev, false, AndroidUtilities.dp(ROW_HEIGHT_DP));
+      } else if (act == MotionEvent.ACTION_MOVE && !isDragging) {
+        lastRawY = ev.getRawY();
+      }
+      if (isDragging && draggedRow != null) {
+        if (act == MotionEvent.ACTION_MOVE) {
+          updateDrag(ev.getRawY());
+          return true;
+        }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+          finishDrag();
           return true;
         }
       }
@@ -719,89 +891,31 @@ public class DrgProfileAccounts {
     protected void onAttachedToWindow() {
       super.onAttachedToWindow();
       ACTIVE_CARDS.add(this);
-      reloadAccounts();
-      scheduleAnim();
+      reloadAccounts(false);
     }
 
     @Override
     protected void onDetachedFromWindow() {
       super.onDetachedFromWindow();
+      if (isDragging) {
+        cancelDragCleanup();
+      }
       ACTIVE_CARDS.remove(this);
-      animScheduled = false;
-    }
-
-    @Override
-    protected void onWindowVisibilityChanged(int visibility) {
-      super.onWindowVisibilityChanged(visibility);
-      if (visibility == VISIBLE && isAttachedToWindow()) {
-        reloadAccounts();
-        scheduleAnim();
-      }
-    }
-
-    private void scheduleAnim() {
-      if (animScheduled || !isAttachedToWindow()) return;
-      animScheduled = true;
-      postDelayed(() -> {
-        animScheduled = false;
-        if (isAttachedToWindow() && getWindowVisibility() == VISIBLE && isShown()) {
-          invalidate();
-          scheduleAnim();
-        }
-      }, 32L);
-    }
-
-    @Override
-    protected void dispatchDraw(Canvas canvas) {
-      float w = getWidth();
-      float h = getHeight();
-      if (w > 0 && h > 0) {
-        float ins = AndroidUtilities.dpf2(1.4f);
-        rf.set(ins, ins, w - ins, h - ins);
-        float rad = AndroidUtilities.dpf2(CARD_RADIUS_DP);
-
-        boolean dark = Theme.isCurrentThemeDark();
-        fillPaint.setColor(dark ? 0xE60C1119 : 0xF5F6F8FC);
-        canvas.drawRoundRect(rf, rad, rad, fillPaint);
-
-        super.dispatchDraw(canvas);
-
-        // Faint static rim so the dark part of the SweepGradient stays framed
-        baseRimPaint.setColor(dark ? 0x383B82F6 : 0x262563EB);
-        canvas.drawRoundRect(rf, rad, rad, baseRimPaint);
-
-        // Shimmering SweepGradient border matching bottom chat input box (DrgEffects.DEEP_BLUE_COLORS)
-        float cx = rf.centerX();
-        float cy = rf.centerY();
-        if (grad == null || Math.abs(cx - lastCx) > 4f || Math.abs(cy - lastCy) > 4f) {
-          lastCx = cx;
-          lastCy = cy;
-          grad = new SweepGradient(cx, cy, DrgEffects.DEEP_BLUE_COLORS, null);
-        }
-        long now = SystemClock.uptimeMillis();
-        float deg = ((now % 4800L) / 4800f) * 360f;
-        mat.setRotate(deg, cx, cy);
-        grad.setLocalMatrix(mat);
-        glowRimPaint.setShader(grad);
-        glowRimPaint.setAlpha(dark ? 235 : 210);
-        canvas.drawRoundRect(rf, rad, rad, glowRimPaint);
-        return;
-      }
-      super.dispatchDraw(canvas);
     }
   }
 
   private static final class CappedScrollView extends ScrollView {
     private final int maxHeightPx;
-    private boolean allowInterceptLock = false;
+    private boolean hasOverflow = false;
+    private float downY = 0f;
 
     CappedScrollView(Context ctx, int maxHeightPx) {
       super(ctx);
       this.maxHeightPx = maxHeightPx;
     }
 
-    void setAllowInterceptLock(boolean lock) {
-      this.allowInterceptLock = lock;
+    void setHasOverflow(boolean overflow) {
+      this.hasOverflow = overflow;
     }
 
     @Override
@@ -817,22 +931,28 @@ public class DrgProfileAccounts {
       super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
+    private void setParentDisallow(boolean disallow) {
+      ViewParent p = getParent();
+      while (p != null) {
+        p.requestDisallowInterceptTouchEvent(disallow);
+        p = p.getParent();
+      }
+    }
+
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
-      if (allowInterceptLock) {
+      if (hasOverflow) {
         int act = ev.getActionMasked();
-        if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
-          ViewParent p = getParent();
-          while (p != null) {
-            p.requestDisallowInterceptTouchEvent(true);
-            p = p.getParent();
+        if (act == MotionEvent.ACTION_DOWN) {
+          downY = ev.getY();
+        } else if (act == MotionEvent.ACTION_MOVE) {
+          float dy = ev.getY() - downY;
+          if (Math.abs(dy) > 4f) {
+            int dir = dy < 0 ? 1 : -1;
+            setParentDisallow(canScrollVertically(dir));
           }
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-          ViewParent p = getParent();
-          while (p != null) {
-            p.requestDisallowInterceptTouchEvent(false);
-            p = p.getParent();
-          }
+          setParentDisallow(false);
         }
       }
       return super.onInterceptTouchEvent(ev);
@@ -840,20 +960,18 @@ public class DrgProfileAccounts {
 
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
-      if (allowInterceptLock) {
+      if (hasOverflow) {
         int act = ev.getActionMasked();
-        if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
-          ViewParent p = getParent();
-          while (p != null) {
-            p.requestDisallowInterceptTouchEvent(true);
-            p = p.getParent();
+        if (act == MotionEvent.ACTION_DOWN) {
+          downY = ev.getY();
+        } else if (act == MotionEvent.ACTION_MOVE) {
+          float dy = ev.getY() - downY;
+          if (Math.abs(dy) > 4f) {
+            int dir = dy < 0 ? 1 : -1;
+            setParentDisallow(canScrollVertically(dir));
           }
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-          ViewParent p = getParent();
-          while (p != null) {
-            p.requestDisallowInterceptTouchEvent(false);
-            p = p.getParent();
-          }
+          setParentDisallow(false);
         }
       }
       return super.onTouchEvent(ev);
@@ -972,16 +1090,12 @@ public class DrgProfileAccounts {
       float w = b.width(), h = b.height();
       float ox = b.left, oy = b.top;
       p.setColor(Theme.isCurrentThemeDark() ? ACCENT_BLUE : ACCENT_BLUE_LIGHT);
-      // Outer circle
       float cx = ox + w * 0.46f, cy = oy + h * 0.5f;
       float r = Math.min(w, h) * 0.4f;
       c.drawCircle(cx, cy, r, p);
-      // Head
       c.drawCircle(cx, cy - r * 0.22f, r * 0.28f, p);
-      // Shoulders arc
       RectF sh = new RectF(cx - r * 0.52f, cy + r * 0.12f, cx + r * 0.52f, cy + r * 0.82f);
       c.drawArc(sh, 195f, 150f, false, p);
-      // Small plus badge at bottom-right
       float px = ox + w * 0.80f, py = oy + h * 0.72f, pr = w * 0.13f;
       c.drawLine(px - pr, py, px + pr, py, p);
       c.drawLine(px, py - pr, px, py + pr, p);
