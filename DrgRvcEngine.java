@@ -399,7 +399,7 @@ public class DrgRvcEngine {
   public static final class ConvertedAudio {
     public final float[] samples;
     public final int sampleRate;
-    ConvertedAudio(float[] samples, int sampleRate) {
+    public ConvertedAudio(float[] samples, int sampleRate) {
       this.samples = samples;
       this.sampleRate = sampleRate;
     }

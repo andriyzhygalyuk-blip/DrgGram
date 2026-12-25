@@ -461,11 +461,11 @@ public class DrgVoiceAI {
   // ===== RAW PCM CAPTURE DURING VOICE MESSAGE RECORDING =====
 
   public static boolean shouldCaptureCleanPcm() {
-    return capturing && isInstalled();
+    return capturing && DrgPluginManager.getVoiceMode(UserConfig.selectedAccount) > 0;
   }
 
   public static void beginRoundVideoCapture() {
-    roundVideoCapturing = isInstalled();
+    roundVideoCapturing = DrgPluginManager.getVoiceMode(UserConfig.selectedAccount) > 0;
   }
 
   public static void endRoundVideoCapture() {
@@ -473,22 +473,59 @@ public class DrgVoiceAI {
   }
 
   public static boolean isRoundVideoRawMode() {
-    return roundVideoCapturing && isInstalled() && DrgPluginManager.getVoiceMode(UserConfig.selectedAccount) > 0;
+    return roundVideoCapturing && DrgPluginManager.getVoiceMode(UserConfig.selectedAccount) > 0;
   }
 
   public static boolean shouldProcessVideoNote(int account) {
-    return isInstalled() && DrgPluginManager.getVoiceMode(account) > 0;
+    return DrgPluginManager.getVoiceMode(account) > 0;
   }
 
   public static boolean shouldProcessVoiceMessage(int account) {
-    return isInstalled() && DrgPluginManager.getVoiceMode(account) > 0;
+    return DrgPluginManager.getVoiceMode(account) > 0;
+  }
+
+  // Hybrid 3-tier AI voice conversion:
+  // 1) Free Cloud GPU Seed-VC v2 (10/10 indistinguishable real human voice when online)
+  // 2) Local Offline 22.05 kHz Studio OpenVoice V2 (when offline or ZeroGPU cooldown)
+  // 3) Local Built-in DrgVoice DSP (zero-download offline safety net)
+  private static DrgRvcEngine.ConvertedAudio convertHybrid(
+      short[] inPcm, int inSr, int mode, java.util.concurrent.atomic.AtomicBoolean cancelFlag, boolean[] fromCloudOut) throws Exception {
+    if (fromCloudOut != null && fromCloudOut.length > 0) fromCloudOut[0] = false;
+
+    // Tier 1: Online Cloud GPU (Seed-VC v2 -> MeanVC2)
+    DrgRvcEngine.ConvertedAudio cloud = DrgVoiceCloud.convert(inPcm, inSr, mode, cancelFlag);
+    if (cancelFlag != null && cancelFlag.get()) return null;
+    if (cloud != null && cloud.samples != null && cloud.samples.length >= 1000) {
+      if (fromCloudOut != null && fromCloudOut.length > 0) fromCloudOut[0] = true;
+      return cloud;
+    }
+
+    // Tier 2: Offline 22.05 kHz Studio OpenVoice V2 (if installed)
+    if (DrgRvcEngine.isInstalled()) {
+      DrgRvcEngine.ConvertedAudio local = DrgRvcEngine.convert(inPcm, inSr, mode, cancelFlag);
+      if (cancelFlag != null && cancelFlag.get()) return null;
+      if (local != null && local.samples != null && local.samples.length >= 1000) {
+        return local;
+      }
+    }
+
+    // Tier 3: Zero-download built-in DSP fallback (when completely offline & pack not downloaded)
+    short[] dspCopy = Arrays.copyOf(inPcm, inPcm.length);
+    int dspSr = inSr > 0 ? inSr : 48000;
+    for (int off = 0; off < dspCopy.length; off += 2048) {
+      int n = Math.min(2048, dspCopy.length - off);
+      DrgVoice.processShortsPcm(dspCopy, off, n, dspSr, mode);
+    }
+    float[] f = new float[dspCopy.length];
+    for (int i = 0; i < dspCopy.length; i++) f[i] = dspCopy[i] / 32768.0f;
+    return new DrgRvcEngine.ConvertedAudio(f, dspSr);
   }
 
   // ===== MP4 VIDEO NOTE (ROUND VIDEO) AI VOICE CONVERSION (ZERO VIDEO RE-ENCODE!) =====
 
   public static File processMp4VideoNoteIfNeeded(int account, File mp4File) {
     final int mode = DrgPluginManager.getVoiceMode(account);
-    if (mp4File == null || !mp4File.exists() || mode <= 0 || !isInstalled()) {
+    if (mp4File == null || !mp4File.exists() || mode <= 0) {
       return mp4File;
     }
     final java.util.concurrent.atomic.AtomicBoolean cancelFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -530,14 +567,17 @@ public class DrgVoiceAI {
         return mp4File;
       }
 
-      // 2. Run NaturalSpeech 3 FACodec V2 ONNX conversion
-      DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(rawMono, inSr, mode, cancelFlag);
+      // 2. Run Hybrid AI conversion (Seed-VC HD GPU online -> OpenVoice V2 offline -> DSP fallback)
+      boolean[] fromCloud = {false};
+      DrgRvcEngine.ConvertedAudio conv = convertHybrid(rawMono, inSr, mode, cancelFlag, fromCloud);
       if (cancelCurrentRun || conv == null || conv.samples == null || conv.samples.length < 1000) {
         return mp4File;
       }
       normalizeSoftLimit(conv.samples);
-      applyRolePostPolish(conv.samples, conv.sampleRate, mode);
-      normalizeSoftLimit(conv.samples);
+      if (!fromCloud[0] || !DrgVoiceCloud.isPureNaturalCloudMode(mode)) {
+        applyRolePostPolish(conv.samples, conv.sampleRate, mode);
+        normalizeSoftLimit(conv.samples);
+      }
       DrgVoiceProgress.update(92, 99, DrgLang.get("vai_stage_enc"));
       short[] aiMono = resampleFloatToShort(conv.samples, conv.sampleRate, inSr);
       if (aiMono == null || aiMono.length == 0) {
@@ -783,7 +823,7 @@ public class DrgVoiceAI {
 
   public static void beginCapture(boolean isResume) {
     synchronized (CAP_LOCK) {
-      if (!isInstalled()) {
+      if (DrgPluginManager.getVoiceMode(UserConfig.selectedAccount) <= 0) {
         capturing = false;
         return;
       }
@@ -884,7 +924,7 @@ public class DrgVoiceAI {
       inSr = captureSr > 0 ? captureSr : (encodeSr > 0 ? encodeSr : 48000);
       closeCaptureLocked(false);
     }
-    if (joinedOgg == null || mode <= 0 || !isInstalled() || rawFile == null || !rawFile.exists()) {
+    if (joinedOgg == null || mode <= 0 || rawFile == null || !rawFile.exists()) {
       if (rawFile != null) rawFile.delete();
       return joinedOgg;
     }
@@ -914,7 +954,8 @@ public class DrgVoiceAI {
         return joinedOgg;
       }
 
-      DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(inPcm, inSr, mode, cancelFlag);
+      boolean[] fromCloud = {false};
+      DrgRvcEngine.ConvertedAudio conv = convertHybrid(inPcm, inSr, mode, cancelFlag, fromCloud);
       if (cancelCurrentRun) return joinedOgg;
       if (conv == null || conv.samples == null || conv.samples.length < 1000) {
         FileLog.e("DrgVoiceAI: voice convert returned empty/short");
@@ -925,8 +966,10 @@ public class DrgVoiceAI {
       }
 
       normalizeSoftLimit(conv.samples);
-      applyRolePostPolish(conv.samples, conv.sampleRate, mode);
-      normalizeSoftLimit(conv.samples);
+      if (!fromCloud[0] || !DrgVoiceCloud.isPureNaturalCloudMode(mode)) {
+        applyRolePostPolish(conv.samples, conv.sampleRate, mode);
+        normalizeSoftLimit(conv.samples);
+      }
 
       DrgVoiceProgress.update(92, 99, DrgLang.get("vai_stage_enc"));
       int outSr = encodeSr > 0 ? encodeSr : 48000;
