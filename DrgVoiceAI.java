@@ -1,0 +1,1109 @@
+package org.telegram.messenger;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.os.SystemClock;
+import android.util.Base64;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.Theme;
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.LongBuffer;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import ai.onnxruntime.OnnxTensor;
+import ai.onnxruntime.OnnxValue;
+import ai.onnxruntime.OrtEnvironment;
+import ai.onnxruntime.OrtSession;
+
+public class DrgVoiceAI {
+  private static final String DIR_NAME = "drg_voice_ai";
+  private static final String ENC_FILE = "tone_extract.onnx";
+  private static final String CONV_FILE = "tone_color.onnx";
+  private static final String READY_FILE = "ready.ok";
+
+  private static final String ENC_URL =
+      "https://huggingface.co/Hinotsuba/OpenVoice-ONNX-v2/resolve/main/tone_extract.onnx";
+  private static final String CONV_URL =
+      "https://huggingface.co/Hinotsuba/OpenVoice-ONNX-v2/resolve/main/tone_color.onnx";
+
+  private static final long MIN_ENC_BYTES = 2_000_000L;
+  private static final long MIN_CONV_BYTES = 100_000_000L;
+  private static final int MODEL_SR = 22050;
+  private static final int N_FFT = 1024;
+  private static final int HOP = 256;
+  private static final int N_BINS = 513;
+  private static final int REFLECT_PAD = 384;
+  private static final int TONE_DIM = 256;
+  private static final int CHUNK_SAMPLES = MODEL_SR * 6;      // 6s per ONNX chunk (safe RAM on all devices)
+  private static final int OVERLAP_SAMPLES = MODEL_SR / 10;   // 100ms crossfade
+  private static final int MAX_CAPTURE_SAMPLES = 48000 * 60;  // cap raw capture at 60s
+
+  private static final Object CAP_LOCK = new Object();
+  private static volatile boolean capturing = false;
+  private static volatile int captureSr = 48000;
+  private static volatile File captureFile = null;
+  private static FileOutputStream captureFos = null;
+  private static int captureSamples = 0;
+  private static volatile boolean downloading = false;
+
+  private static final Object ORT_LOCK = new Object();
+  private static OrtEnvironment ortEnv = null;
+  private static OrtSession encSession = null;
+  private static OrtSession convSession = null;
+  private static long lastOrtUseMs = 0L;
+  private static final Runnable ortIdleCloser = () -> {
+    synchronized (ORT_LOCK) {
+      if (SystemClock.uptimeMillis() - lastOrtUseMs >= 115_000L) {
+        closeSessionsLocked();
+      }
+    }
+  };
+
+  // Periodic Hann window (length 1024) matching OpenVoice V2 spectrogram_torch
+  private static final float[] HANN = new float[N_FFT];
+  static {
+    for (int i = 0; i < N_FFT; i++) {
+      HANN[i] = (float) (0.5 - 0.5 * Math.cos((2.0 * Math.PI * i) / N_FFT));
+    }
+  }
+
+  // Real OpenVoice V2 256-d speaker embeddings (from myshell-ai/OpenVoiceV2 base_speakers/ses)
+  private static final String[] EMB_B64 = {
+    // mode 1
+    "axNLPxM5dDz+/DY9LGvEPgNdkT5ANhI8y0pUPK+UW781KBy+Apcuv+fXHL9KCtW9rOKdPVKc6r3CIO+9FyA/P1hnFj+rgRs/QvNNP9Cqz727nMc+2ReKvyff"
+      + "GD/wlf2+DTf4PV68yb4zkDy+b1qDPlNqYD5jtgM/K8zHv9CO473Ljp0+PfygPsshtD7ILa2+inDvvoAbMD4SJvs95OsWPx/7fb2wJ9e+aL3evhpSGD9yZ0+/"
+      + "4b0/P49h6L984AY/2uq6PjIPGz9Z+w6//6Sqv2OFeb67IQw/s5z4uhKuiD5yryE+Ap06v4pQE78iU/690OmHvmsDjT7HF1m9+7BVP6xGPj47sZu+X8BYPuvo"
+      + "hT7z+VQ/nxaLPRKI67+7WcE+6rKRPirZXr/LkKW/uTIXPy64Sj6zKTG/Zg8ZvRMeVj/t0Aa/TxExPjEXAD1R1Ms+/OVCvxi4vD4cUCI/3fcUv5Uuj76TXg+/"
+      + "SABSv49ROD/t9ii+yfaLPCAcGr82NDE+DyMTv8pP7Tugzxo/swhwPuC41j79oYw+Z+9Cv1/pA77UAzK+mwUFPWVHB788QT8+8DwhPhtrNz79RBs/4Fmcvm7m"
+      + "sz4gYWS9Uhqdvcqyzb4NyKm+B8sdv4hfWD96FoG/TpWBPxshaz76LMC+2PGDvwBOHT9TDZjAmJfXvLo/LT7JxMc+cDLdPRpkEL+tevq+y6X2PsqnK7+nrIU+"
+      + "+7fjvrtTAb+QK4U+FxsBP4UYVb6gKuU+zX69PbtLw77wTNE9k9I4v21Qer/XdZm+1hySP1+86j4ui0e99xHGPmoj1b6CBkC+3fZyv482sT5D9Ao9qzE+P2N1"
+      + "c7+t8U++3YOfv6UL1L2KXN0+C40xv6qQML9avZ+78oYnP2snAz84TBc+/MEev6uOwr33oM68wKrYvnHuDD5QoQ0/Uts1P7q0275jUy2+P3dSPX3M3r4VZG6+"
+      + "9421Pb/PNr5r0FI9wyjXPOZtpD8Q0tc+UrZTvZNjqD4I2vu8Yvopv1u6h77FRnY+bX2OPngTsT2yFUK/GiDXvwbJqL4yO86+O7yWPj0D976VZSu+VwmIvlcu"
+      + "hT+9tVA+bO2Gv8Iz4rxXg9E+14mYvxK64zxHZ4i/IBM3vS8EP798GL4+4CTXvv/qOT4IgmU/oHO8vhtJlr4rooM+u+T3vs88bL6jTOM9Y7lBP4FCqL7bEUk+"
+      + "sDkLPkomPz5PJ4Q+hD2IvtqwiD3NVVs/f21/P5Pt6L7bX3G/dWZJPyXQo75lzTw+M3QXP3rWDr+h2wA+K6MAPxvPBL+73Y29AkejPrN1Jr8Dv36+yhruPboq"
+      + "ED/14a69n28Cvy3da78T/Uw8fYhlPr1g4T6x3oe+4fWqvg==",
+    // mode 2
+    "UaswP7WCg7y4Wj2+svd2vmPoDD5LVlM+8bCiPrzW1T2lgDc/0cSRPwwS6L1lMd0+g+U9PqtvRb6bywO/f/gJvqFds72fS4w+HfPaO45/lL/2CoM9QaSIvzab"
+      + "HD+3bLy9a5Ebv867NDsN+ze/ZjuTPh0Yjz7TNeO+4Cc7v/yYmb7oMQ8+LHl5vV/BEz60XVG9fWZOvst8ND8MlbI+1wznPqB2Cr+NQZA+y9o4v4/E1Lx2+2S+"
+      + "AWwEP3QnHsAwKLq+zb6aPggLKj/D3Ws9jbQZwDYfBr/UhOE+jjOovpQFej8h6RA/f1nsvSfnGr8WXAm9jfr0PoS/N76/0s89kP+GPwyu/z04odc9oMEhvysq"
+      + "PT8Ru0s+avIBvkV097/xhEc/cTFJPyU6kr8C4829LEMJvoeLuz5o7D6/FdcrP7U0Bz+OUys/uyZEvRRdEr3MQ7Q+XEigvoG7db71oC0/dKGqviZmSTy2gha+"
+      + "wn6nvtYVgj9DplE+XozvvQzbkj0DG5s9Ee8UPpm9AT/a/pk9ApVVPkMOXD7zDgk/vPqsPVTyYD3fQYQ99Sk0P54Kwjx9oCS+TjZrPSlyGb/chjA/Jv/Dvopl"
+      + "vL0/vm6+zsXWPQBrh73SY3M/iwfcvmEOTD9M0KS/D/CWPydn8z6yrGW/2jTmvo3sAD8hRanAFj4AP/SPkro/U7a+vw9MPt4qsL9y0Tq/qao2Pz13Fr4Oo4s+"
+      + "ipR9vvNW+L4C0LE+otlHvh0AvD0ciC8/nGUNP9JiSD93eBk8KlT2vIlzs74VZyI/N3U2PxARgD+uKZ4+BiOrPeBb4T7hgoa9kvWsv2renb70WEa+L1TtPv1y"
+      + "oL+vXO2+IEjmvWik6z6Ddik/YyWQv63GKL9JW0S/QQGGPiIG2T7jDqw/LnFXv5NlHb3v+Bw/1czGvtpXmT7M11I/rX3SPkrNHr8oNko+DeeqvLFW+D6HcBS/"
+      + "shrfvrad6T5NwRi/wj+sPpHsqj+ZM0Q/MPnkPuQWhz57RKS+6bYVPrmQLb4ZfBC/JV+Lvg+rLb2tTOK/MND/v8djA79Mosm+IGUNvc9ldz0ZUzG/5Rxhv97D"
+      + "Oz9H+wc/jzedvvnUvT47h1C+m6nhvjOx7L593lG+XgsaP9OhRL9VO2e+jmIIvvPYBD1sFR+97he/vs3EsbxYVQA/2idQPqVxqb7AuLs+CZocPypJVz1V7mK/"
+      + "lceNPkyyJz50UQO83RTjPqbu3by+axw+1GeMPzOcn77KY2a+1LaHPiHiZ74aCFq9/ND8Pjg/oz48zHK+xFM5P6CZSD/lnSU+lb8uvti7db78bxG++GNFPcAf"
+      + "7D6dI+y+FnCJv+eO573SPme+feJbPGdmMD/Fc5U9YcwxPg==",
+    // mode 3
+    "BnzavS2qPb5SN8q9IaI5PhPvWT/ejWS+HjW1Pvy0Cz8+mPq+v2xmvuHojr7qWRC/oFGMPuxi/j0Hngc+E7ThvkAuvz07njI/cc+2P+XWvL57wwk/veUhvxrr"
+      + "kL2Cyg+/ANsavjWVSD9M4iG/GruAP6MtXL7YFmQ+E7i6vlVsLz4dvIA/r3YxvR8qqD7YFL++5AqOvhG7Gj+8Kqu+yxlbP2Xf1b3pYka8c9alvpjY4j6odUy+"
+      + "GDs8PoorFcDrVLO9vHzpPq9S9j5VSCa+F5cTwAqkGr+0E54+IvwHv8inLD8cyTu+Elz3Phadir4FCIo+AFBePgykdrzsjh68eKaPvuB3tj6mudA9n2RDPhOd"
+      + "Tj/PaKc/kL6yvmBv/L+TUyW/8SW5PqB2u755QCG/GCXyPu33Er/Fm7W+UouOPPkrgj8x0pK/lUKhPkbWvT4b0f0+mXVzv87kaD5rX1g/xuNKv0WbVj65EDO/"
+      + "/nd7PpgZgT8JTRu/aFM4Ppl9BL/SnH++fR5Mv32wpL1zz7C9jd6SvSPwpz4dvTI+ODnePviXij8DMRK9+wXOvEhaSb2lPaW+H46uPqaPkb46mxZAv9HrPnDC"
+      + "IL/N5jA/ekkHv+xWu72FLRs+u1zBvhBGC77q4oe/U8OhP1KjCj+5BvM+bwKiv0MkaT4JYW/A5qSuPUITcD+CDsg9VQKnPUnmmz0beGU+O8XZvG9RrT2voTe+"
+      + "qLsPvuA2Arwyskg+bFjlPhgoPr5smXc+4KtWPzKK+j6lhpy+ScjsvRDtMr/F/PA8RvPWPz/Lhj6Wt6k9QkkTv5l6zD0QecG+ktkbv45ZYT7pmfe+8Gi3Po1P"
+      + "xb61Pny+vFIsvqZAwr5Cv7W8+bLcv5nPTz645aq/wwaCPR0BQj9/ESI/w2E4v0MbQb/Z8hy8GGHbvrYfGD/J1mw/rzCNPkA0Br7ym+s+b8yDP7O0Uz4ZHsy+"
+      + "tFGGP4CY/z7PaUG+L/zMvvPaxD/0ii4+RmNOvgLYoL5sJJo+XXzLPmNGm78P8YO+WFCgvl4Jcz5JDE+/4NU/v4YghL+cUGS+YHhCPJmts72T60+9GZZNvvij"
+      + "/z3QeAo+at2Sv1/b2j58QOQ+WC0pv4msDb1uTg6/oOi0vJXej7ss98s8oOVcv3i0PT4PJJo+aa/+vdLMnj8JKDw/ij8Dv0CGHTxF43I/cgZsPo/W3D0SOTo+"
+      + "qYp0vzn4GD8LrcQ+XYOgvkwTqD5mcGo/V24hP7i5CD4cqli/SR1bPzzIvL0TO4Y+i7G+vq81T74wJK69NXm/PlF+ib2euBk/po3QvmuYcb8yZwy/DKGmu50S"
+      + "Ab6Quii+UZwGvtwlnT5PfWw/NeWjvvBbLb2LePu9Zs7fPg==",
+    // mode 4
+    "gKmtPlOg8744bNu99d8Av9xUmD8DnWs9GmM2v+KL+b3Pewo+X29Ovjzd7b6ZcCu+ssArPhjXJj+abRM/LO02vY1Vpz2LFOY+TayEPz3BSb+lMQA+dlq8vubq"
+      + "4r6FI6e/eC0+v1Y4vz0Zd6y/7eG3PnrvjD+jbt86orBSv//BmD7QUBk/nvriviDmuT+E4CU/S2zjvnBGKD8QgRu/eAEeP9OYRL+bDvY9UF8bvtJwET8MHsA+"
+      + "UqxqvPWnRMB4G4c/IgZfPye8lz4Nkaq+KSY+wI/ksb8AfDI/rRMvv+/lOz84Qsw94iAiPlXvR7/4imO/na6XP+RThz64TwO/Xa1APXg0RTzV8pG+POaCPiMO"
+      + "nD/IsXk+TNO9PhkWWr/PTOa9ABCSPlOLQz5gb8O9BauePygTO75CKs6/DMPzvT5a5D69UoG/Q0Ocv/KMgz8/Yz8+P+Wtv/hTxT675qO+DQ5KPjJuLL2tRKK+"
+      + "iHOePga2XT/zIeG+46DGvpyKPL9q5xe//HwLv6Yq9b2iUp2+qyXLPcfqhL81aRy8EtvKPTh2DD4IukE/ItrLPQ+//z6YiDK/pujnPKgzMT6InXtA8AH+PuO+"
+      + "zL5W7yo/iGw+v2wVgj4Jen0+vV6lvTWtg71RA7m+Ej5bQBAqOz/DqTi9zOtrv+YHhb5Rr5y/VQZJPnJvoT+2CG+/gp7zvvupLD/8Y6G/naiEvSb/vj7j6A2+"
+      + "bzzuvuvK3r5atKE+wz/qvHcajz59kRE+PxPNP0VNEj8N7Te+Gmy1PJb2Hb+YcxK9VDIPQM+Gd78jQYi7H5whP7xPTr54XAy/evmVv9yjK74yHCA+V5IPPw+U"
+      + "ur4Vdeo93zDsvhII7r0JT3e/vXgxvzfKsL6xYJC/rWvLPs0MNj9Rio8/MkAqv/A0nr4G9Lo+LMZPvyXK2zzDpss/e615PzjNdr6TdYq+UuTFP/js3D4QaDK/"
+      + "hceNPs3JKT+qsSK+DzdGPZuF5T/pEW++jyV1v9KV271/3mS+NR/zPrVwmr/D+Og+k97QPpIcaD71W94+XQA7v8xRUb8SKa2+fEV6vhIgmT4B/pC/oEQiv5ho"
+      + "9j5yH20/giCtv0I1cD943dC+11MzPtgJwT4mgtO+oFjQPfKx277o0R0+O7SvOzb0HD04Zxg/mfjOvnuIyT4SMBo/PY2yPZJdhL8of4W+XqWMPnxNVD7V6n8/"
+      + "HeUzvykl9D5zIzk+RcBxvkNo0r19BRs+YD+RvOtkr73os3u8z98JPvOCnb6PrRk/L42UPk6+VL7GT1E+A9Tzvfswzj5MFXI/Bk+TvgAMAr5fDP2+EvOcvxAF"
+      + "GT4anh+/ZTNovyzpbb42Rb4/Mi8mP/euAj8tqK89fApbPg==",
+    // mode 5
+    "fARJPwix+D3DB9i+WhEaP6+zu761nEQ/v1N4PnUib786Z6i+4wkHPClv4D2NVaw+SHRmP4hQUD+v2Kq7IKWYPqoQCD/8hB8/3iBxPsOYiLzwnb0+Uh/Mv8AT"
+      + "hz8ojo2/wznDPcg+OT7qeoG/s+1avnuBb7+QbTO+kjBHv44eWz0T5Xs+1R/Ivmr6Dj6V9dK+7Dt2Pr3aQj8ei1c+aDJQP/I2BD71ThY/IdMYvhY0C74IK1C8"
+      + "SCNsP3U9A8Ai47++pegLPzraHT5jxVw92suxvxlLVL+oQo0+XylEP59nfr641Gs+Pr4uv5KRJL8t4A8/OdYLv2DNtD9A/3K92xMoP4WvhzwlbSE/9pcKvy5N"
+      + "nz9zrqY+dRSXvQAlob+As6c9FhA5P87ep78Se9O+4yNjvnjZWj8lZ66/nes3vo/xYL4lsPK+/oBgvVNb2T5Wdm2/fdhKvzXctL5wjYE++IySv6HEFr/seaW+"
+      + "qysYv6uw2D5/StC+bN6ePcAP677qQao+aHKHvvc6n72TgEy9zbDHPdyA2L6VYkg/2//xvtNl674DGgu/aae8PR00Ob+T0lI/IpG6P6cJob6rnfg+MBs6PuUI"
+      + "Er2GqUS+Pjv7vYz+UL96EQE/a5qkvlZw9D7gdoq/EnmXPy6s6z4+xHw97eUzvrsVsr7AIpzAu6CHv9iZuz4fofC96s2VPtMg6L8UEI++q0CuPgV+J7/I3gc/"
+      + "RTyTv5rAFr9J16A8PfoTvSvSBb/CL6I9TYIvPcnvtz4ZvNw+kuFHvyJLv74780Y/r4IVP4MyED6FYfm9PFenPWUWbL2AxCg/NoSRvzPBND8YsXM7AMU7vXsS"
+      + "vr9dDsY+ddiIPuYhQz/SuSg/bF1Sv+Uktb1pYyW/TqNxPvbO9T4FCES/+ckzv8MK+D4z3wq/Ixkcv0DnnT3QsBE+R9a5P0oRh7/ib4O+6FYcvg9YJj8cCP++"
+      + "djJoPv2iSr68gx8/pdZRPDZMRT+1tvQ+dnMHvTOK6z6SqXq+NeMPP/JCBr/lSAG/ivgWv8/3qT5GH8y/uqqYv9XKh78PkWC/wLcOP8wUQD75lru9jMlOv8Jm"
+      + "lD7SLoE/GfcjvxTXFj/CcCQ9Kds7vjVMtr1QZY6/AqUXP+mYAr/ZW82+WD9wv8sWTT+yiXg/+BymvpLbqDuVXmU+8giEvZUf7r717hI/vphXPgnzfj7HW6a/"
+      + "mZ8mvthysj3Mr0c+Kj2gvoR0H7894Io/ch3UPxPvpL9pC/+7kpldP/PKT74N0E0/ovy1PuLcGb+6gJ+/6t+GPziN5D3KeY8+nMIVPvZ0EL9KqwC/+4Iqvkxz"
+      + "eT87aUe/+PDHvuIhlj7TVko+7k+bvsZbaT5WzjG+bVSaPQ==",
+    // mode 6
+    "8wJ+P7zeKr8iIa0+O8kiP5cV4T4KMde+Vt2VvS9VJb/NZWs+1Y84v6shbr/cIK2/k1OovmWMqb73NQi/MwLIvhChjT+fUBE/vxE8P/SGFr8aSR4/LRB5vmeT"
+      + "Zb0zmCy/6sozPbqcWr4x7RW+05KIPQqqUT8aamK+UNDpvVON1D1D5BM+EdGpPsfqbD//9wi+7y6jvvveXz+VqRy/e+4avVWyXr51PxS/HYM2Pb9bcT6HVMS+"
+      + "HcitPgmTDMBWMZo/0mmVvePADD/65AK/+1m/v2CDHL6/N9g+Vx34PW9/NT9wJx8/94AWv8R0wL8nTRw/iyQKP21cXr1L8MM911YOPxrBjz7sKau+8Fg0PS/O"
+      + "qz5F7hI/k2EEPwXKuL/k7sY+EHI2Po05073rG4W/ivxMP4aVx77Tea2/IO6RPfPWjz+4w16/kz0cvrGyxD4Qqhe+owiqvy48Bj/H99g954cavftTHL7axwq/"
+      + "RftBvychHT/HNge/GopOvvtOTb8TuDU/kjsPvzt7mz2FK1Q+I0x3vhPGyD6pizA/PTBWv+MPRr+rgdI8YiUaP7galz5PI1O+c+6pvjQJMD4oC9k/19iLPlAy"
+      + "Lb6RbK0+rLoqPpr04b5DHSm9JTY7vyrtpz9VwB6/UZiRP1KDAD/fwQm/N/FHvwIx3L1rkWjABA2IvdOttD7Ts0W+g/0IvzH8Q76NZLC8aQMSPgq4U708HJa+"
+      + "A1c5PqpltL2NVWI+GTwFP3Dskr5TNaa9muVZP6Odxz4CqC6+VeIfPkLttr7nxYA5Y73nPwew5DxKG6g+c1wGP0UEgr99bMW+cDZzvmN/br4yKe28WEJbvtgu"
+      + "T7/HaTI+q7UCv7chQT3w3To8r/ppv0SShL/HT5y9b41BP//FWD/VUJ8+4WMuv6X5N7+/Vdg91R0nvq3v7T1GB4s/IVUKPz2U+D7D15q+F6vmPggTsr5XBS6/"
+      + "uFdQPh8MFD5EhZ++VDQEPp22Vz9gO8w+IFmKPLrv5j7HSKe9u866vi3Wj7+qEdI9UHgMP2pBl70fHR2/xQ6iv3BeAr+KVHm+xxK3vlUukjygzE+/um9Xv4Ya"
+      + "Rz8gEcy9dl4Nvwvwvr4nRUE+g88Vv5Msjb7QOJW/ZpyrPjdVoL6DcdG+a43lvm8hH77yRKY+YiFovlRKoTwto0S+2vZyv6cART1oNFU+6wKQPQbqLb19Zt+9"
+      + "dYWRvifKp77w0r4+gjQLvwAncj6V+RY/LRimPvV74r4Nwfe+8GOPP9FdHr/lMV4+73jyPsMr+r5lywc/WvXdPocKiL8zZH++C4rlvhVGNb9vNqO+58rSvcqM"
+      + "JL47xKi+y+7svv6aM7/T75M+hYYpP0VVPz7AkKu+AK//ug==",
+    // mode 7
+    "LVcgP/1vKz+7KMO94FY0vuAmQj9/ezk+O9kbv99p0767eD8/bLahO+OqGrw1cfM8cbaDvoIGT76Q52y+qq4ZPklAQb7yrec+tPMKPgIKvz4DYXe/DG3LPkff"
+      + "hL79tse++3P7vRhU+72ta0W/ucB6P4VKfD91BAG/2wikv5X5877YOty91V8Vv5DeWT9ITxC/p8ipviJZKb4zCko+dfg+Pgb4zL6Zq54+Y4NmvhGRAj/S8749"
+      + "Ero3PH1EQMDuXOI++wdIP8+Q9T6tvwS/VLogwADXSL+cjWw/ShaGv9lZBT8iwow+a82tvknMRz116ue+aX7zPpMbNz4ekA4+IPtJPwxZCjy4280+mNmSP5P2"
+      + "/T0hxIc/r4QjPwDGvL//jhm979mVPisivL6mZwq/q4aMPvmxhz6TnaW/uVhQPttmcT/tu4S95Xmiv+l99D4odtS9ekMCv6MYLT3sEaC+9mLBPhjqp76kwAu/"
+      + "lnFIvhOhWz/dBoC/trMiv8gw/j6cOIm+tg/nvvgvpT6V+za/BfRbPvYta78cZT4+pY0av0DWKb9g9Bc+BWaDvbM0bj9AZ5a+bBDtPl4uh75YdylANSk8P81u"
+      + "STyQb6e9mLztvuv6ZD9mPvs+S7sHvyEULT+VGbG+iKcYQAlAET87N1M92YQuv+g4XT9YoirA7BncvGZFNj9lbpq+bPmBv6olkb5W7Oq+NrJZv9BpK782I6u+"
+      + "0wwIv6KbHL+W99U+tV8aP3BYl76sVRI/VrWoPnjUmz5jpqU7O440vfclHb5smuG9YC+SPyoRDL3ZW+u+JmzePmYVBz/bFtO+7jGDv09jdr0bIy89YxiqPhjX"
+      + "T7/60IG+U4sPv7I4nT0SiqY+Fdcdv6ZuOL8ywxG/RSvWvn2Qhz4C3XU/r9/4voAJTb5Af4s+GX6ZvVwhXD6d8jW+/shnPzWJJr/jYee+VuZaP9uea72meSu/"
+      + "kh+KPiCtlD6pSfc9+pePPU/wxz91+u69acPIu06eCj9CbfW+uCYcP/hg/77cKYI+CH6uPPbA9T0GmTK+Mzqvv6i8vr4pA3I9wHzBvgiC2r5Zpf++Ersnv4at"
+      + "2D7zIm0+tdpqv9kuVL91/wM/i7D+vrOk+L3zY6O/WDJ1P6ZPA79sE4Y+nbofvzU9Bb6IUDo/QJccvwzqK794OAI+2YWUvgV5Gj2GDvm9Ul5bPx3qTL9FOa4+"
+      + "XIsMP9JSgD9Yw4u9KaZcvvDjoj2JXeY+TMisvProgr64cE6+kO/xPtZwjD1JUkQ/dehpvgXUyz5FQyM/reGKvYzpCT7A+pg+PGEqP/0BFL085qE+Ow6zvuDu"
+      + "hz5bJws/Oazgv4/OVL+/Bes+kokWPhjsEb0jokK+MHaMPg==",
+    // mode 8
+    "C0aCPzt0rL4lpVA+xLkSPwHy0D6OfFm+5LDzvK0BYb9y2rg8W3ROv1P+Xr+uhUS/FjL5vaxNer7rPLO+h52KPl5Scj8w/i0/xShkP/Yavb4/ZxE/sW1Pv6L6"
+      + "sj5I8Cm/5gbMPfyfuL6eWEW+OwFKPvJYED+hmlg+DEWGvxsUiLyCRIo+py2+Pl8FND/bVpG+zHvsvmAPED+EenW+sFi1Pp3LG76fHxG/YWaBvqrG/z5vcDa/"
+      + "rqgmP5qaEsAng3U/+UhGPspXKz/nkR6/qnnPv2Zqb74T8RA/7oN8PVp+CT/eZdg+wGhEv+KMkr/vuHM+C5/kPRL9FT5nTIM821dRP5Tnhj5ghbu+VtQgPr4K"
+      + "rj6bRVM/7mefPuw29b9dzuE+F7aLPpcAG7/zCa6/6TdKP18Xnb2nKpK/rnNZPPOBjj/TDUm/CcD5PLJlYD6VzjM+9QCWv/N4AT8B++k+GvDGvixXg7406CK/"
+      + "istpvzxkRj+g3cG+yx3AvVQ7TL8xu/Q+DZsnv7YiND3eXPs+Az2/PPlP8D51LQg/q7lqvztU975Hc8a953uqPvRTOr7nvjs8eymUvRuhTz4G1KE/dLNUvTNK"
+      + "Cj6PvQ8+yA8bPZ6n977JPm2+ti1Fvwi4mz+AEHa/YLOdP8vjzz5JZQS/UYeHvxruqj7MvZzAV4RRvaWplD7hxRY+tSZWvjvz6b5Wi6S+U0XCPu5q575NS1w8"
+      + "wqFAvtxnu77SJo8+TPwWP5vIj77ngXc+QBAAP1QxIr0BCMK8kOnAvsQrTr+fe0K+j9/UP99BnD5Nyw4+poAEP116Sr9/TaO+qZo5vzwCyj1Yt9Q7j1K4Puzt"
+      + "gr/7LB29Pg2Hv5m2KL0qZI8+OPhpvxCDeb9C2S699KNOP62fQz+8noI+eiM/v4W73b4V9R49Fby0vh0VFz5hD2o/JxQ7P3iapbyHSIe+81mIPkWo6b49EgC/"
+      + "z6UlPiRyHL1HGQS+C0irPbA3oD+QzfI+S7bEvOCU4j6Ya3294Twcv25GQL++plI+3BnsPsM9hzxwk0y/fHvcvy1L8r6QccO+AuKZOgfjl76z+Qa/k+Uav1AY"
+      + "iD9hz549xHN0v1ELWL6R+7Y+K5WHv2xuAL4r6KO/dwoVPtq1Ir8bDb48moL/vjdTDT08qDw/UbWzvq8gNL5W1oE9NqRMv5l8+L1SrDY+KS0EPyXwa75JF4s9"
+      + "PNh6vbiRU72Ly7Y+aNPmvt72KD7qZlk/DwxNP/OYBL+JUVm/HT6KP3AYBr+C/Wo+ae4ePwZ3G7+qwLU+dSQLP/5dYb82eTG+3tb4vO+XR79xcKW+23qmPNQk"
+      + "jD5Mjma+zyoQv268cr8qnyE+eav4PjSKwD4KKa++wtdZvg==",
+    // mode 9
+    "FhMGP1UNg74rIxW+uPh+vlTthD+iuVQ+/68Iv42UM74KYlg+8uervCIXFL+jNJK+KX4MPtDNVT76kL8+eJ8rvh3FqT1EFAI/W3QdP6aGL7977gq9KgnOviWZ"
+      + "ib7jBpi/mnASv1dYB73NPo6/KfjHPiyYej9j+Ge+iI5Gv/RNCD74jqA+BYudvgyQlT9KKgo/juu0vpEfHj9exTK/RqoUP0ATTL+EXCQ+KMCKvvYhFT/GEbY+"
+      + "UfkRPjasRcDcRYg/C2pBP+Ab+z6GZKC+TdMuwGhckb+lLRk/QCcav/zUFj8jNV4+4SqbvPdde7+QuE2/RM9OP+VJzD6mbtK+Fo6bPutBir2YY3q+nMM1PlWw"
+      + "lD+MaIM+m2i5PqMOgb9L0Io9PJGZPhMvZru80qm9Ks+BP809JLzAE8a/l/JbvoWG/z4boSq/+gmDv95LPj9Qapc9EciavzrlwD64s32+JfBrPrO7L75FwC6+"
+      + "mX8oPrYQPj/eTKy+/0ihvmWsDb9tjAu/BhoRv3o9Fr5Kupm9R0IoPDlEXr8nS3o9td0dvrTlDr7jewU/2x+GPi79pD7lrt2+AZBcPYqVSj6fv0tAwb6XPhMR"
+      + "hL4wUhE/4SkSvwVMLz4uqME+yObMvXHWnz1DpNy+51k/QEhkRz9m0f69nH92v9piSzwCw/a/0Xq/PdUQkz+aJDG/hTkBv8ju9ztQNJW/T37mPMWkCz5DvC++"
+      + "FNwFvyMdL78IV6Y+3xOEPd5w9T0MonI+7kiiP0Dauz6gHBi+C19pvT7+7L5apy8+LdjrP3EtN79S+sm8x/kEP6F3kb5plse+Ix6FvxxJEL0pA0s+8I7aPlLX"
+      + "/L69KUo9NsvHvv8GCT1omi+/X+ofv0GrIr+kKlq/d8ruPjCwDT846Gg/STwMvyaaKr0PiZc+xF8kv2ub+zyGhqM/ciNvP5YPfL6x1/29cNqiPx2blj5WGkS/"
+      + "eXadPtf5AT9YXR2+bDWXPht+zz9CzJe9I14lv/OOVr1u62q+3x/nPtJzcL/Cr6U+F+JSPkcuND7MLhA+bpFjv6USEL+MJPO+WRSIviZWgj6lbIa/zA0+v43x"
+      + "PT9IlD4/UpmEv5slIz+VXAW+n9dTPZAhAj7P/hK/K74fPiczA7+sCj0+n87hvanXyT03QhE/H0DSvtpxoj1Rve8+pamBPZwxKr8eWMO9qlpwPvRjlz0yrj4/"
+      + "rmvpvtmUuT68vww94gPhvkxKOL1BmZE+qkItPimsojpvOmq8GhBWPgkmhr63XvQ+2NBnPuLIgL7XiRC9IRv2vSkNDj4/kCI/FqKGvtNf0L2vDJ6+TLZZv94+"
+      + "Tb3o++2+OLNkvyuabL5K76o/VcYOP02Q4z43oL29zbzvPQ==",
+    // mode 10
+    "tVJDP6PtyT7VfFy+8ifyPnZfOz+JCmo9Sc5/vYotB79AFDE/mIQ4vWysa77ZyTs+OCzpPjeUpb7yngQ/6Dy6vmmS4DyeQ1s/4zt3vTOJiL2m/+m+SrObv3IJ"
+      + "DL5Jv7U8pXgtv8cdpT7McW6/VUSLP1/A5r7krQs/IAdKvzy+Xz5D6Uk+Z/4iv9aNlT1MC8M+D9ITPKNocj6lA4i7aSgXPOpmEr4Y8hK+Rg56vNk3fD/cowA+"
+      + "sgynP9LeDsD7V7c+Fgh5PnhYcT8pQAw/LGGsv49N2L62X3a+6/RRvlOnGD4TxDk/lYzmvA9uXb87YGm+e3qsv1NUaT9zwxy90XAAPi/ysD3fjqW9/3yjP3EU"
+      + "pT4+l6g/lvZoPahdG8C6spM90xDDvnID672fSRy/KdSUvnsxZD5Qgqq/PaYBv5fbMj/eRVW/VX7iPDf+NT5cR1w+1YvKvhI46Dv7Kji+CZIfvyvlP7+NAqK8"
+      + "yHHOvg8YFT9Jzkq/5omPPZzHvz6U2QG/uKGbv/toPz87qHo7QqxtvgXNDj3gVOW9bNujvjXmkzyHtCu+++S/PpXBVjwZYWC+HZkIPQgotj79fB0/xZwcvW32"
+      + "gz6c6gC/c/wvv/vlVD/WU7E9rN4Av1M3ED9okbG/lnEZP+ImVz+5nES+DNmjvw3mHD8/gpHAqKJwvpJflD97cCg/THOxvXVILL+Fn2W/z9K+vdCJbr6Dhy2+"
+      + "qZYXvm/P37527ig/sJOKvlppmL6Plg4/AWspPgAIGr+yghY+nRVOv+xudz7DGjQ/4MssP6rgDT9uioO+0yBSvxaKpj4MRo4++wx0v0MmgT+wSBc/vS1HvIyS"
+      + "br8Z6AC/nmj6PVX+ebyAQm8/oJ2Cv3gzqb6DIXc+OGDHvWUKzb74xBk/pbiYv+/1vj5yroG9sk3DPpNHoL0GbZg+WI6AP79ghb95+zK/ydOWuwUIBb/o11+/"
+      + "VW+rPw/CoD3PdOi9gyBGvcwfVT984fC9fgApvvaV2r4VYFW+mfiEP2ucWL+QXqI8sE2Hvuslnz7kVxm/ZcGCv3ndLT4D3d2+kliJPnDV0L3WA6a+Ji9xv1Kl"
+      + "ez9yrwu/sjxAv30TCr9j090+j8FGvwyQxj5/pHG/xusuvQV8JL6P0W+9iXpwvw97pz4ecFU/fLO9vpBo3zwfsXo/KD8Zv8aLvT5DAQM/RhdiPT4Wgr7jCyY/"
+      + "vdi1vSPECD9c96+9YvI6vxDVmj7PJRo/DRquPoDtPr5lBiS+cM6rP/BXqLxT5pK9nKr0vbprCb/dDMQ+1DmEPiJW0L5oiZO9VSEcvuZOdb+ZfLE9MgDlPR+O"
+      + "AT/Z+wO+uGIkvl2PQr6/gnU+e2d/vlOQAT51VE2+sl/6vQ==",
+    // mode 11
+    "RWNVP6vR2znAcRm9kV6qPqK+zz6N/eA7vXOBvLKba79p0Gy+J9sQvzX+K79T2sq9ooXWPHHFOL1L/aW9VJ1GP6IBEz+LdSY/l9dOP0EZKr6HOQc/vf2dv2Gw"
+      + "HT/5awy/WkZ1u5//rL7ozrC+J8AVPv/ZwT5Vbxk/SGjQv+2Em71gKLw+5mFSPovAvj5ZMsG+DLjhvpLuRj2bLbU9+qArP2Q7C75X28a+lkXpvhpKJD94I2i/"
+      + "MrA3P/ygC8APxgs/Atj8PqKiXj+k6bK+x4flv40py754gQs/RW4zve/l8D5tNS8+XqQnv7scIb+rogq+ltZtvsHbvD5XBrQ99/lRP/lkIz6GB6G+3m3MPYd5"
+      + "sT61/YQ/CYy6PbS5CcAofyw+MrS7PmKkfL/BCKC/90lSP17/9z2NrTC/p+jlvFmvVT/MfAC/8+xLPp2v6z1ZS8g+9RxjvwGywj5Kyt4+vQQqv/0+or7cCiu/"
+      + "YrpFv1c2Yj/6OUK+d3wPPnFRFr9R9oo9ibsav43gyz3HkCs/TXE7Pi5M5j5KuZs+wig2vzyvVT035NS87nqjPdsm8L40HBc+lOoUPqNXCj5JDWk//Cy8vgJh"
+      + "uT7daq69i33OvZ1Hsb6h9PK9vZsqv+9ZRz/AXYW/Mz2cP1Jrkj63Htq+Dhefv4SBKD8KZqTAaKPWPKHiMT43A6E+6xCyPaOgD7+7ASS/qIgRP6Oa/r78tag+"
+      + "6X/3vsTcJ79bpoc+//K4PqvRj77yjhE/8E/NPaNzRb70il89pVBGv0AXjL9AYmi+KCSoPyHWwj6iyQ07nw/gPtRGm76Oyhi+jWiEvyusvT4ekQ4+SHpFPzLo"
+      + "cb/6TUa9NrGYv627Lr7kXv0+or5bv1N1Db9w4S6+yCosPybO2T6Rgk8+yzBlv/UJnr77gr89x665vpHJkD6h5gA/6CVQP1sDBb8/twS+m3eMPrQH9b7H/PK9"
+      + "MzWvPcNyb74Dz1a6PQN4PVfitz9Qays/POUFvvHagz60RZO732UXv/9I576Ll+E9vsCyPpOmCT4d0FO/3JzKv+Lm974RdNC+JrihPo44yL4Z75y+Rn3XvvoK"
+      + "kj82TQE+1ZOGv3Smtj0H5OQ+epaTvyRIID5CP5+/46U+vpC2Gb9wrL8+shYOv0YYUT5Co3o/A92bvr1kLL4sueI++qUhv28UcL7CdZ0+CzVIP5+Tcr7dxMY9"
+      + "QkUEPusAwD4oHH8+nx7ZvsxExT3puWA/2wCRP54rxL7ExX6/Dn9uP6pDvb6i3g49uP7wPm9h/b6fxaY8IiUkPzifDL8v1pu9WDbDPs3oSL/bWsq9KYfOPcr1"
+      + "Fz8/apK9LXQRv61oVr8xpLo9HhZTPh7V+z4lEpq+K271vg==",
+    // mode 12
+    "7diGP5+k1D4vT4K+144GP79PCT+7HyY/oIHUPJzop74aHNw+NpUFP+rQZL/vfyC/tD0hPYqTkL9nEX6+a14HvxhXqT2dRCk/Z2Utvwmusb6MewK/dbH5vneh"
+      + "iD6bhke//dcIvQpR0r5jabS+0x3vPidYET/woma/rRsZvzfFvL4dfQ6/SMfnPYDzhj6K7kI+LqqEvUjs8D6TbHC/b7zjPpc1Wb9Ib4w+bc8dv3ZpGT/DoI8+"
+      + "oE8bP7y2P8Akj4U/b4q/Pldyhj9HH3W+E8bxvx2QpL7kjow+8raovoQJAz4vFA8/c8UMv5caxb814QK/7Y64vj7uSD+6FLG9H7iHP5Mrm7416OS9Nz+FvVWg"
+      + "bz9hGpE+YbWjPrM3t7+C+ho/RxWpPr02Fr/+fiq9dkSVPnIoAj9DyaS/1Q/8vhKzIj96Zco+NJXFvocpE74yZIm+YsU0v3/Oqj5rtJ684GqjPnhmDb/lSI0+"
+      + "VTKOvpburD7ibD68e56nveRkrDy2PsC+P1QbvxVdYr7//h8/UJGDvhjeor5rYoo+ZyNov5Oddr+YT1W+f788P8KaZb5aksI+cBUDPtK/hj4Vc0s/M/WhvmD6"
+      + "Nz4qbXc+KBTXvEObrr0ky0A/KxQdvhJjAD9xvB6/z+nFP6P8Yj+Aqra+lX+Fv/McVD+P33zAW3pgvluCQj+J04Q9p5QRv4oq/78SsVO/93WcPkJxFL8Mmoa+"
+      + "7fsrv5Aks79jqqw+l36uPmqqur48sQI/4CRUPkj2hr6n8ka9c1+Vvo64qTywHEk/SOYSP02+kT39IK69Sw0kPuHiBL8Dp9M9E/YYv6gjuj7DO6E+s/K1O5sN"
+      + "XL+L0xe+ef4ivrdB9j73ED4+E+vHvusJvb8Qu2I8bwInP31UYj2gFm8+uDEvvkUlQz/PgJk9Z3bVvd/LJz3fx44+Up9EP/MsgL5tbaQ+H0PJPiNvBr49QXC/"
+      + "N1bFPu6wkzxqNAa+OeeCP8zygz9didA+7wKjPi+H6j1wXXK+V5m4Po+twb1A4a69uqXRvuJpgTyv/z6/zXKpv9LuaD4fAV2/h7WivgAf4D16MEG/+l+Ev6DA"
+      + "vj9CDSk+ixcfvZDxlr6adDU/5UakvsPoIL+DAoS/A5afPv1GPb+3C4k+c3jnvlyvjD73aOo+tYHSvrMAXr+NPjc9O083vD9Z8j4fX88+fSzVPdfJqL4Qhlu9"
+      + "R1OcPo1dNzuSItC+ecuDv59rBT4LnSs/QOc4P/cOhj5HISu8w2/YPsDI573VGbE9jR3LPIsnvr7ltEC/KrnxvaPaKL8Pz6a+CPE0vtHgrrxXJoY+kIqhPtp9"
+      + "Jb9V7AQ9dcZPv7rkXb54RlI//xOEPt2QZz6hmh+/XBw3vg=="
+  };
+
+  private static float[] getTargetEmbedding(int mode) {
+    int idx = Math.max(0, Math.min(EMB_B64.length - 1, mode - 1));
+    byte[] raw = Base64.decode(EMB_B64[idx], Base64.DEFAULT);
+    ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+    float[] out = new float[TONE_DIM];
+    for (int i = 0; i < TONE_DIM; i++) {
+      out[i] = bb.getFloat();
+    }
+    return out;
+  }
+
+  // Clean pre-pitch ratio before AI tone color resynthesis (so pitch matches role cleanly without chipmunk!)
+  private static float prePitchForMode(int mode) {
+    switch (mode) {
+      case 1:  return 1.32f; // Soft Female
+      case 2:  return 1.18f; // Velvet Female
+      case 3:  return 0.94f; // Soft Male
+      case 4:  return 0.78f; // Deep Male
+      case 5:  return 0.98f; // Robotic
+      case 6:  return 1.46f; // Child
+      case 7:  return 0.96f; // Studio Radio
+      case 8:  return 1.76f; // Mickey Mouse
+      case 9:  return 0.70f; // Demon
+      case 10: return 0.98f; // Walkie-Talkie
+      case 11: return 1.42f; // Anime
+      case 12: return 0.92f; // Armor Pierced
+      default: return 1.00f;
+    }
+  }
+
+  private static File modelDir(Context ctx) {
+    Context app = ApplicationLoader.applicationContext != null ? ApplicationLoader.applicationContext : ctx;
+    return new File(app.getFilesDir(), DIR_NAME);
+  }
+
+  public static boolean isInstalled() {
+    Context app = ApplicationLoader.applicationContext;
+    return app != null && isInstalled(app);
+  }
+
+  public static boolean isInstalled(Context ctx) {
+    if (ctx == null) return false;
+    try {
+      File dir = modelDir(ctx);
+      File ready = new File(dir, READY_FILE);
+      File enc = new File(dir, ENC_FILE);
+      File conv = new File(dir, CONV_FILE);
+      return ready.exists()
+          && enc.exists() && enc.length() >= MIN_ENC_BYTES
+          && conv.exists() && conv.length() >= MIN_CONV_BYTES;
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  private static Context safeActivityCtx(Context ctx) {
+    Context c = ctx;
+    while (c instanceof ContextWrapper && !(c instanceof Activity)) {
+      c = ((ContextWrapper) c).getBaseContext();
+    }
+    return c;
+  }
+
+  // Called whenever user selects a voice preset (idx > 0)
+  public static void promptInstallIfNeeded(final Context rawCtx, final int targetMode, final Runnable onReady) {
+    if (targetMode <= 0 || isInstalled(rawCtx)) {
+      if (onReady != null) onReady.run();
+      return;
+    }
+    final Context ctx = safeActivityCtx(rawCtx);
+    try {
+      AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+      b.setTitle(DrgLang.get("vai_title"));
+      b.setMessage(DrgLang.get("vai_prompt_msg"));
+      b.setPositiveButton(DrgLang.get("vai_download"), (d, w) -> startDownload(ctx, onReady));
+      b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), null);
+      b.show();
+    } catch (Throwable ignored) {
+      DrgPluginManager.toast(DrgLang.get("vai_prompt_msg"));
+    }
+  }
+
+  private static void startDownload(final Context ctx, final Runnable onReady) {
+    if (downloading) return;
+    downloading = true;
+
+    LinearLayout box = new LinearLayout(ctx);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(16), AndroidUtilities.dp(24), AndroidUtilities.dp(12));
+
+    final TextView statusTv = new TextView(ctx);
+    statusTv.setText(DrgLang.get("vai_downloading"));
+    statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+    statusTv.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+    box.addView(statusTv, new LinearLayout.LayoutParams(-1, -2));
+
+    final ProgressBar pb = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
+    pb.setMax(100);
+    pb.setProgress(0);
+    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
+    plp.topMargin = AndroidUtilities.dp(14);
+    box.addView(pb, plp);
+
+    final TextView pctTv = new TextView(ctx);
+    pctTv.setText("0%  •  0.0 / 153.1 MB");
+    pctTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+    pctTv.setGravity(Gravity.END);
+    pctTv.setTextColor(Theme.getColor(Theme.key_dialogTextGray3));
+    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
+    tlp.topMargin = AndroidUtilities.dp(8);
+    box.addView(pctTv, tlp);
+
+    final boolean[] cancelled = {false};
+    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+    b.setTitle(DrgLang.get("vai_title"));
+    b.setView(box);
+    b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), (d, w) -> cancelled[0] = true);
+    final AlertDialog dlg = b.create();
+    dlg.setCancelable(false);
+    dlg.show();
+
+    new Thread(() -> {
+      boolean ok = false;
+      try {
+        File dir = modelDir(ctx);
+        if (!dir.exists()) dir.mkdirs();
+        long estTotal = 3_258_308L + 157_200_000L;
+        long[] doneRef = {0L};
+
+        File encDst = new File(dir, ENC_FILE);
+        if (!encDst.exists() || encDst.length() < MIN_ENC_BYTES) {
+          ok = downloadFile(ENC_URL, encDst, MIN_ENC_BYTES, doneRef, estTotal, cancelled, pb, pctTv);
+          if (!ok) throw new RuntimeException("enc download failed");
+        } else {
+          doneRef[0] += encDst.length();
+        }
+
+        File convDst = new File(dir, CONV_FILE);
+        if (!convDst.exists() || convDst.length() < MIN_CONV_BYTES) {
+          ok = downloadFile(CONV_URL, convDst, MIN_CONV_BYTES, doneRef, estTotal, cancelled, pb, pctTv);
+          if (!ok) throw new RuntimeException("conv download failed");
+        }
+
+        if (!cancelled[0]) {
+          File ready = new File(dir, READY_FILE);
+          try (FileOutputStream fos = new FileOutputStream(ready)) {
+            fos.write("ok".getBytes("UTF-8"));
+          }
+          ok = isInstalled(ctx);
+        } else {
+          ok = false;
+        }
+      } catch (Throwable t) {
+        ok = false;
+      } finally {
+        downloading = false;
+      }
+
+      final boolean finalOk = ok;
+      DrgPluginManager.H.post(() -> {
+        try { dlg.dismiss(); } catch (Throwable ignored) {}
+        if (cancelled[0]) return;
+        if (finalOk) {
+          Toast.makeText(ApplicationLoader.applicationContext, DrgLang.get("vai_ready"), Toast.LENGTH_LONG).show();
+          if (onReady != null) onReady.run();
+        } else {
+          Toast.makeText(ApplicationLoader.applicationContext, DrgLang.get("vai_err"), Toast.LENGTH_LONG).show();
+        }
+      });
+    }, "DrgVoiceAIDownload").start();
+  }
+
+  private static boolean downloadFile(
+      String urlStr, File dst, long minBytes, long[] doneRef, long estTotal,
+      boolean[] cancelled, ProgressBar pb, TextView pctTv) {
+    File part = new File(dst.getParentFile(), dst.getName() + ".part");
+    HttpURLConnection conn = null;
+    try {
+      String curUrl = urlStr;
+      for (int hop = 0; hop < 8; hop++) {
+        conn = (HttpURLConnection) new URL(curUrl).openConnection();
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(45000);
+        conn.setInstanceFollowRedirects(true);
+        conn.setRequestProperty("User-Agent", "DrgGram-Android");
+        int code = conn.getResponseCode();
+        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+          String loc = conn.getHeaderField("Location");
+          conn.disconnect();
+          if (loc == null || loc.isEmpty()) return false;
+          curUrl = loc;
+          continue;
+        }
+        if (code != 200) return false;
+        break;
+      }
+      if (conn == null) return false;
+      long contentLen = -1L;
+      try {
+        String cl = conn.getHeaderField("Content-Length");
+        if (cl != null && !cl.isEmpty()) contentLen = Long.parseLong(cl.trim());
+      } catch (Throwable ignored) {}
+      if (contentLen > 0) {
+        estTotal = Math.max(estTotal, doneRef[0] + contentLen);
+      }
+      final long totalFinal = estTotal;
+      long lastUiMs = 0L;
+      try (InputStream is = new BufferedInputStream(conn.getInputStream(), 65536);
+           BufferedOutputStream os = new BufferedOutputStream(new FileOutputStream(part), 65536)) {
+        byte[] buf = new byte[32768];
+        int n;
+        while ((n = is.read(buf)) > 0) {
+          if (cancelled[0]) {
+            part.delete();
+            return false;
+          }
+          os.write(buf, 0, n);
+          doneRef[0] += n;
+          long now = SystemClock.uptimeMillis();
+          if (now - lastUiMs >= 120L) {
+            lastUiMs = now;
+            final long d = doneRef[0];
+            final int pct = (int) Math.min(99L, (d * 100L) / Math.max(1L, totalFinal));
+            DrgPluginManager.H.post(() -> {
+              pb.setProgress(pct);
+              pctTv.setText(String.format("%d%%  •  %.1f / %.1f MB", pct, d / 1048576f, totalFinal / 1048576f));
+            });
+          }
+        }
+        os.flush();
+      }
+      if (part.length() < minBytes) {
+        part.delete();
+        return false;
+      }
+      if (dst.exists()) dst.delete();
+      return part.renameTo(dst);
+    } catch (Throwable t) {
+      part.delete();
+      return false;
+    } finally {
+      if (conn != null) conn.disconnect();
+    }
+  }
+
+  // ===== RAW PCM CAPTURE DURING VOICE MESSAGE RECORDING =====
+
+  public static boolean shouldCaptureCleanPcm() {
+    return capturing && isInstalled();
+  }
+
+  public static void beginCapture(boolean isResume) {
+    synchronized (CAP_LOCK) {
+      if (!isInstalled()) {
+        capturing = false;
+        return;
+      }
+      try {
+        if (!isResume) {
+          closeCaptureLocked(true);
+          File dir = new File(ApplicationLoader.applicationContext.getCacheDir(), DIR_NAME);
+          if (!dir.exists()) dir.mkdirs();
+          captureFile = new File(dir, "rec_raw.pcm");
+          captureFos = new FileOutputStream(captureFile, false);
+          captureSamples = 0;
+        } else if (captureFile != null && captureFos == null) {
+          captureFos = new FileOutputStream(captureFile, true);
+        }
+        capturing = true;
+      } catch (Throwable ignored) {
+        capturing = false;
+      }
+    }
+  }
+
+  public static void cancelCapture() {
+    synchronized (CAP_LOCK) {
+      capturing = false;
+      closeCaptureLocked(true);
+    }
+  }
+
+  private static void closeCaptureLocked(boolean deleteFile) {
+    if (captureFos != null) {
+      try { captureFos.flush(); } catch (Throwable ignored) {}
+      try { captureFos.close(); } catch (Throwable ignored) {}
+      captureFos = null;
+    }
+    if (deleteFile && captureFile != null) {
+      try { captureFile.delete(); } catch (Throwable ignored) {}
+      captureFile = null;
+      captureSamples = 0;
+    }
+  }
+
+  public static void appendPcmByteBuffer(ByteBuffer buf, int len, int sr) {
+    if (!capturing || buf == null || len < 2) return;
+    synchronized (CAP_LOCK) {
+      if (!capturing || captureFos == null || captureSamples >= MAX_CAPTURE_SAMPLES) return;
+      try {
+        captureSr = sr > 0 ? sr : 48000;
+        byte[] tmp = new byte[len];
+        int oldPos = buf.position();
+        buf.position(0);
+        buf.get(tmp, 0, len);
+        buf.position(oldPos);
+        captureFos.write(tmp);
+        captureSamples += len / 2;
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  public static void appendPcmShorts(short[] s, int off, int len, int sr) {
+    if (!capturing || s == null || len <= 0) return;
+    synchronized (CAP_LOCK) {
+      if (!capturing || captureFos == null || captureSamples >= MAX_CAPTURE_SAMPLES) return;
+      try {
+        captureSr = sr > 0 ? sr : 48000;
+        byte[] tmp = new byte[len * 2];
+        for (int i = 0; i < len; i++) {
+          short v = s[off + i];
+          tmp[i * 2] = (byte) (v & 0xFF);
+          tmp[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
+        }
+        captureFos.write(tmp);
+        captureSamples += len;
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  public static void appendPcmBytes(byte[] b, int off, int len, int sr) {
+    if (!capturing || b == null || len < 2) return;
+    synchronized (CAP_LOCK) {
+      if (!capturing || captureFos == null || captureSamples >= MAX_CAPTURE_SAMPLES) return;
+      try {
+        captureSr = sr > 0 ? sr : 48000;
+        captureFos.write(b, off, len);
+        captureSamples += len / 2;
+      } catch (Throwable ignored) {}
+    }
+  }
+
+  // ===== POST-RECORDING AI VOICE CONVERSION HOOK (called on MediaController.fileEncodingQueue) =====
+
+  public static File processAfterJoin(int account, File joinedOgg, MediaController mc, int encodeSr) {
+    final int mode = DrgPluginManager.getVoiceMode(account);
+    File rawFile;
+    int inSr;
+    synchronized (CAP_LOCK) {
+      capturing = false;
+      rawFile = captureFile;
+      inSr = captureSr > 0 ? captureSr : (encodeSr > 0 ? encodeSr : 48000);
+      closeCaptureLocked(false);
+    }
+    if (joinedOgg == null || mode <= 0 || !isInstalled() || rawFile == null || !rawFile.exists()) {
+      if (rawFile != null) rawFile.delete();
+      return joinedOgg;
+    }
+    long rawBytes = rawFile.length();
+    int totalSamples = (int) (rawBytes / 2);
+    // Require at least 0.7s of audio
+    if (totalSamples < (int) (inSr * 0.7f)) {
+      rawFile.delete();
+      return joinedOgg;
+    }
+
+    DrgPluginManager.H.post(() -> {
+      try {
+        Toast.makeText(ApplicationLoader.applicationContext, DrgLang.get("vai_processing"), Toast.LENGTH_SHORT).show();
+      } catch (Throwable ignored) {}
+    });
+
+    try {
+      short[] inPcm = readPcmFile(rawFile, totalSamples);
+      rawFile.delete();
+      if (inPcm == null || inPcm.length == 0) return joinedOgg;
+
+      float[] out22 = convertAudioTo22k(inPcm, inSr, mode);
+      if (out22 == null || out22.length < 2000) return joinedOgg;
+
+      int outSr = encodeSr > 0 ? encodeSr : 48000;
+      short[] outPcm = resampleFloatToShort(out22, MODEL_SR, outSr);
+      if (outPcm == null || outPcm.length == 0) return joinedOgg;
+
+      File tmpOgg = new File(joinedOgg.getParentFile(), joinedOgg.getName() + ".ai.ogg");
+      if (tmpOgg.exists()) tmpOgg.delete();
+      boolean encoded = mc.drgEncodePcmToOgg(outPcm, outSr, tmpOgg);
+      if (encoded && tmpOgg.exists() && tmpOgg.length() > 100) {
+        if (joinedOgg.exists()) joinedOgg.delete();
+        if (tmpOgg.renameTo(joinedOgg)) {
+          return joinedOgg;
+        }
+        return tmpOgg;
+      }
+      tmpOgg.delete();
+    } catch (Throwable ignored) {}
+    return joinedOgg;
+  }
+
+  private static short[] readPcmFile(File f, int maxSamples) {
+    try (FileInputStream fis = new FileInputStream(f)) {
+      byte[] raw = new byte[maxSamples * 2];
+      int off = 0, n;
+      while (off < raw.length && (n = fis.read(raw, off, raw.length - off)) > 0) {
+        off += n;
+      }
+      int cnt = off / 2;
+      short[] out = new short[cnt];
+      ByteBuffer.wrap(raw, 0, cnt * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(out);
+      return out;
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  // ===== OPENVOICE V2 ONNX INFERENCE =====
+
+  private static void closeSessionsLocked() {
+    if (encSession != null) {
+      try { encSession.close(); } catch (Throwable ignored) {}
+      encSession = null;
+    }
+    if (convSession != null) {
+      try { convSession.close(); } catch (Throwable ignored) {}
+      convSession = null;
+    }
+  }
+
+  private static void ensureSessionsLocked() throws Exception {
+    Context app = ApplicationLoader.applicationContext;
+    File dir = modelDir(app);
+    if (ortEnv == null) {
+      ortEnv = OrtEnvironment.getEnvironment();
+    }
+    if (encSession == null || convSession == null) {
+      OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
+      opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT);
+      int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
+      opts.setIntraOpNumThreads(threads);
+      if (encSession == null) {
+        encSession = ortEnv.createSession(new File(dir, ENC_FILE).getAbsolutePath(), opts);
+      }
+      if (convSession == null) {
+        convSession = ortEnv.createSession(new File(dir, CONV_FILE).getAbsolutePath(), opts);
+      }
+    }
+    lastOrtUseMs = SystemClock.uptimeMillis();
+    DrgPluginManager.H.removeCallbacks(ortIdleCloser);
+    DrgPluginManager.H.postDelayed(ortIdleCloser, 120_000L);
+  }
+
+  private static String findName(Set<String> names, String preferred, String fallbackSub) {
+    if (names.contains(preferred)) return preferred;
+    for (String n : names) {
+      if (n.toLowerCase().contains(fallbackSub)) return n;
+    }
+    return names.iterator().next();
+  }
+
+  private static float[] convertAudioTo22k(short[] inPcm, int inSr, int mode) throws Exception {
+    float[] audio22 = resampleShortToFloat(inPcm, inSr, MODEL_SR);
+    // Extract source speaker embedding from cleanest energetic segment (up to 4s) BEFORE pitch shift
+    float[] srcRef = pickBestSegment(audio22, MODEL_SR * 4);
+    float[][] srcRefSpec = computeLinearSpectrogramTimeFirst(srcRef);
+    if (srcRefSpec.length < 4) return null;
+
+    // Apply clean formant-safe cubic pre-pitch if voice requires a different vocal register
+    float pitch = prePitchForMode(mode);
+    float[] pitched = (Math.abs(pitch - 1.0f) > 0.02f) ? pitchShiftCubicWsola(audio22, pitch, MODEL_SR) : audio22;
+    float[] tgtEmb = getTargetEmbedding(mode);
+
+    float[] converted;
+    synchronized (ORT_LOCK) {
+      ensureSessionsLocked();
+      float[] srcEmb = runToneExtract(srcRefSpec);
+      if (srcEmb == null) return null;
+      converted = runToneConvertChunked(pitched, srcEmb, tgtEmb, 0.30f);
+    }
+    if (converted == null || converted.length == 0) return null;
+
+    applyRolePostPolish(converted, MODEL_SR, mode);
+    normalizeSoftLimit(converted);
+    return converted;
+  }
+
+  private static float[] runToneExtract(float[][] specTimeFirst) throws Exception {
+    int frames = specTimeFirst.length;
+    float[] flat = new float[frames * N_BINS];
+    for (int t = 0; t < frames; t++) {
+      System.arraycopy(specTimeFirst[t], 0, flat, t * N_BINS, N_BINS);
+    }
+    String inName = findName(encSession.getInputNames(), "input", "in");
+    Map<String, OnnxTensor> inputs = new HashMap<>();
+    try (OnnxTensor inTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(flat), new long[]{1, frames, N_BINS})) {
+      inputs.put(inName, inTensor);
+      try (OrtSession.Result res = encSession.run(inputs)) {
+        Object val = res.get(0).getValue();
+        return extractFlat256(val);
+      }
+    }
+  }
+
+  private static float[] extractFlat256(Object val) {
+    float[] out = new float[TONE_DIM];
+    if (val instanceof float[][]) {
+      float[][] m = (float[][]) val;
+      System.arraycopy(m[0], 0, out, 0, Math.min(TONE_DIM, m[0].length));
+      return out;
+    } else if (val instanceof float[][][]) {
+      float[][][] m = (float[][][]) val;
+      int n = Math.min(TONE_DIM, m[0].length);
+      for (int i = 0; i < n; i++) out[i] = m[0][i][0];
+      return out;
+    } else if (val instanceof float[]) {
+      float[] m = (float[]) val;
+      System.arraycopy(m, 0, out, 0, Math.min(TONE_DIM, m.length));
+      return out;
+    }
+    return null;
+  }
+
+  private static float[] runToneConvertChunked(float[] audio, float[] srcEmb, float[] tgtEmb, float tau) throws Exception {
+    if (audio.length <= CHUNK_SAMPLES + OVERLAP_SAMPLES) {
+      return runToneConvertSingle(audio, srcEmb, tgtEmb, tau);
+    }
+    float[] out = new float[audio.length];
+    float[] weight = new float[audio.length];
+    int step = CHUNK_SAMPLES - OVERLAP_SAMPLES;
+    for (int start = 0; start < audio.length; start += step) {
+      int end = Math.min(audio.length, start + CHUNK_SAMPLES);
+      int len = end - start;
+      if (len < HOP * 4) break;
+      float[] chunk = Arrays.copyOfRange(audio, start, end);
+      float[] conv = runToneConvertSingle(chunk, srcEmb, tgtEmb, tau);
+      if (conv == null || conv.length == 0) continue;
+      int copyLen = Math.min(len, conv.length);
+      int fade = Math.min(OVERLAP_SAMPLES, copyLen / 4);
+      for (int i = 0; i < copyLen; i++) {
+        float w = 1.0f;
+        if (start > 0 && i < fade) {
+          w = (float) (0.5 - 0.5 * Math.cos(Math.PI * i / fade));
+        } else if (end < audio.length && i >= copyLen - fade) {
+          int rem = copyLen - 1 - i;
+          w = (float) (0.5 - 0.5 * Math.cos(Math.PI * rem / fade));
+        }
+        out[start + i] += conv[i] * w;
+        weight[start + i] += w;
+      }
+      if (end >= audio.length) break;
+    }
+    for (int i = 0; i < out.length; i++) {
+      if (weight[i] > 1e-4f) out[i] /= weight[i];
+    }
+    return out;
+  }
+
+  private static float[] runToneConvertSingle(float[] audio, float[] srcEmb, float[] tgtEmb, float tau) throws Exception {
+    float[] specFreqFirst = computeLinearSpectrogramFreqFirst(audio);
+    int frames = specFreqFirst.length / N_BINS;
+    if (frames < 4) return audio;
+
+    Set<String> inNames = convSession.getInputNames();
+    String nAudio = findName(inNames, "audio", "spec");
+    if (!inNames.contains(nAudio)) nAudio = findName(inNames, "audio", "audio");
+    String nLen = findName(inNames, "audio_length", "len");
+    String nSrc = findName(inNames, "src_tone", "src");
+    String nDst = findName(inNames, "dest_tone", "dest");
+    if (!inNames.contains(nDst)) nDst = findName(inNames, "target", "tgt");
+    String nTau = findName(inNames, "tau", "tau");
+
+    Map<String, OnnxTensor> inputs = new HashMap<>();
+    try (OnnxTensor tAudio = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(specFreqFirst), new long[]{1, N_BINS, frames});
+         OnnxTensor tLen = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(new long[]{frames}), new long[]{1});
+         OnnxTensor tSrc = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(srcEmb), new long[]{1, TONE_DIM, 1});
+         OnnxTensor tDst = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(tgtEmb), new long[]{1, TONE_DIM, 1});
+         OnnxTensor tTau = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(new float[]{tau}), new long[]{1})) {
+      inputs.put(nAudio, tAudio);
+      inputs.put(nLen, tLen);
+      inputs.put(nSrc, tSrc);
+      inputs.put(nDst, tDst);
+      inputs.put(nTau, tTau);
+      try (OrtSession.Result res = convSession.run(inputs)) {
+        OnnxValue ov = res.get(0);
+        Object val = ov.getValue();
+        if (val instanceof float[][][]) {
+          return ((float[][][]) val)[0][0];
+        } else if (val instanceof float[][]) {
+          return ((float[][]) val)[0];
+        } else if (val instanceof float[]) {
+          return (float[]) val;
+        }
+      }
+    }
+    return null;
+  }
+
+  // ===== DSP HELPERS (EXACT OPENVOICE V2 STFT, RADIX-2 FFT, CUBIC RESAMPLER & ROLE POLISH) =====
+
+  private static float[] pickBestSegment(float[] audio, int maxLen) {
+    if (audio.length <= maxLen) return audio;
+    int step = MODEL_SR / 2;
+    int bestStart = 0;
+    double bestE = -1.0;
+    for (int s = 0; s + maxLen <= audio.length; s += step) {
+      double e = 0.0;
+      for (int i = 0; i < maxLen; i += 8) {
+        float v = audio[s + i];
+        e += v * v;
+      }
+      if (e > bestE) {
+        bestE = e;
+        bestStart = s;
+      }
+    }
+    return Arrays.copyOfRange(audio, bestStart, bestStart + maxLen);
+  }
+
+  private static float[] reflectPad(float[] x, int pad) {
+    int n = x.length;
+    float[] out = new float[n + 2 * pad];
+    System.arraycopy(x, 0, out, pad, n);
+    for (int i = 0; i < pad; i++) {
+      int li = Math.min(n - 1, pad - i);
+      int ri = Math.max(0, n - 2 - i);
+      out[i] = x[li];
+      out[pad + n + i] = x[ri];
+    }
+    return out;
+  }
+
+  private static float[][] computeLinearSpectrogramTimeFirst(float[] audio) {
+    float[] padded = reflectPad(audio, REFLECT_PAD);
+    int frames = Math.max(1, (padded.length - N_FFT) / HOP + 1);
+    float[][] spec = new float[frames][N_BINS];
+    float[] re = new float[N_FFT];
+    float[] im = new float[N_FFT];
+    for (int t = 0; t < frames; t++) {
+      int off = t * HOP;
+      for (int i = 0; i < N_FFT; i++) {
+        re[i] = padded[off + i] * HANN[i];
+        im[i] = 0f;
+      }
+      fft1024(re, im);
+      for (int k = 0; k < N_BINS; k++) {
+        spec[t][k] = (float) Math.sqrt(re[k] * re[k] + im[k] * im[k] + 1e-6);
+      }
+    }
+    return spec;
+  }
+
+  private static float[] computeLinearSpectrogramFreqFirst(float[] audio) {
+    float[] padded = reflectPad(audio, REFLECT_PAD);
+    int frames = Math.max(1, (padded.length - N_FFT) / HOP + 1);
+    float[] spec = new float[N_BINS * frames];
+    float[] re = new float[N_FFT];
+    float[] im = new float[N_FFT];
+    for (int t = 0; t < frames; t++) {
+      int off = t * HOP;
+      for (int i = 0; i < N_FFT; i++) {
+        re[i] = padded[off + i] * HANN[i];
+        im[i] = 0f;
+      }
+      fft1024(re, im);
+      for (int k = 0; k < N_BINS; k++) {
+        spec[k * frames + t] = (float) Math.sqrt(re[k] * re[k] + im[k] * im[k] + 1e-6);
+      }
+    }
+    return spec;
+  }
+
+  // Fast in-place iterative Cooley-Tukey Radix-2 FFT for N = 1024
+  private static void fft1024(float[] re, float[] im) {
+    int n = 1024;
+    int j = 0;
+    for (int i = 1; i < n; i++) {
+      int bit = n >> 1;
+      for (; (j & bit) != 0; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        float tr = re[i]; re[i] = re[j]; re[j] = tr;
+        float ti = im[i]; im[i] = im[j]; im[j] = ti;
+      }
+    }
+    for (int len = 2; len <= n; len <<= 1) {
+      double ang = -2.0 * Math.PI / len;
+      float wLenR = (float) Math.cos(ang);
+      float wLenI = (float) Math.sin(ang);
+      int half = len >> 1;
+      for (int i = 0; i < n; i += len) {
+        float wR = 1f, wI = 0f;
+        for (int k = 0; k < half; k++) {
+          int u = i + k, v = u + half;
+          float tR = re[v] * wR - im[v] * wI;
+          float tI = re[v] * wI + im[v] * wR;
+          re[v] = re[u] - tR;
+          im[v] = im[u] - tI;
+          re[u] += tR;
+          im[u] += tI;
+          float nwR = wR * wLenR - wI * wLenI;
+          wI = wR * wLenI + wI * wLenR;
+          wR = nwR;
+        }
+      }
+    }
+  }
+
+  private static float cubicAt(float[] x, double pos) {
+    int n = x.length;
+    int i1 = (int) Math.floor(pos);
+    float t = (float) (pos - i1);
+    float p0 = x[Math.max(0, Math.min(n - 1, i1 - 1))];
+    float p1 = x[Math.max(0, Math.min(n - 1, i1))];
+    float p2 = x[Math.max(0, Math.min(n - 1, i1 + 1))];
+    float p3 = x[Math.max(0, Math.min(n - 1, i1 + 2))];
+    float a = -0.5f * p0 + 1.5f * p1 - 1.5f * p2 + 0.5f * p3;
+    float b = p0 - 2.5f * p1 + 2.0f * p2 - 0.5f * p3;
+    float c = -0.5f * p0 + 0.5f * p2;
+    return ((a * t + b) * t + c) * t + p1;
+  }
+
+  private static float[] resampleShortToFloat(short[] in, int inSr, int outSr) {
+    if (inSr == outSr) {
+      float[] o = new float[in.length];
+      for (int i = 0; i < in.length; i++) o[i] = in[i] / 32768.0f;
+      return o;
+    }
+    float[] f = new float[in.length];
+    for (int i = 0; i < in.length; i++) f[i] = in[i] / 32768.0f;
+    // Simple 3-tap lowpass when downsampling to reduce aliasing
+    if (inSr > outSr) {
+      float[] lp = new float[f.length];
+      for (int i = 1; i < f.length - 1; i++) {
+        lp[i] = 0.25f * f[i - 1] + 0.5f * f[i] + 0.25f * f[i + 1];
+      }
+      if (f.length > 0) { lp[0] = f[0]; lp[f.length - 1] = f[f.length - 1]; }
+      f = lp;
+    }
+    int outLen = Math.max(1, (int) Math.round((double) in.length * outSr / inSr));
+    float[] out = new float[outLen];
+    double ratio = (double) inSr / outSr;
+    for (int i = 0; i < outLen; i++) {
+      out[i] = cubicAt(f, i * ratio);
+    }
+    return out;
+  }
+
+  private static short[] resampleFloatToShort(float[] in, int inSr, int outSr) {
+    int outLen = Math.max(1, (int) Math.round((double) in.length * outSr / inSr));
+    short[] out = new short[outLen];
+    double ratio = (double) inSr / outSr;
+    for (int i = 0; i < outLen; i++) {
+      float v = (inSr == outSr) ? in[i] : cubicAt(in, i * ratio);
+      int s = Math.round(v * 32767.0f);
+      out[i] = (short) Math.max(-32768, Math.min(32767, s));
+    }
+    return out;
+  }
+
+  // Clean Hann-windowed Cubic WSOLA pitch shift (used ONLY before AI tone resynthesis!)
+  private static float[] pitchShiftCubicWsola(float[] in, float pitch, int sr) {
+    int n = in.length;
+    int win = Math.max(512, (int) (sr * 0.032f)); // 32ms smooth window
+    int hop = win / 2;
+    int search = hop / 2;
+    float[] hw = new float[win];
+    for (int i = 0; i < win; i++) hw[i] = (float) (0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / win));
+    float[] out = new float[n];
+    float[] norm = new float[n];
+    float[] prev = new float[hop];
+    boolean hasPrev = false;
+
+    for (int pos = 0; pos + win < n; pos += hop) {
+      int best = pos;
+      if (hasPrev) {
+        double bestSc = -1e18;
+        int minD = Math.max(-search, -pos);
+        int maxD = Math.min(search, n - 1 - pos - (int) Math.ceil(win * pitch));
+        for (int d = minD; d <= maxD; d += 3) {
+          double num = 0.0, den = 1e-9;
+          for (int k = 0; k < hop; k += 4) {
+            float a = prev[k];
+            float b = cubicAt(in, pos + d + k * pitch);
+            num += a * b;
+            den += b * b;
+          }
+          double sc = num / Math.sqrt(den);
+          if (sc > bestSc) { bestSc = sc; best = pos + d; }
+        }
+      }
+      for (int k = 0; k < win; k++) {
+        float s = cubicAt(in, best + k * pitch);
+        if (k >= hop) prev[k - hop] = s;
+        float w = hw[k];
+        out[pos + k] += s * w;
+        norm[pos + k] += w;
+      }
+      hasPrev = true;
+    }
+    for (int i = 0; i < n; i++) {
+      out[i] = norm[i] > 1e-4f ? (out[i] / norm[i]) : in[i];
+    }
+    return out;
+  }
+
+  // Subtle character-specific post-polish on top of AI-converted voice
+  private static void applyRolePostPolish(float[] y, int sr, int mode) {
+    if (mode == 5) { // Robotic
+      double p1 = 0, p2 = 0;
+      for (int i = 0; i < y.length; i++) {
+        p1 += 2 * Math.PI * 52.0 / sr;
+        p2 += 2 * Math.PI * 104.0 / sr;
+        y[i] *= (float) (0.72 + 0.34 * Math.sin(p1) + 0.14 * Math.cos(p2));
+      }
+    } else if (mode == 7) { // Studio Radio (warm presence compression)
+      for (int i = 0; i < y.length; i++) {
+        y[i] = (float) Math.tanh(y[i] * 1.4f) * 0.92f;
+      }
+    } else if (mode == 9) { // Demon (deep sub harmonic texture)
+      double p = 0;
+      for (int i = 0; i < y.length; i++) {
+        p += 2 * Math.PI * 30.0 / sr;
+        y[i] = (float) Math.tanh(y[i] * 1.25f * (0.86 + 0.22 * Math.sin(p)));
+      }
+    } else if (mode == 10) { // Walkie-Talkie (authentic bandpass 400-3200Hz)
+      float hpPrev = 0, lpPrev = 0, inPrev = 0;
+      float hpA = 0.89f, lpA = 0.45f;
+      for (int i = 0; i < y.length; i++) {
+        float x = y[i];
+        float hp = hpA * (hpPrev + x - inPrev);
+        inPrev = x; hpPrev = hp;
+        lpPrev = lpPrev + lpA * (hp - lpPrev);
+        y[i] = (float) Math.tanh(lpPrev * 2.4f) * 0.72f;
+      }
+    } else if (mode == 12) { // Armor Pierced (tank intercom)
+      Random rnd = new Random(42);
+      double env = 0, p = 0;
+      for (int i = 0; i < y.length; i++) {
+        float s = y[i];
+        env = env * 0.985 + Math.abs(s) * 0.015;
+        p += 2 * Math.PI * 84.0 / sr;
+        float gate = (float) Math.min(1.0, env * 7.5);
+        float noise = (rnd.nextFloat() * 2f - 1f) * 0.045f * gate + (float) Math.sin(p) * 0.02f * gate;
+        y[i] = (float) Math.tanh(s * 2.9f + 0.08f) * 0.65f + noise;
+      }
+    }
+  }
+
+  private static void normalizeSoftLimit(float[] y) {
+    float peak = 0.001f;
+    for (float v : y) {
+      float a = Math.abs(v);
+      if (a > peak) peak = a;
+    }
+    float gain = Math.min(2.8f, 0.88f / peak);
+    for (int i = 0; i < y.length; i++) {
+      float s = y[i] * gain;
+      y[i] = s / (1.0f + Math.abs(s) * 0.12f);
+    }
+  }
+}

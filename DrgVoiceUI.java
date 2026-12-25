@@ -149,6 +149,16 @@ public class DrgVoiceUI {
     int blueCol = Theme.getColor(Theme.key_dialogTextBlue2);
     if (blueCol == 0) blueCol = 0xFF3390EC;
     int selBg = Theme.getColor(Theme.key_listSelector);
+    final boolean aiReady = DrgVoiceAI.isInstalled(ctx);
+
+    if (!aiReady) {
+      TextView hint = new TextView(ctx);
+      hint.setText(DrgLang.get("vai_badge_locked"));
+      hint.setTextColor(0xFFF59E0B);
+      hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+      hint.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(4), AndroidUtilities.dp(20), AndroidUtilities.dp(8));
+      list.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+    }
 
     for (int i = 0; i < names.length; i++) {
       final int idx = i;
@@ -182,7 +192,13 @@ public class DrgVoiceUI {
       }
       row.setOnClickListener(v -> {
         try { if (dlgRef[0] != null) dlgRef[0].dismiss(); } catch (Throwable ignored) {}
-        if (cb != null) cb.onPick(idx);
+        if (idx == 0 || DrgVoiceAI.isInstalled(ctx)) {
+          if (cb != null) cb.onPick(idx);
+        } else {
+          DrgVoiceAI.promptInstallIfNeeded(ctx, idx, () -> {
+            if (cb != null) cb.onPick(idx);
+          });
+        }
       });
       list.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }

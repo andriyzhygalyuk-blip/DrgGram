@@ -1101,7 +1101,7 @@ public class DrgPluginManager {
         vSub.setTextAndIcon(vNames[idx],0,DrgVoiceUI.makeVoiceSvg(idx,vcCol));
         ImageView chk=new ImageView(ctx);chk.setTag("drg_right_acc");chk.setImageDrawable(DrgIcons.makeSvg(DrgIcons.CHECK,0xFF2ECC71));chk.setVisibility(idx==curVm?View.VISIBLE:View.GONE);voiceChecks[idx]=chk;
         styleSubRow(vSub,chk,20,20);vSub.setVisibility(View.GONE);
-        vSub.setOnClickListener(v->{sp(a).edit().putInt("voice_mode",idx).apply();for(int k=0;k<voiceChecks.length;k++)if(voiceChecks[k]!=null)voiceChecks[k].setVisibility(k==idx?View.VISIBLE:View.GONE);iVc.setText(idx==0?DrgLang.get("pl_voice"):(DrgLang.get("pl_voice")+" ("+vNames[idx]+")"));updateSubLeftIcon(iVc,idx==0?DrgIcons.makeAdaptiveSvg(DrgIcons.VOICE_CHANGER):DrgVoiceUI.makeVoiceSvg(idx,DrgIcons.adaptiveColor()));v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);toast(vNames[idx]);});
+        vSub.setOnClickListener(v->{Runnable applyVoice=()->{sp(a).edit().putInt("voice_mode",idx).apply();for(int k=0;k<voiceChecks.length;k++)if(voiceChecks[k]!=null)voiceChecks[k].setVisibility(k==idx?View.VISIBLE:View.GONE);iVc.setText(idx==0?DrgLang.get("pl_voice"):(DrgLang.get("pl_voice")+" ("+vNames[idx]+")"));updateSubLeftIcon(iVc,idx==0?DrgIcons.makeAdaptiveSvg(DrgIcons.VOICE_CHANGER):DrgVoiceUI.makeVoiceSvg(idx,DrgIcons.adaptiveColor()));toast(vNames[idx]);};v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);if(idx==0||DrgVoiceAI.isInstalled(ctx)){applyVoice.run();}else{DrgVoiceAI.promptInstallIfNeeded(ctx,idx,applyVoice);}});
         box.addView(vSub);voiceItems.add(vSub);
       }
 

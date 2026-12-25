@@ -1016,15 +1016,51 @@ if os.path.exists(_bg_path):
   with open(_bg_path, "r", encoding="utf-8") as _f: _bg = _f.read()
   if "com.android.tools.build:apksig" not in _bg:
     _bg = re.sub(r"(dependencies\s*\{)", r"\1\n    implementation 'com.android.tools.build:apksig:9.5.2'", _bg, count=1)
-    with open(_bg_path, "w", encoding="utf-8") as _f: _f.write(_bg)
     print("[DrgApkCloner] Added apksig:9.5.2 to TMessagesProj/build.gradle")
+  if "com.microsoft.onnxruntime:onnxruntime-android" not in _bg:
+    _bg = re.sub(r"(dependencies\s*\{)", r"\1\n    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.19.2'", _bg, count=1)
+    print("[DrgVoiceAI] Added onnxruntime-android:1.19.2 to TMessagesProj/build.gradle")
+  with open(_bg_path, "w", encoding="utf-8") as _f: _f.write(_bg)
 _pg_path = "TMessagesProj/proguard-rules.pro"
 if os.path.exists(_pg_path):
   with open(_pg_path, "r", encoding="utf-8") as _f: _pg = _f.read()
   if "com.android.apksig" not in _pg:
     _pg += "\n-keep class com.android.apksig.** { *; }\n-dontwarn com.android.apksig.**\n"
-    with open(_pg_path, "w", encoding="utf-8") as _f: _f.write(_pg)
     print("[DrgApkCloner] Added apksig keep rules to proguard-rules.pro")
+  if "ai.onnxruntime" not in _pg:
+    _pg += "\n-keep class ai.onnxruntime.** { *; }\n-dontwarn ai.onnxruntime.**\n"
+    print("[DrgVoiceAI] Added onnxruntime keep rules to proguard-rules.pro")
+  with open(_pg_path, "w", encoding="utf-8") as _f: _f.write(_pg)
+
+# === DrgVoiceAI: MediaController raw capture, post-record OpenVoice V2 conversion & native Opus re-encode ===
+_mc_path = "TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java"
+if os.path.exists(_mc_path):
+  with open(_mc_path, "r", encoding="utf-8", errors="ignore") as _f: _mc = _f.read()
+  _mc_orig = _mc
+  if "drgEncodePcmToOgg" not in _mc:
+    _mc, _n1 = re.subn(
+        r"(private native void stopRecord\(\);)",
+        r"\1\n    public boolean drgEncodePcmToOgg(short[] pcm, int sr, File outFile) {\n        if (pcm == null || pcm.length == 0 || outFile == null) return false;\n        boolean started = false;\n        try {\n            if (startRecord(outFile.getAbsolutePath(), sr) == 0) return false;\n            started = true;\n            ByteBuffer fb = ByteBuffer.allocateDirect(1920);\n            fb.order(java.nio.ByteOrder.LITTLE_ENDIAN);\n            int pos = 0;\n            while (pos < pcm.length) {\n                int chunk = Math.min(960, pcm.length - pos);\n                fb.clear();\n                for (int i = 0; i < chunk; i++) fb.putShort(pcm[pos + i]);\n                while (fb.position() < 1920) fb.putShort((short) 0);\n                fb.rewind();\n                writeFrame(fb, 1920);\n                pos += chunk;\n            }\n            return outFile.exists() && outFile.length() > 100;\n        } catch (Throwable ignored) {\n            return false;\n        } finally {\n            if (started) { try { stopRecord(); } catch (Throwable ignored) {} }\n        }\n    }",
+        _mc, count=1)
+    _mc, _n2 = re.subn(
+        r"(public void startRecording\([^)]*\)\s*\{)",
+        r"\1\n        org.telegram.messenger.DrgVoiceAI.beginCapture(recordingPrevAudioFile != null);",
+        _mc, count=1)
+    _mc, _n3 = re.subn(
+        r"(final File recordingAudioFileToSend = joinRecord\(recordingPrevAudioFileToSend_, recordingAudioFileToSend_, audioToSend\);)",
+        r"final File recordingAudioFileToSend = org.telegram.messenger.DrgVoiceAI.processAfterJoin(recordingCurrentAccount, joinRecord(recordingPrevAudioFileToSend_, recordingAudioFileToSend_, audioToSend), MediaController.this, sampleRate);",
+        _mc, count=1)
+    _mc, _n4 = re.subn(
+        r"(final File recordingAudioFileToSend = joinRecord\(recordingPrevAudioFile, recordingAudioFile, audioToSend\);)",
+        r"final File recordingAudioFileToSend = org.telegram.messenger.DrgVoiceAI.processAfterJoin(recordingCurrentAccount, joinRecord(recordingPrevAudioFile, recordingAudioFile, audioToSend), MediaController.this, sampleRate);",
+        _mc, count=1)
+    _mc, _n5 = re.subn(
+        r"(AutoDeleteMediaTask\.unlockFile\(recordingAudioFile\);\s*if \(recordingAudioFile != null\) \{)",
+        r"org.telegram.messenger.DrgVoiceAI.cancelCapture();\n            \1",
+        _mc, count=1)
+    if _mc != _mc_orig:
+      with open(_mc_path, "w", encoding="utf-8") as _f: _f.write(_mc)
+      print(f"[DrgVoiceAI] Patched MediaController.java (enc={_n1}, start={_n2}, stop={_n3}, pause={_n4}, cancel={_n5})")
 _al_impl = "TMessagesProj_AppStandalone/src/main/java/org/telegram/messenger/ApplicationLoaderImpl.java"
 if os.path.exists(_al_impl):
   with open(_al_impl, "r", encoding="utf-8") as _f: _ai = _f.read()
