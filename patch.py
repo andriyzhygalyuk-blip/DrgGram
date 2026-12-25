@@ -1018,8 +1018,8 @@ if os.path.exists(_bg_path):
     _bg = re.sub(r"(dependencies\s*\{)", r"\1\n    implementation 'com.android.tools.build:apksig:9.5.2'", _bg, count=1)
     print("[DrgApkCloner] Added apksig:9.5.2 to TMessagesProj/build.gradle")
   if "com.microsoft.onnxruntime:onnxruntime-android" not in _bg:
-    _bg = re.sub(r"(dependencies\s*\{)", r"\1\n    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.19.2'", _bg, count=1)
-    print("[DrgVoiceAI] Added onnxruntime-android:1.19.2 to TMessagesProj/build.gradle")
+    _bg = re.sub(r"(dependencies\s*\{)", r"\1\n    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0'", _bg, count=1)
+    print("[DrgVoiceAI] Added onnxruntime-android:1.20.0 to TMessagesProj/build.gradle")
   with open(_bg_path, "w", encoding="utf-8") as _f: _f.write(_bg)
 _pg_path = "TMessagesProj/proguard-rules.pro"
 if os.path.exists(_pg_path):

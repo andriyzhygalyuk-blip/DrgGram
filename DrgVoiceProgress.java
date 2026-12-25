@@ -163,11 +163,11 @@ public class DrgVoiceProgress {
           }
         } else {
           if (displayPct < targetPct) {
-            float step = Math.max(0.45f, (targetPct - displayPct) * 0.22f);
+            float step = Math.max(0.35f, (targetPct - displayPct) * 0.18f);
             displayPct = Math.min(targetPct, displayPct + step);
           } else if (displayPct < softCeiling) {
             float rem = softCeiling - displayPct;
-            float creep = Math.max(0.06f, Math.min(0.42f, rem * 0.022f));
+            float creep = Math.max(0.03f, Math.min(0.14f, rem * 0.0055f));
             displayPct = Math.min(softCeiling, displayPct + creep);
           }
         }
