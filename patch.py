@@ -223,6 +223,7 @@ for root, _, files in os.walk("."):
         with open(p, "r", encoding="utf-8") as file: c = file.read()
         c = c.replace('applicationIdSuffix ".web"', 'applicationIdSuffix ".drggram"').replace("applicationIdSuffix '.web'", "applicationIdSuffix '.drggram'")
         c = re.sub(rf'(resValue[\s(]+["\']string["\']\s*,\s*["\'](?:{tg_keys_alt})["\']\s*,\s*)["\'][^"\']*["\']', r'\1"DrgGram"', c)
+        c = re.sub(r'(?m)^(\s*minSdk(?:Version)?\s+)23\b', r'\g<1>24', c)
         if os.environ.get("FAST_BUILD") == "1" and ("TMessagesProj" + os.sep) in p: c = re.sub(r"path\s+['\"]jni/CMakeLists\.txt['\"]", "// prebuilt", c)
         with open(p, "w", encoding="utf-8") as file: file.write(c)
       elif f == "google-services.json":
@@ -258,6 +259,8 @@ for root, _, files in os.walk("."):
           m = m.replace("</application>", '<activity-alias android:enabled="false" android:name="org.telegram.messenger.DrgCalcIcon" android:label="Calculator" android:targetActivity="org.telegram.ui.LaunchActivity" android:icon="@mipmap/drg_calc_ic" android:roundIcon="@mipmap/drg_calc_ic" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/><category android:name="android.intent.category.MULTIWINDOW_LAUNCHER"/></intent-filter></activity-alias></application>')
         if "DrgSecurityReceiver" not in m and "</application>" in m and ("TMessagesProj" + os.sep + "src") in p:
           m = m.replace("</application>", '<receiver android:name="org.telegram.messenger.DrgSecurityReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="org.telegram.messenger.DRG_SEC_ALARM"/></intent-filter></receiver></application>')
+        if "TelemetryInitializer" not in m and "xmlns:tools" in m and "</application>" in m and ("TMessagesProj_AppStandalone" + os.sep + "src") in p:
+          m = m.replace("</application>", '<provider android:name="ai.onnxruntime.TelemetryInitializer" android:authorities="${applicationId}.onnxruntime_telemetry_initializer" tools:node="remove"/></application>')
         with open(p, "w", encoding="utf-8") as file: file.write(m)
       elif f == "strings.xml":
         with open(p, "r", encoding="utf-8") as file: c = file.read()
@@ -1018,8 +1021,8 @@ if os.path.exists(_bg_path):
     _bg = re.sub(r"(dependencies\s*\{)", r"\1\n    implementation 'com.android.tools.build:apksig:9.5.2'", _bg, count=1)
     print("[DrgApkCloner] Added apksig:9.5.2 to TMessagesProj/build.gradle")
   if "com.microsoft.onnxruntime:onnxruntime-android" not in _bg:
-    _bg = re.sub(r"(dependencies\s*\{)", r"\1\n    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0'", _bg, count=1)
-    print("[DrgVoiceAI] Added onnxruntime-android:1.20.0 to TMessagesProj/build.gradle")
+    _bg = re.sub(r"(dependencies\s*\{)", r"\1\n    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'", _bg, count=1)
+    print("[DrgVoiceAI] Added onnxruntime-android:1.32.0 to TMessagesProj/build.gradle")
   with open(_bg_path, "w", encoding="utf-8") as _f: _f.write(_bg)
 _pg_path = "TMessagesProj/proguard-rules.pro"
 if os.path.exists(_pg_path):
