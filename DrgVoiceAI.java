@@ -265,21 +265,28 @@ public class DrgVoiceAI {
     return out;
   }
 
-  // Clean pre-pitch ratio before AI tone color resynthesis (so pitch matches role cleanly without chipmunk!)
-  private static float prePitchForMode(int mode) {
+  // Only true female/child/anime presets use the bright OpenVoice V2 base_speakers embeddings!
+  // Male / Deep / Radio / Walkie-Talkie / Demon / Robot / Tank keep the speaker's natural chest formants
+  // (never overwritten by a female MeloTTS embedding!) with studio cubic pitch + multi-band EQ + FX.
+  private static boolean usesFemaleAiEmbedding(int mode) {
+    return mode == 1 || mode == 2 || mode == 6 || mode == 8 || mode == 11;
+  }
+
+  // Post-pitch applied AFTER AI tone conversion (female/child/anime) or directly on clean PCM (male/FX)
+  private static float postPitchForMode(int mode) {
     switch (mode) {
-      case 1:  return 1.32f; // Soft Female
-      case 2:  return 1.18f; // Velvet Female
-      case 3:  return 0.94f; // Soft Male
-      case 4:  return 0.78f; // Deep Male
-      case 5:  return 0.98f; // Robotic
-      case 6:  return 1.46f; // Child
-      case 7:  return 0.96f; // Studio Radio
-      case 8:  return 1.76f; // Mickey Mouse
-      case 9:  return 0.70f; // Demon
-      case 10: return 0.98f; // Walkie-Talkie
-      case 11: return 1.42f; // Anime
-      case 12: return 0.92f; // Armor Pierced
+      case 1:  return 1.24f; // Soft Female (AI female + gentle lift)
+      case 2:  return 1.06f; // Velvet Female (AI fr+en-newest - natural warm velvet!)
+      case 3:  return 0.94f; // Soft Male (natural warm male)
+      case 4:  return 0.72f; // Deep Male (deep brutal bass)
+      case 5:  return 0.94f; // Robotic (classic robot vocoder)
+      case 6:  return 1.42f; // Child (AI kr + child register)
+      case 7:  return 0.87f; // Studio Radio (deep FM announcer)
+      case 8:  return 1.72f; // Mickey Mouse (AI jp+kr + cartoon pitch)
+      case 9:  return 0.62f; // Demon (sub-bass demonic)
+      case 10: return 0.97f; // Walkie-Talkie (crisp radio)
+      case 11: return 1.32f; // Anime (AI jp+zh + bright anime lift)
+      case 12: return 0.83f; // Armor Pierced (gruff tank commander)
       default: return 1.00f;
     }
   }
@@ -1042,28 +1049,40 @@ public class DrgVoiceAI {
 
   private static float[] convertAudioTo22k(short[] inPcm, int inSr, int mode) throws Exception {
     float[] audio22 = resampleShortToFloat(inPcm, inSr, MODEL_SR);
-    // Extract source speaker embedding from cleanest energetic segment (up to 4s) BEFORE pitch shift
-    float[] srcRef = pickBestSegment(audio22, MODEL_SR * 4);
-    float[][] srcRefSpec = computeLinearSpectrogramTimeFirst(srcRef);
-    if (srcRefSpec.length < 4) return null;
+    if (audio22 == null || audio22.length < 1000) return null;
 
-    // Apply clean formant-safe cubic pre-pitch if voice requires a different vocal register
-    float pitch = prePitchForMode(mode);
-    float[] pitched = (Math.abs(pitch - 1.0f) > 0.02f) ? pitchShiftCubicWsola(audio22, pitch, MODEL_SR) : audio22;
-    float[] tgtEmb = getTargetEmbedding(mode);
+    float[] processed;
+    if (usesFemaleAiEmbedding(mode)) {
+      // Female / Child / Anime / Mickey Mouse: run OpenVoice V2 AI on CLEAN original voice first,
+      // then apply gentle cubic post-pitch so each preset sounds distinct and natural!
+      float[] srcRef = pickBestSegment(audio22, MODEL_SR * 4);
+      float[][] srcRefSpec = computeLinearSpectrogramTimeFirst(srcRef);
+      if (srcRefSpec.length < 4) return null;
 
-    float[] converted;
-    synchronized (ORT_LOCK) {
-      ensureSessionsLocked();
-      float[] srcEmb = runToneExtract(srcRefSpec);
-      if (srcEmb == null) return null;
-      converted = runToneConvertChunked(pitched, srcEmb, tgtEmb, 0.30f);
+      float[] tgtEmb = getTargetEmbedding(mode);
+      float[] converted;
+      synchronized (ORT_LOCK) {
+        ensureSessionsLocked();
+        float[] srcEmb = runToneExtract(srcRefSpec);
+        if (srcEmb == null) return null;
+        converted = runToneConvertChunked(audio22, srcEmb, tgtEmb, 0.25f);
+      }
+      if (converted == null || converted.length == 0) return null;
+      processed = converted;
+    } else {
+      // Male / Deep Male / Studio Radio / Walkie-Talkie / Demon / Robot / Tank:
+      // NEVER overwrite chest formants with a bright/female MeloTTS base embedding!
+      processed = Arrays.copyOf(audio22, audio22.length);
     }
-    if (converted == null || converted.length == 0) return null;
 
-    applyRolePostPolish(converted, MODEL_SR, mode);
-    normalizeSoftLimit(converted);
-    return converted;
+    float pitch = postPitchForMode(mode);
+    if (Math.abs(pitch - 1.0f) > 0.02f) {
+      processed = pitchShiftCubicWsola(processed, pitch, MODEL_SR);
+    }
+
+    applyRolePostPolish(processed, MODEL_SR, mode);
+    normalizeSoftLimit(processed);
+    return processed;
   }
 
   private static float[] runToneExtract(float[][] specTimeFirst) throws Exception {
@@ -1385,45 +1404,112 @@ public class DrgVoiceAI {
     return out;
   }
 
-  // Subtle character-specific post-polish on top of AI-converted voice
+  // Lightweight studio biquad filter for authentic EQ / radio / tank / announcer shaping
+  private static final class SimpleBq {
+    double b0=1,b1=0,b2=0,a1=0,a2=0,x1=0,x2=0,y1=0,y2=0;
+    void setHPF(double fs,double fc,double q){double w0=2*Math.PI*Math.min(fc,fs*0.42)/fs,cs=Math.cos(w0),al=Math.sin(w0)/(2*q),a0=1+al;b0=((1+cs)/2)/a0;b1=(-(1+cs))/a0;b2=b0;a1=(-2*cs)/a0;a2=(1-al)/a0;}
+    void setLPF(double fs,double fc,double q){double w0=2*Math.PI*Math.min(fc,fs*0.45)/fs,cs=Math.cos(w0),al=Math.sin(w0)/(2*q),a0=1+al;b0=((1-cs)/2)/a0;b1=(1-cs)/a0;b2=b0;a1=(-2*cs)/a0;a2=(1-al)/a0;}
+    void setPeak(double fs,double fc,double q,double db){double A=Math.pow(10,db/40),w0=2*Math.PI*Math.min(fc,fs*0.44)/fs,cs=Math.cos(w0),al=Math.sin(w0)/(2*q),a0=1+al/A;b0=(1+al*A)/a0;b1=(-2*cs)/a0;b2=(1-al*A)/a0;a1=b1;a2=(1-al/A)/a0;}
+    void setHighShelf(double fs,double fc,double db){double A=Math.pow(10,db/40),w0=2*Math.PI*Math.min(fc,fs*0.44)/fs,cs=Math.cos(w0),sn=Math.sin(w0),bt=2*Math.sqrt(A)*sn/Math.sqrt(2),a0=(A+1)-(A-1)*cs+bt;b0=(A*((A+1)+(A-1)*cs+bt))/a0;b1=(-2*A*((A-1)+(A+1)*cs))/a0;b2=(A*((A+1)+(A-1)*cs-bt))/a0;a1=(2*((A-1)-(A+1)*cs))/a0;a2=((A+1)-(A-1)*cs-bt)/a0;}
+    void apply(float[] y){for(int i=0;i<y.length;i++){double x=y[i];double v=b0*x+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=v;y[i]=(float)v;}}
+  }
+
+  // Distinct character-specific studio EQ, dynamics, and FX for all 12 voices
   private static void applyRolePostPolish(float[] y, int sr, int mode) {
-    if (mode == 5) { // Robotic
+    SimpleBq b1 = new SimpleBq(), b2 = new SimpleBq(), b3 = new SimpleBq(), b4 = new SimpleBq();
+    if (mode == 1) { // Soft Female (smooth airy presence)
+      b1.setHPF(sr, 130, 0.72); b1.apply(y);
+      b2.setPeak(sr, 380, 1.1, 2.0); b2.apply(y);
+      b3.setHighShelf(sr, 4800, 1.8); b3.apply(y);
+    } else if (mode == 2) { // Velvet Female (warm silky)
+      b1.setHPF(sr, 110, 0.70); b1.apply(y);
+      b2.setPeak(sr, 340, 1.0, 2.5); b2.apply(y);
+      b3.setLPF(sr, 7000, 0.72); b3.apply(y);
+    } else if (mode == 3) { // Soft Male (warm natural male)
+      b1.setHPF(sr, 75, 0.72); b1.apply(y);
+      b2.setPeak(sr, 165, 1.0, 3.2); b2.apply(y);
+      b3.setPeak(sr, 2800, 1.2, 1.2); b3.apply(y);
+      b4.setLPF(sr, 7200, 0.72); b4.apply(y);
+    } else if (mode == 4) { // Deep Male (heavy brutal chest bass)
+      b1.setHPF(sr, 52, 0.72); b1.apply(y);
+      b2.setPeak(sr, 108, 0.85, 7.5); b2.apply(y);
+      b3.setPeak(sr, 1300, 1.2, -2.5); b3.apply(y);
+      b4.setLPF(sr, 4300, 0.75); b4.apply(y);
+      for (int i = 0; i < y.length; i++) y[i] = (float) Math.tanh(y[i] * 1.45f) * 0.90f;
+    } else if (mode == 5) { // Robotic (ring-mod + metallic comb filter)
+      b1.setHPF(sr, 240, 0.9); b1.apply(y);
+      b2.setLPF(sr, 3600, 0.9); b2.apply(y);
+      int comb = Math.max(64, (int) (sr * 0.011f));
+      float[] copy = Arrays.copyOf(y, y.length);
       double p1 = 0, p2 = 0;
       for (int i = 0; i < y.length; i++) {
-        p1 += 2 * Math.PI * 52.0 / sr;
-        p2 += 2 * Math.PI * 104.0 / sr;
-        y[i] *= (float) (0.72 + 0.34 * Math.sin(p1) + 0.14 * Math.cos(p2));
+        p1 += 2 * Math.PI * 58.0 / sr;
+        p2 += 2 * Math.PI * 116.0 / sr;
+        float s = copy[i];
+        if (i >= comb) s = s * 0.72f + copy[i - comb] * 0.42f;
+        y[i] = s * (float) (0.58 + 0.46 * Math.sin(p1) + 0.18 * Math.cos(p2));
       }
-    } else if (mode == 7) { // Studio Radio (warm presence compression)
+    } else if (mode == 6) { // Child
+      b1.setHPF(sr, 180, 0.72); b1.apply(y);
+      b2.setPeak(sr, 580, 1.1, 2.5); b2.apply(y);
+      b3.setPeak(sr, 3500, 1.2, -2.2); b3.apply(y);
+    } else if (mode == 7) { // Studio Radio (deep FM broadcaster proximity effect)
+      b1.setHPF(sr, 62, 0.75); b1.apply(y);
+      b2.setPeak(sr, 96, 0.85, 8.5); b2.apply(y);
+      b3.setPeak(sr, 460, 1.1, -3.5); b3.apply(y);
+      b4.setPeak(sr, 3600, 1.0, 5.0); b4.apply(y);
       for (int i = 0; i < y.length; i++) {
-        y[i] = (float) Math.tanh(y[i] * 1.4f) * 0.92f;
+        y[i] = (float) Math.tanh(y[i] * 2.1f) * 0.90f;
       }
-    } else if (mode == 9) { // Demon (deep sub harmonic texture)
+    } else if (mode == 8) { // Mickey Mouse
+      b1.setHPF(sr, 240, 0.75); b1.apply(y);
+      b2.setPeak(sr, 1050, 1.1, 3.0); b2.apply(y);
+      b3.setLPF(sr, 6600, 0.72); b3.apply(y);
+    } else if (mode == 9) { // Demon (deep sub-octave + dark cavern echo)
+      b1.setHPF(sr, 44, 0.70); b1.apply(y);
+      b2.setPeak(sr, 88, 0.85, 8.0); b2.apply(y);
+      b3.setLPF(sr, 2400, 0.82); b3.apply(y);
+      int echoD = Math.max(128, (int) (sr * 0.065f));
+      float[] src = Arrays.copyOf(y, y.length);
       double p = 0;
       for (int i = 0; i < y.length; i++) {
-        p += 2 * Math.PI * 30.0 / sr;
-        y[i] = (float) Math.tanh(y[i] * 1.25f * (0.86 + 0.22 * Math.sin(p)));
+        p += 2 * Math.PI * 26.0 / sr;
+        float s = src[i] * (float) (0.85 + 0.28 * Math.sin(p));
+        if (i >= echoD) s += src[i - echoD] * 0.34f;
+        y[i] = (float) Math.tanh(s * 1.55f) * 0.92f;
       }
-    } else if (mode == 10) { // Walkie-Talkie (authentic bandpass 400-3200Hz)
-      float hpPrev = 0, lpPrev = 0, inPrev = 0;
-      float hpA = 0.89f, lpA = 0.45f;
+    } else if (mode == 10) { // Walkie-Talkie (authentic double-cascaded narrow radio bandpass)
+      b1.setHPF(sr, 480, 1.15); b1.apply(y);
+      b2.setHPF(sr, 520, 1.0); b2.apply(y);
+      b3.setPeak(sr, 1380, 1.5, 6.5); b3.apply(y);
+      b4.setLPF(sr, 2450, 1.15); b4.apply(y);
+      Random rnd = new Random(13);
+      double env = 0;
       for (int i = 0; i < y.length; i++) {
-        float x = y[i];
-        float hp = hpA * (hpPrev + x - inPrev);
-        inPrev = x; hpPrev = hp;
-        lpPrev = lpPrev + lpA * (hp - lpPrev);
-        y[i] = (float) Math.tanh(lpPrev * 2.4f) * 0.72f;
+        float s = y[i];
+        env = env * 0.985 + Math.abs(s) * 0.015;
+        float gate = (float) Math.min(1.0, env * 9.0);
+        float staticNoise = (rnd.nextFloat() * 2f - 1f) * 0.038f * gate;
+        y[i] = (float) Math.tanh(s * 3.8f) * 0.72f + staticNoise;
       }
-    } else if (mode == 12) { // Armor Pierced (tank intercom)
+    } else if (mode == 11) { // Anime
+      b1.setHPF(sr, 175, 0.72); b1.apply(y);
+      b2.setPeak(sr, 480, 1.0, 2.4); b2.apply(y);
+      b3.setHighShelf(sr, 4200, 2.6); b3.apply(y);
+    } else if (mode == 12) { // Armor Pierced (heavy tank intercom + engine hum + harsh radio)
+      b1.setHPF(sr, 420, 1.15); b1.apply(y);
+      b2.setPeak(sr, 1180, 1.7, 7.0); b2.apply(y);
+      b3.setLPF(sr, 2320, 1.2); b3.apply(y);
+      b4.setLPF(sr, 2500, 0.9); b4.apply(y);
       Random rnd = new Random(42);
       double env = 0, p = 0;
       for (int i = 0; i < y.length; i++) {
         float s = y[i];
         env = env * 0.985 + Math.abs(s) * 0.015;
-        p += 2 * Math.PI * 84.0 / sr;
-        float gate = (float) Math.min(1.0, env * 7.5);
-        float noise = (rnd.nextFloat() * 2f - 1f) * 0.045f * gate + (float) Math.sin(p) * 0.02f * gate;
-        y[i] = (float) Math.tanh(s * 2.9f + 0.08f) * 0.65f + noise;
+        p += 2 * Math.PI * 74.0 / sr;
+        float gate = (float) Math.min(1.0, env * 8.5);
+        float noise = (rnd.nextFloat() * 2f - 1f) * 0.055f * gate + (float) Math.sin(p) * 0.042f * gate;
+        y[i] = (float) Math.tanh(s * 4.2f + 0.10f) * 0.68f + noise;
       }
     }
   }
