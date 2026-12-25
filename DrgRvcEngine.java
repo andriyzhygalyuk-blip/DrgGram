@@ -480,6 +480,16 @@ public class DrgRvcEngine {
     if (cancelFlag != null && cancelFlag.get()) return null;
 
     prepareCleanInput(audio16);
+    // Align voiced pitch (< 2600 Hz) to target speaker register BEFORE WavLM so kNN matches
+    // genuine feminine/child/anime/deep vocal frames (HiFi-GAN erases any WSOLA trace, while
+    // > 2600 Hz consonants like 'р', 'ч', 'ш', 'щ', 'с' stay 100% crisp!)
+    float medF0 = estimateMedianF0(audio16);
+    float prePitch = computePrePitchRatio(mode, medF0);
+    if (Math.abs(prePitch - 1.0f) >= 0.02f) {
+      audio16 = fricativeSafePitchShift(audio16, prePitch);
+    }
+    if (cancelFlag != null && cancelFlag.get()) return null;
+
     float totalSec = audio16.length / (float) MODEL_SR;
 
     // Plan WavLM chunks (single pass up to 8s; 6s overlapping chunks for longer voice notes)
@@ -748,5 +758,153 @@ public class DrgRvcEngine {
       out[i] = (float) y;
     }
     return out;
+  }
+
+  // ===== REGISTER-AWARE FRICATIVE-SAFE PRE-PITCH ALIGNMENT (16 kHz) =====
+
+  private static float computePrePitchRatio(int mode, float medF0) {
+    float f0 = Math.max(70f, medF0);
+    switch (mode) {
+      case 1:  // Soft Female (Polina+Jenny ~220 Hz)
+        return (f0 >= 180f) ? 1.0f : Math.max(1.00f, Math.min(1.50f, 215f / f0));
+      case 2:  // Velvet Female (Ava+8 ~200 Hz)
+        return (f0 >= 175f) ? 1.0f : Math.max(1.00f, Math.min(1.44f, 198f / f0));
+      case 3:  // Soft Male
+        return (f0 <= 145f) ? 1.0f : Math.max(0.72f, Math.min(1.00f, 120f / f0));
+      case 4:  // Deep Male
+        return Math.max(0.64f, Math.min(0.88f, 92f / f0));
+      case 5:  // Robotic
+        return (f0 <= 145f) ? 1.0f : Math.max(0.74f, Math.min(1.00f, 118f / f0));
+      case 6:  // Child
+        return (f0 >= 245f) ? 1.0f : Math.max(1.15f, Math.min(1.54f, 245f / f0));
+      case 7:  // Studio Radio
+        return Math.max(0.70f, Math.min(0.94f, 105f / f0));
+      case 8:  // Mickey Mouse
+        return (f0 >= 250f) ? 1.0f : Math.max(1.18f, Math.min(1.55f, 255f / f0));
+      case 9:  // Demon
+        return Math.max(0.64f, Math.min(0.88f, 90f / f0));
+      case 10: // Walkie-Talkie
+        return (f0 <= 145f) ? 1.0f : Math.max(0.72f, Math.min(1.00f, 115f / f0));
+      case 11: // Anime
+        return (f0 >= 235f) ? 1.0f : Math.max(1.12f, Math.min(1.50f, 235f / f0));
+      case 12: // Armor Pierced
+        return Math.max(0.66f, Math.min(0.90f, 94f / f0));
+      default:
+        return 1.0f;
+    }
+  }
+
+  private static float estimateMedianF0(float[] audio) {
+    int maxSamples = Math.min(audio.length, MODEL_SR * 10);
+    int frameLen = 640; // 40ms @ 16 kHz
+    int hop = 320;
+    int minLag = MODEL_SR / 400; // 40
+    int maxLag = MODEL_SR / 65;  // 246
+    List<Float> f0s = new ArrayList<>();
+
+    for (int start = 0; start + frameLen <= maxSamples; start += hop) {
+      double e = 0.0, mean = 0.0;
+      for (int i = 0; i < frameLen; i++) {
+        float v = audio[start + i];
+        e += v * v;
+        mean += v;
+      }
+      if (e / frameLen < 0.0004) continue;
+      float mf = (float) (mean / frameLen);
+      double denom = 1e-9;
+      for (int i = 0; i < frameLen; i++) {
+        float d = audio[start + i] - mf;
+        denom += d * d;
+      }
+      double bestCorr = 0.0;
+      int bestLag = 0;
+      for (int lag = minLag; lag <= maxLag; lag++) {
+        double num = 0.0;
+        int lim = frameLen - lag;
+        for (int i = 0; i < lim; i += 2) {
+          num += (audio[start + i] - mf) * (audio[start + i + lag] - mf);
+        }
+        double c = (num * 2.0) / denom;
+        if (c > bestCorr) {
+          bestCorr = c;
+          bestLag = lag;
+        }
+      }
+      if (bestCorr > 0.45 && bestLag > 0) {
+        f0s.add((float) MODEL_SR / bestLag);
+      }
+    }
+    if (f0s.size() < 3) return 120.0f;
+    Collections.sort(f0s);
+    return f0s.get(f0s.size() / 2);
+  }
+
+  private static float[] fricativeSafePitchShift(float[] x, float pitch) {
+    if (Math.abs(pitch - 1.0f) < 0.02f || x.length < 1024) return x;
+    float[] lo = biquadLpfZeroPhase(x, 2600.0, MODEL_SR);
+    float[] hi = new float[x.length];
+    for (int i = 0; i < x.length; i++) hi[i] = x[i] - lo[i];
+    float[] loShifted = wsolaPitch16k(lo, pitch);
+    float[] out = new float[x.length];
+    for (int i = 0; i < x.length; i++) out[i] = loShifted[i] + hi[i];
+    return out;
+  }
+
+  private static float[] wsolaPitch16k(float[] in, float pitch) {
+    int n = in.length;
+    int hop = 256;
+    int win = 512;
+    int search = 128;
+    if (n <= win + 8) return in;
+
+    float[] hw = new float[win];
+    for (int i = 0; i < win; i++) {
+      hw[i] = (float) (0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / win));
+    }
+    float[] out = new float[n];
+    float[] norm = new float[n];
+    float[] prev = new float[hop];
+    boolean hasPrev = false;
+
+    for (int pos = 0; pos + win < n; pos += hop) {
+      int best = pos;
+      if (hasPrev) {
+        double bestSc = -1e18;
+        int minD = Math.max(-search, -pos);
+        int maxD = Math.min(search, n - 2 - pos - (int) Math.ceil(win * pitch));
+        for (int d = minD; d <= maxD; d += 3) {
+          double num = 0.0, den = 1e-9;
+          for (int k = 0; k < hop; k += 4) {
+            float a = prev[k];
+            float b = linearAt(in, pos + d + k * (double) pitch);
+            num += a * b;
+            den += b * b;
+          }
+          double sc = num / Math.sqrt(den);
+          if (sc > bestSc) { bestSc = sc; best = pos + d; }
+        }
+      }
+      for (int k = 0; k < win; k++) {
+        float s = cubicAt(in, best + k * (double) pitch);
+        if (k >= hop) prev[k - hop] = s;
+        float w = hw[k];
+        out[pos + k] += s * w;
+        norm[pos + k] += w;
+      }
+      hasPrev = true;
+    }
+    for (int i = 0; i < n; i++) {
+      out[i] = norm[i] > 1e-4f ? (out[i] / norm[i]) : in[i];
+    }
+    return out;
+  }
+
+  private static float linearAt(float[] x, double pos) {
+    int n = x.length;
+    if (pos <= 0) return x[0];
+    if (pos >= n - 1) return x[n - 1];
+    int i0 = (int) pos;
+    float f = (float) (pos - i0);
+    return x[i0] * (1f - f) + x[i0 + 1] * f;
   }
 }
