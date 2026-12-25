@@ -96,32 +96,32 @@ public class DrgVoiceAI {
 
   // Real OpenVoice V2 256-d speaker embeddings (from myshell-ai/OpenVoiceV2 base_speakers/ses)
   private static final String[] EMB_B64 = {
-    // mode 1
-    "axNLPxM5dDz+/DY9LGvEPgNdkT5ANhI8y0pUPK+UW781KBy+Apcuv+fXHL9KCtW9rOKdPVKc6r3CIO+9FyA/P1hnFj+rgRs/QvNNP9Cqz727nMc+2ReKvyff"
-      + "GD/wlf2+DTf4PV68yb4zkDy+b1qDPlNqYD5jtgM/K8zHv9CO473Ljp0+PfygPsshtD7ILa2+inDvvoAbMD4SJvs95OsWPx/7fb2wJ9e+aL3evhpSGD9yZ0+/"
-      + "4b0/P49h6L984AY/2uq6PjIPGz9Z+w6//6Sqv2OFeb67IQw/s5z4uhKuiD5yryE+Ap06v4pQE78iU/690OmHvmsDjT7HF1m9+7BVP6xGPj47sZu+X8BYPuvo"
-      + "hT7z+VQ/nxaLPRKI67+7WcE+6rKRPirZXr/LkKW/uTIXPy64Sj6zKTG/Zg8ZvRMeVj/t0Aa/TxExPjEXAD1R1Ms+/OVCvxi4vD4cUCI/3fcUv5Uuj76TXg+/"
-      + "SABSv49ROD/t9ii+yfaLPCAcGr82NDE+DyMTv8pP7Tugzxo/swhwPuC41j79oYw+Z+9Cv1/pA77UAzK+mwUFPWVHB788QT8+8DwhPhtrNz79RBs/4Fmcvm7m"
-      + "sz4gYWS9Uhqdvcqyzb4NyKm+B8sdv4hfWD96FoG/TpWBPxshaz76LMC+2PGDvwBOHT9TDZjAmJfXvLo/LT7JxMc+cDLdPRpkEL+tevq+y6X2PsqnK7+nrIU+"
-      + "+7fjvrtTAb+QK4U+FxsBP4UYVb6gKuU+zX69PbtLw77wTNE9k9I4v21Qer/XdZm+1hySP1+86j4ui0e99xHGPmoj1b6CBkC+3fZyv482sT5D9Ao9qzE+P2N1"
-      + "c7+t8U++3YOfv6UL1L2KXN0+C40xv6qQML9avZ+78oYnP2snAz84TBc+/MEev6uOwr33oM68wKrYvnHuDD5QoQ0/Uts1P7q0275jUy2+P3dSPX3M3r4VZG6+"
-      + "9421Pb/PNr5r0FI9wyjXPOZtpD8Q0tc+UrZTvZNjqD4I2vu8Yvopv1u6h77FRnY+bX2OPngTsT2yFUK/GiDXvwbJqL4yO86+O7yWPj0D976VZSu+VwmIvlcu"
-      + "hT+9tVA+bO2Gv8Iz4rxXg9E+14mYvxK64zxHZ4i/IBM3vS8EP798GL4+4CTXvv/qOT4IgmU/oHO8vhtJlr4rooM+u+T3vs88bL6jTOM9Y7lBP4FCqL7bEUk+"
-      + "sDkLPkomPz5PJ4Q+hD2IvtqwiD3NVVs/f21/P5Pt6L7bX3G/dWZJPyXQo75lzTw+M3QXP3rWDr+h2wA+K6MAPxvPBL+73Y29AkejPrN1Jr8Dv36+yhruPboq"
-      + "ED/14a69n28Cvy3da78T/Uw8fYhlPr1g4T6x3oe+4fWqvg==",
-    // mode 2
-    "UaswP7WCg7y4Wj2+svd2vmPoDD5LVlM+8bCiPrzW1T2lgDc/0cSRPwwS6L1lMd0+g+U9PqtvRb6bywO/f/gJvqFds72fS4w+HfPaO45/lL/2CoM9QaSIvzab"
-      + "HD+3bLy9a5Ebv867NDsN+ze/ZjuTPh0Yjz7TNeO+4Cc7v/yYmb7oMQ8+LHl5vV/BEz60XVG9fWZOvst8ND8MlbI+1wznPqB2Cr+NQZA+y9o4v4/E1Lx2+2S+"
-      + "AWwEP3QnHsAwKLq+zb6aPggLKj/D3Ws9jbQZwDYfBr/UhOE+jjOovpQFej8h6RA/f1nsvSfnGr8WXAm9jfr0PoS/N76/0s89kP+GPwyu/z04odc9oMEhvysq"
-      + "PT8Ru0s+avIBvkV097/xhEc/cTFJPyU6kr8C4829LEMJvoeLuz5o7D6/FdcrP7U0Bz+OUys/uyZEvRRdEr3MQ7Q+XEigvoG7db71oC0/dKGqviZmSTy2gha+"
-      + "wn6nvtYVgj9DplE+XozvvQzbkj0DG5s9Ee8UPpm9AT/a/pk9ApVVPkMOXD7zDgk/vPqsPVTyYD3fQYQ99Sk0P54Kwjx9oCS+TjZrPSlyGb/chjA/Jv/Dvopl"
-      + "vL0/vm6+zsXWPQBrh73SY3M/iwfcvmEOTD9M0KS/D/CWPydn8z6yrGW/2jTmvo3sAD8hRanAFj4AP/SPkro/U7a+vw9MPt4qsL9y0Tq/qao2Pz13Fr4Oo4s+"
-      + "ipR9vvNW+L4C0LE+otlHvh0AvD0ciC8/nGUNP9JiSD93eBk8KlT2vIlzs74VZyI/N3U2PxARgD+uKZ4+BiOrPeBb4T7hgoa9kvWsv2renb70WEa+L1TtPv1y"
-      + "oL+vXO2+IEjmvWik6z6Ddik/YyWQv63GKL9JW0S/QQGGPiIG2T7jDqw/LnFXv5NlHb3v+Bw/1czGvtpXmT7M11I/rX3SPkrNHr8oNko+DeeqvLFW+D6HcBS/"
-      + "shrfvrad6T5NwRi/wj+sPpHsqj+ZM0Q/MPnkPuQWhz57RKS+6bYVPrmQLb4ZfBC/JV+Lvg+rLb2tTOK/MND/v8djA79Mosm+IGUNvc9ldz0ZUzG/5Rxhv97D"
-      + "Oz9H+wc/jzedvvnUvT47h1C+m6nhvjOx7L593lG+XgsaP9OhRL9VO2e+jmIIvvPYBD1sFR+97he/vs3EsbxYVQA/2idQPqVxqb7AuLs+CZocPypJVz1V7mK/"
-      + "lceNPkyyJz50UQO83RTjPqbu3by+axw+1GeMPzOcn77KY2a+1LaHPiHiZ74aCFq9/ND8Pjg/oz48zHK+xFM5P6CZSD/lnSU+lb8uvti7db78bxG++GNFPcAf"
-      + "7D6dI+y+FnCJv+eO573SPme+feJbPGdmMD/Fc5U9YcwxPg==",
+    // mode 1 (adult warm female, NOT jp anime/child)
+    "ZLpEP9er8T0AHNK+L284PIhBCj5+N8A+cxKQPtMBej4CqI0+FONIPzu/sb4rQHY+tRgIPpRjA7/OxxK/StMlvimPnT2kutU+ahqJvbG5KL8vbyc9vgacv6Am"
+      + "PD/a9Cm/5qRmv43daD0W5yW/MmWuPKhN2z75/ee+zvpQv4llyb5u9wO+jzG5PXGirz06qRM+TSE4uzm8KT+V7UW+yOS0PcK70L5X6p8+zikuvwa8ajzsf0a+"
+      + "NoIMPzvhL8AqfDG+5xobP0hGED8g3tY9nScawArB8L5Uv8g+b+RkvraLdD8WNAM/thZYvfxkFr8aDQu/wnGxPth+ED9KKmM+wi16P3xHAL47fmg+PEQOv96P"
+      + "bT+qtJ8+5Z/TPb0bFcDn5CI/eHsSP76lr7+HgWS+NcLWPh0A7j7PzXu/iZHGPtnMGj6P96s+IyUcvkYLh75gj9A+o/wQv+9wEL03mAo/VnThvo9wub6/BIq+"
+      + "8GelvhNhUj9F+fw9kDePPdlktL4hsAG+5Y5ovuWinT6Mr0M+mEOuPk+SkbxaJ9I+3hiVvrzDKL7mU2E+GgETPwVwP735suK9ZkQVPTliAr9WirQ/k1vpvbxp"
+      + "3b30xRU+VeiqvJBFFb45H38/owEwv9PuXT/YkH6/aCy8P6qCAz8cwBi/ffLcvmedFz+VTKjAwkkvPr4aST5pjxC/OzAtPXSVlb+UMV6/gHIoP/Yo6L7JFnQ+"
+      + "ZIlBv+TFLL8iEv8+feugviT6L75xL0A/lbx4PluA1j7dYd69sTd4vjHHwb6KQ1s/KLeDP+h9GD/Hf5w+8qrVvdLGrD4Qv0Y+dnyYv7fw9D1j3Ba+0sjgPsCI"
+      + "m78/C9y+tQOCvsl7rj6/Uhg/O3+Kv9x7hr9EZ0a/0oWRPo3XAz/AoWA/AJiKv3mlCb5WP48+HTvhvtOM/D6ZTQ0/BaoZP5FwYb8o4pQ+2sDHPt2PwT6tr9a+"
+      + "GSSCvimuuT09E6S+K3jTPuIKwz/dtnU/Fl9KPmXAmz54s3m+/vS1PkUJKD7M5JC+Yr4Lv9xx8j0pKby/WVHIvws6wL45h+i+7vsDPQ0KAT+WGzK/PEhovwZM"
+      + "ez+iQOM+ISbuvhjn9T58SsE9E6U6voj/3r4q6K++TYfmPiWNBr8ZzfK8t2wNv5sbB76HspA+cQeAvuQYcb4x4ro+tk51Pu0OdL5HBlQ/MP4jP6jJ0LysnUW/"
+      + "znsUve1Tgz6T9MM95geWPaVfkT7hIq4+pIOKP1FEEr7NqK2+nXh2Pgngzr49pUa92bTwPp2GBT6+9U2+IXtOP75fFT8OvjU+EZ+lvhllzr3Plp6+QwHnPcC9"
+      + "4j47zty9RZmEv6WYPr7t3kU+GF5kvGMrQT+LcjM9RyotPQ==",
+    // mode 2 (deep velvet adult female)
+    "upVAPwCuzzszRXC9BM8hvjlRvD5cxFM+C8mWPiy6mL2sbGY/gkCYPw5kbb655i0+NhxXPoDYgr4VdsK+nVSXvpLHEb5odMI+I2kQu+kHqb9/5Ta9q+xbv7F5"
+      + "0z4K9wg9Zn5xvuQuqr1bCTy/gk0oP01hfD5orBG/Ex4uv9Cndr6mg2Q+UFT1vZjFhz7GmSC+ivWrvlRfPT9HpJQ+aRBRPypdQr/6kIU+MXNEv0PeSj5Qtdu9"
+      + "8bUNPzTkL8AZyXG9WUUmPnXibT939bm91Q4iwJr/Er8sn+0+qvfwvkUTTz+ZlBc/4B2AvhbPdr9lzFY+IMWqPohq0b5bsD29d8+MPznvVT7rYiW9Zff7vjs1"
+      + "RT/+O5c+mjpCvrSV3r8eiUQ/n9lYP74+W7/LaIW9c/OwvugEkT4ark2/bOICP/nZdT8DXDQ/ZYtDvTKkCj7t8i8+Lpu9voNWOL4bQig/02INvj+l/D3Qnc26"
+      + "K6KVvqqtiD9ajQM+WSxkvtxznD570kY9rhSqPRrP0z5TBiY+SGgwvQlAgD4omxE/Z6qrPWADoTs+Tg++/4VRP83vN7w5ZXW990oKPhE12r4uC/U+W9UCv64j"
+      + "g728Oo++gunDPbv61bzXJGM/MOpPvskvJj/Saba/ZzKgP7G5Jj8JyGa/W4hOv3x+FD8Ah6zAohIGP8xrVj5vLoG9t2OaPfVH378kNSa/knEhPzMicr07jtw9"
+      + "GMoavQLEJ7/0o4Y+HyDnPYwe6z2w+B4/uLJEP5U9Rj9I6yo9LTfMPPeWlr4hmAk/gNcjP6XuhD8LcEo+ttw5Pm87Yj4sWni+ETmov76lwr5MbfS9h97CPm8D"
+      + "nL9zvNe+p9I8vYTpBD/JiBA/H/eQv7OeIb8iryu/tfbEPnU7qT7jNrU/T1kLv3erUz6nczA/p3ygvraMFj4FOHY/CJjbPsyDrL5d7mY++smLvSKFyT7bVF6/"
+      + "ut1BvjeLJD+mVC2/ynTuPu73pT8OyQo/jUwSP30JHz5+Z6S+fRflPSHCBr8bvCa/hpYivmh86b0+BOO/nqMNwHJx/r5pDwm/wMAyvnAEgr7ulzq/i7Byv0zj"
+      + "Uz8t8P8+WG11vjA4BD5BxZq9H9orv2RSDL/9ZuG+UhQgPxrncr/rU1W+bHkGvWsKgT7MAJ29sr79vsZhWbvg/Qo/1ihZPdsHEL52yyE+R6jsPjZYILsXgDG/"
+      + "8EHSPjX96T1cIi6+vQ5RPvqvKL6jSZU+7sCJP11mc75BrC++OdjePtwZmr0+4I48SGOmPhdrWj7O8OO+DqPjPgnZ7T4bLH09jN7ivQiawr6zlUA95fS1PXjl"
+      + "2z3oTBW/jmCGvxyKe70NhrS9ICiePXgf/z5FARW+WShTPg==",
     // mode 3
     "BnzavS2qPb5SN8q9IaI5PhPvWT/ejWS+HjW1Pvy0Cz8+mPq+v2xmvuHojr7qWRC/oFGMPuxi/j0Hngc+E7ThvkAuvz07njI/cc+2P+XWvL57wwk/veUhvxrr"
       + "kL2Cyg+/ANsavjWVSD9M4iG/GruAP6MtXL7YFmQ+E7i6vlVsLz4dvIA/r3YxvR8qqD7YFL++5AqOvhG7Gj+8Kqu+yxlbP2Xf1b3pYka8c9alvpjY4j6odUy+"
@@ -272,20 +272,32 @@ public class DrgVoiceAI {
     return mode == 1 || mode == 2 || mode == 6 || mode == 8 || mode == 11;
   }
 
-  // Post-pitch applied AFTER AI tone conversion (female/child/anime) or directly on clean PCM (male/FX)
+  // Pre-pitch applied BEFORE AI tone conversion (so OpenVoice V2 completely erases any pitch-shift artifacts!)
+  private static float prePitchForMode(int mode) {
+    switch (mode) {
+      case 1:  return 1.14f; // Soft Female: gentle lift to adult female alto -> AI removes ALL chipmunk!
+      case 2:  return 1.00f; // Velvet Female: pure original -> AI velvet female (zero WSOLA artifacts!)
+      case 6:  return 1.24f; // Child: light lift before AI
+      case 8:  return 1.48f; // Mickey Mouse: cartoon lift before AI
+      case 11: return 1.18f; // Anime: light lift before AI
+      default: return 1.00f;
+    }
+  }
+
+  // Post-pitch applied ONLY to non-AI male/FX presets (ZERO post-pitch on Soft/Velvet Female!)
   private static float postPitchForMode(int mode) {
     switch (mode) {
-      case 1:  return 1.24f; // Soft Female (AI female + gentle lift)
-      case 2:  return 1.06f; // Velvet Female (AI fr+en-newest - natural warm velvet!)
+      case 1:  return 1.00f; // Soft Female: ZERO post-pitch -> no chipmunk / no fakeness!
+      case 2:  return 1.00f; // Velvet Female: ZERO post-pitch -> pure natural velvet!
       case 3:  return 0.94f; // Soft Male (natural warm male)
       case 4:  return 0.72f; // Deep Male (deep brutal bass)
       case 5:  return 0.94f; // Robotic (classic robot vocoder)
-      case 6:  return 1.42f; // Child (AI kr + child register)
+      case 6:  return 1.14f; // Child (light final lift)
       case 7:  return 0.87f; // Studio Radio (deep FM announcer)
-      case 8:  return 1.72f; // Mickey Mouse (AI jp+kr + cartoon pitch)
+      case 8:  return 1.20f; // Mickey Mouse (cartoon register)
       case 9:  return 0.62f; // Demon (sub-bass demonic)
       case 10: return 0.97f; // Walkie-Talkie (crisp radio)
-      case 11: return 1.32f; // Anime (AI jp+zh + bright anime lift)
+      case 11: return 1.10f; // Anime (light anime lift)
       case 12: return 0.83f; // Armor Pierced (gruff tank commander)
       default: return 1.00f;
     }
@@ -1053,11 +1065,14 @@ public class DrgVoiceAI {
 
     float[] processed;
     if (usesFemaleAiEmbedding(mode)) {
-      // Female / Child / Anime / Mickey Mouse: run OpenVoice V2 AI on CLEAN original voice first,
-      // then apply gentle cubic post-pitch so each preset sounds distinct and natural!
+      // Extract src embedding from the ORIGINAL clean voice BEFORE any pre-pitch!
       float[] srcRef = pickBestSegment(audio22, MODEL_SR * 4);
       float[][] srcRefSpec = computeLinearSpectrogramTimeFirst(srcRef);
       if (srcRefSpec.length < 4) return null;
+
+      float preP = prePitchForMode(mode);
+      float[] aiInput = (Math.abs(preP - 1.0f) > 0.02f) ? pitchShiftCubicWsola(audio22, preP, MODEL_SR) : audio22;
+      float tau = (mode == 1) ? 0.30f : ((mode == 2) ? 0.28f : 0.25f);
 
       float[] tgtEmb = getTargetEmbedding(mode);
       float[] converted;
@@ -1065,7 +1080,7 @@ public class DrgVoiceAI {
         ensureSessionsLocked();
         float[] srcEmb = runToneExtract(srcRefSpec);
         if (srcEmb == null) return null;
-        converted = runToneConvertChunked(audio22, srcEmb, tgtEmb, 0.25f);
+        converted = runToneConvertChunked(aiInput, srcEmb, tgtEmb, tau);
       }
       if (converted == null || converted.length == 0) return null;
       processed = converted;
@@ -1417,14 +1432,16 @@ public class DrgVoiceAI {
   // Distinct character-specific studio EQ, dynamics, and FX for all 12 voices
   private static void applyRolePostPolish(float[] y, int sr, int mode) {
     SimpleBq b1 = new SimpleBq(), b2 = new SimpleBq(), b3 = new SimpleBq(), b4 = new SimpleBq();
-    if (mode == 1) { // Soft Female (smooth airy presence)
-      b1.setHPF(sr, 130, 0.72); b1.apply(y);
-      b2.setPeak(sr, 380, 1.1, 2.0); b2.apply(y);
-      b3.setHighShelf(sr, 4800, 1.8); b3.apply(y);
-    } else if (mode == 2) { // Velvet Female (warm silky)
-      b1.setHPF(sr, 110, 0.70); b1.apply(y);
-      b2.setPeak(sr, 340, 1.0, 2.5); b2.apply(y);
-      b3.setLPF(sr, 7000, 0.72); b3.apply(y);
+    if (mode == 1) { // Soft Female (warm adult pop vocal - chest warmth, zero chipmunk!)
+      b1.setHPF(sr, 105, 0.70); b1.apply(y);
+      b2.setPeak(sr, 270, 0.95, 2.8); b2.apply(y);
+      b3.setPeak(sr, 3100, 1.25, -2.2); b3.apply(y);
+      b4.setHighShelf(sr, 6800, 2.4); b4.apply(y);
+    } else if (mode == 2) { // Velvet Female (deep warm adult velvet)
+      b1.setHPF(sr, 95, 0.70); b1.apply(y);
+      b2.setPeak(sr, 240, 0.92, 3.4); b2.apply(y);
+      b3.setPeak(sr, 2400, 1.2, -1.8); b3.apply(y);
+      b4.setHighShelf(sr, 6200, 1.6); b4.apply(y);
     } else if (mode == 3) { // Soft Male (warm natural male)
       b1.setHPF(sr, 75, 0.72); b1.apply(y);
       b2.setPeak(sr, 165, 1.0, 3.2); b2.apply(y);
