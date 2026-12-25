@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 100% Offline Neural AI Voice Conversion controller for DrgGram.
  * - Captures clean raw PCM during voice messages & round video notes.
- * - Converts locally via real-time MeanVC2 INT8 ONNX (DrgRvcEngine) with zero servers/quotas.
+ * - Converts locally via universal-phoneme kNN-VC WavLM ONNX (DrgRvcEngine) with zero servers/quotas.
  * - Applies verified studio post-FX for character/radio/demon/robot/tank presets.
  * - Calls & video calls remain on low-latency DrgVoice DSP (zero delay).
  */
@@ -122,7 +122,7 @@ public class DrgVoiceAI {
         return mp4File;
       }
 
-      // 2. Run 100% Offline MeanVC2 INT8 conversion
+      // 2. Run 100% Offline kNN-VC WavLM conversion
       DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(rawMono, inSr, mode, cancelFlag);
       if (cancelCurrentRun || conv == null || conv.samples == null || conv.samples.length < 1000) {
         return mp4File;
@@ -503,7 +503,7 @@ public class DrgVoiceAI {
       DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(inPcm, inSr, mode, cancelFlag);
       if (cancelCurrentRun) return joinedOgg;
       if (conv == null || conv.samples == null || conv.samples.length < 1000) {
-        FileLog.e("DrgVoiceAI: MeanVC2 returned empty/short");
+        FileLog.e("DrgVoiceAI: kNN-VC returned empty/short");
         DrgPluginManager.H.post(() -> {
           try { Toast.makeText(ApplicationLoader.applicationContext, "AI voice: empty output", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
         });
@@ -616,10 +616,10 @@ public class DrgVoiceAI {
       for (int i = 0; i < y.length; i++) {
         y[i] = (float) Math.tanh(y[i] * 1.65f) * 0.90f;
       }
-    } else if (mode == 8) { // Mickey Mouse (high Chatterbox cartoon + verified 1.15x WSOLA + bright nasal formant)
-      y = pitchShiftCubicWsola(y, 1.15f, sr);
+    } else if (mode == 8) { // Mickey Mouse (child voice + verified 1.22x WSOLA + bright nasal cartoon formant)
+      y = pitchShiftCubicWsola(y, 1.22f, sr);
       b1.setHPF(sr, 180, 0.72); b1.apply(y);
-      b2.setPeak(sr, 1350, 1.2, 3.0); b2.apply(y);
+      b2.setPeak(sr, 1400, 1.2, 3.5); b2.apply(y);
     } else if (mode == 9) { // Demon (deep Chatterbox + verified 0.78x WSOLA + dark growl + cavern echo)
       y = pitchShiftCubicWsola(y, 0.78f, sr);
       b1.setHPF(sr, 45, 0.70); b1.apply(y);
