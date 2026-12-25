@@ -1483,22 +1483,21 @@ public class DrgVoiceAI {
     void apply(float[] y){for(int i=0;i<y.length;i++){double x=y[i];double v=b0*x+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=v;y[i]=(float)v;}}
   }
 
-  // Verified studio EQ, dynamics, and FX tuned for NaturalSpeech 3 FACodec V2 across all 12 voices
+  // Verified studio EQ, dynamics, and FX tuned for 22.05 kHz OpenVoice V2 across all 12 voices
   private static void applyRolePostPolish(float[] y, int sr, int mode) {
     SimpleBq b1 = new SimpleBq(), b2 = new SimpleBq(), b3 = new SimpleBq(), b4 = new SimpleBq();
-    if (mode == 1) { // Soft Female (natural young adult woman - crisp clear speech)
+    if (mode == 1) { // Soft Female (22.05 kHz OpenVoice V2 - silky clean natural voice)
       b1.setHPF(sr, 75, 0.70); b1.apply(y);
-      b2.setPeak(sr, 2800, 1.0, 1.4); b2.apply(y);
     } else if (mode == 2) { // Velvet Female (warm velvet adult woman)
       b1.setHPF(sr, 68, 0.70); b1.apply(y);
-      b2.setPeak(sr, 240, 0.90, 1.8); b2.apply(y);
+      b2.setPeak(sr, 230, 0.90, 1.5); b2.apply(y);
     } else if (mode == 3) { // Soft Male (warm calm young male)
       b1.setHPF(sr, 70, 0.70); b1.apply(y);
-      b2.setPeak(sr, 175, 1.0, 2.2); b2.apply(y);
-    } else if (mode == 4) { // Deep Male (natural deep resonant baritone, zero muddy clipping)
+      b2.setPeak(sr, 175, 1.0, 1.8); b2.apply(y);
+    } else if (mode == 4) { // Deep Male (clean resonant studio baritone)
       b1.setHPF(sr, 52, 0.70); b1.apply(y);
-      b2.setPeak(sr, 115, 0.85, 5.5); b2.apply(y);
-      b3.setLPF(sr, 5400, 0.72); b3.apply(y);
+      b2.setPeak(sr, 110, 0.85, 3.8); b2.apply(y);
+      b3.setLPF(sr, 6800, 0.72); b3.apply(y);
     } else if (mode == 5) { // Robotic (crisp vocoder + metallic comb resonator)
       b1.setHPF(sr, 220, 0.85); b1.apply(y);
       b2.setLPF(sr, 3800, 0.85); b2.apply(y);
@@ -1512,22 +1511,22 @@ public class DrgVoiceAI {
         if (i >= comb) s = s * 0.72f + copy[i - comb] * 0.42f;
         y[i] = s * (float) (0.62 + 0.42 * Math.sin(p1) + 0.16 * Math.cos(p2));
       }
-    } else if (mode == 6) { // Child (authentic natural child)
-      b1.setHPF(sr, 140, 0.70); b1.apply(y);
+    } else if (mode == 6) { // Child (authentic studio child)
+      b1.setHPF(sr, 120, 0.70); b1.apply(y);
     } else if (mode == 7) { // Studio Radio (deep FM broadcast proximity + presence)
-      b1.setHPF(sr, 62, 0.75); b1.apply(y);
-      b2.setPeak(sr, 100, 0.85, 7.0); b2.apply(y);
-      b3.setPeak(sr, 450, 1.1, -3.0); b3.apply(y);
-      b4.setPeak(sr, 3600, 1.0, 4.2); b4.apply(y);
+      b1.setHPF(sr, 58, 0.75); b1.apply(y);
+      b2.setPeak(sr, 105, 0.85, 5.5); b2.apply(y);
+      b3.setPeak(sr, 450, 1.1, -2.5); b3.apply(y);
+      b4.setPeak(sr, 3800, 1.0, 3.2); b4.apply(y);
       for (int i = 0; i < y.length; i++) {
-        y[i] = (float) Math.tanh(y[i] * 1.9f) * 0.90f;
+        y[i] = (float) Math.tanh(y[i] * 1.75f) * 0.90f;
       }
     } else if (mode == 8) { // Mickey Mouse (cheerful playful cartoon)
-      b1.setHPF(sr, 180, 0.72); b1.apply(y);
-      b2.setPeak(sr, 1100, 1.1, 2.5); b2.apply(y);
+      b1.setHPF(sr, 160, 0.72); b1.apply(y);
+      b2.setPeak(sr, 1100, 1.1, 2.0); b2.apply(y);
     } else if (mode == 9) { // Demon (deep dark bass + cavern echo)
       b1.setHPF(sr, 45, 0.70); b1.apply(y);
-      b2.setPeak(sr, 90, 0.85, 6.5); b2.apply(y);
+      b2.setPeak(sr, 90, 0.85, 5.5); b2.apply(y);
       b3.setLPF(sr, 2800, 0.80); b3.apply(y);
       int echoD = Math.max(128, (int) (sr * 0.065f));
       float[] src = Arrays.copyOf(y, y.length);
@@ -1540,21 +1539,21 @@ public class DrgVoiceAI {
       }
     } else if (mode == 10) { // Walkie-Talkie (authentic narrow-band radio + subtle static)
       b1.setHPF(sr, 480, 1.15); b1.apply(y);
-      b2.setPeak(sr, 1400, 1.5, 6.0); b2.apply(y);
+      b2.setPeak(sr, 1400, 1.5, 5.5); b2.apply(y);
       b3.setLPF(sr, 2450, 1.15); b3.apply(y);
       Random rnd = new Random(13);
       for (int i = 0; i < y.length; i++) {
         float s = y[i];
         float gate = Math.min(1.0f, Math.abs(s) * 10.0f);
-        float staticNoise = (rnd.nextFloat() * 2f - 1f) * 0.032f * gate;
-        y[i] = (float) Math.tanh(s * 3.4f) * 0.74f + staticNoise;
+        float staticNoise = (rnd.nextFloat() * 2f - 1f) * 0.028f * gate;
+        y[i] = (float) Math.tanh(s * 3.2f) * 0.74f + staticNoise;
       }
     } else if (mode == 11) { // Anime (cute bright anime voice)
-      b1.setHPF(sr, 130, 0.70); b1.apply(y);
-      b2.setPeak(sr, 3800, 1.0, 2.0); b2.apply(y);
+      b1.setHPF(sr, 120, 0.70); b1.apply(y);
+      b2.setPeak(sr, 3800, 1.0, 1.8); b2.apply(y);
     } else if (mode == 12) { // Armor Pierced (tank commander intercom + engine rumble)
       b1.setHPF(sr, 400, 1.10); b1.apply(y);
-      b2.setPeak(sr, 1200, 1.6, 6.5); b2.apply(y);
+      b2.setPeak(sr, 1200, 1.6, 6.0); b2.apply(y);
       b3.setLPF(sr, 2350, 1.15); b3.apply(y);
       Random rnd = new Random(42);
       double p = 0;
@@ -1562,8 +1561,8 @@ public class DrgVoiceAI {
         float s = y[i];
         p += 2 * Math.PI * 74.0 / sr;
         float gate = Math.min(1.0f, Math.abs(s) * 9.0f);
-        float noise = (rnd.nextFloat() * 2f - 1f) * 0.045f * gate + (float) Math.sin(p) * 0.035f * gate;
-        y[i] = (float) Math.tanh(s * 3.8f + 0.08f) * 0.70f + noise;
+        float noise = (rnd.nextFloat() * 2f - 1f) * 0.040f * gate + (float) Math.sin(p) * 0.032f * gate;
+        y[i] = (float) Math.tanh(s * 3.6f + 0.08f) * 0.70f + noise;
       }
     }
   }
@@ -1579,9 +1578,9 @@ public class DrgVoiceAI {
         active++;
       }
     }
-    float rms = (active > 32) ? (float) Math.sqrt(sumSq / active) : 0.04f;
-    float targetRms = 0.20f;
-    float gain = Math.max(0.5f, Math.min(7.5f, targetRms / Math.max(0.008f, rms)));
+    float rms = (active > 32) ? (float) Math.sqrt(sumSq / active) : 0.05f;
+    float targetRms = 0.19f;
+    float gain = Math.max(0.5f, Math.min(4.5f, targetRms / Math.max(0.01f, rms)));
     for (int i = 0; i < y.length; i++) {
       float s = y[i] * gain;
       y[i] = (float) Math.tanh(s * 0.92f) * 0.95f;
