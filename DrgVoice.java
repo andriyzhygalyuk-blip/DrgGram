@@ -92,13 +92,39 @@ public class DrgVoice {
     }
   }
 
-  private static float interp(double pos){int i=(int)pos;float f=(float)(pos-i);return inBuf[i&IN_MASK]*(1f-f)+inBuf[(i+1)&IN_MASK]*f;}
+  private static float interp(double pos){
+    int i=(int)Math.floor(pos);float t=(float)(pos-i);
+    float p0=inBuf[(i-1)&IN_MASK],p1=inBuf[i&IN_MASK],p2=inBuf[(i+1)&IN_MASK],p3=inBuf[(i+2)&IN_MASK];
+    float a=-0.5f*p0+1.5f*p1-1.5f*p2+0.5f*p3;
+    float b=p0-2.5f*p1+2.0f*p2-0.5f*p3;
+    float c=-0.5f*p0+0.5f*p2;
+    return ((a*t+b)*t+c)*t+p1;
+  }
+
+  // Called via reflection from WebRtcAudioRecord for regular calls and video calls (low-latency DSP)
+  public static void processCallAudioBuffer(ByteBuffer buf,int len,int sampleRate){
+    try{
+      if(buf==null||len<2)return;
+      int mode=DrgPluginManager.getVoiceMode(UserConfig.selectedAccount);
+      if(mode<=0||!DrgVoiceAI.isInstalled())return;
+      int oldPos=buf.position();
+      ByteOrder oldOrder=buf.order();
+      buf.order(ByteOrder.LITTLE_ENDIAN);
+      int cnt=len/2;
+      short[] s=new short[cnt];
+      for(int i=0;i<cnt;i++)s[i]=buf.getShort(i*2);
+      processShortsPcm(s,0,cnt,sampleRate>0?sampleRate:48000,mode);
+      for(int i=0;i<cnt;i++)buf.putShort(i*2,s[i]);
+      buf.order(oldOrder);
+      buf.position(oldPos);
+    }catch(Throwable ignored){}
+  }
 
   public static int readAudio(AudioRecord rec,ByteBuffer buf,int size,int mode){
     int len=rec.read(buf,size);
     if(len>0){
       DrgEffects.feedPcmByteBuffer(buf,len);
-      if(mode>0){
+      if(mode>0&&!DrgVoiceAI.isRoundVideoRawMode()){
         if(DrgVoiceAI.shouldCaptureCleanPcm()){DrgVoiceAI.appendPcmByteBuffer(buf,len,rec.getSampleRate());}
         else{processByteBufferPcm(buf,len,rec.getSampleRate(),mode);}
       }
@@ -109,7 +135,7 @@ public class DrgVoice {
     int len=rec.read(s,off,size);
     if(len>0){
       DrgEffects.feedPcmShorts(s,off,len);
-      if(mode>0){
+      if(mode>0&&!DrgVoiceAI.isRoundVideoRawMode()){
         if(DrgVoiceAI.shouldCaptureCleanPcm()){DrgVoiceAI.appendPcmShorts(s,off,len,rec.getSampleRate());}
         else{processShortsPcm(s,off,len,rec.getSampleRate(),mode);}
       }
@@ -120,7 +146,7 @@ public class DrgVoice {
     int len=rec.read(b,off,size);
     if(len>1){
       DrgEffects.feedPcmBytes(b,off,len);
-      if(mode>0){
+      if(mode>0&&!DrgVoiceAI.isRoundVideoRawMode()){
         if(DrgVoiceAI.shouldCaptureCleanPcm()){DrgVoiceAI.appendPcmBytes(b,off,len,rec.getSampleRate());}
         else{
           int cnt=len/2;short[] s=new short[cnt];

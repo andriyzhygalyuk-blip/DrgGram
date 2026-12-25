@@ -1030,7 +1030,85 @@ if os.path.exists(_pg_path):
   if "ai.onnxruntime" not in _pg:
     _pg += "\n-keep class ai.onnxruntime.** { *; }\n-dontwarn ai.onnxruntime.**\n"
     print("[DrgVoiceAI] Added onnxruntime keep rules to proguard-rules.pro")
+  if "DrgVoice" not in _pg:
+    _pg += "\n-keep class org.telegram.messenger.DrgVoice { public static void processCallAudioBuffer(java.nio.ByteBuffer, int, int); }\n"
+    print("[DrgVoiceAI] Added DrgVoice call hook keep rule to proguard-rules.pro")
   with open(_pg_path, "w", encoding="utf-8") as _f: _f.write(_pg)
+
+# === DrgVoice: Calls & Video Calls hook inside WebRtcAudioRecord.java (via cached reflection) ===
+_wrtc_path = "TMessagesProj_Modules/webrtc/src/main/java/org/webrtc/audio/WebRtcAudioRecord.java"
+if os.path.exists(_wrtc_path):
+  with open(_wrtc_path, "r", encoding="utf-8", errors="ignore") as _f: _wr = _f.read()
+  if "drgCallVoiceMethod" not in _wr:
+    _helper = """  private static volatile java.lang.reflect.Method drgCallVoiceMethod;
+  private static volatile boolean drgCallVoiceTried = false;
+  private static void drgProcessCallBuffer(ByteBuffer buf, int len, int sr) {
+    try {
+      java.lang.reflect.Method m = drgCallVoiceMethod;
+      if (m == null && !drgCallVoiceTried) {
+        drgCallVoiceTried = true;
+        Class<?> c = Class.forName("org.telegram.messenger.DrgVoice");
+        m = c.getMethod("processCallAudioBuffer", ByteBuffer.class, int.class, int.class);
+        drgCallVoiceMethod = m;
+      }
+      if (m != null) m.invoke(null, buf, len, sr);
+    } catch (Throwable ignored) {}
+  }
+"""
+    _wr, _wn1 = re.subn(r"((?:public\s+)?class WebRtcAudioRecord\b[^{]*\{)", r"\1\n" + _helper, _wr, count=1)
+    _wr, _wn2 = re.subn(
+        r"(if \(microphoneMute\) \{\s*byteBuffer\.clear\(\);\s*byteBuffer\.put\(emptyBytes\);\s*\})",
+        r"\1 else { drgProcessCallBuffer(byteBuffer, bytesRead, audioRecord.getSampleRate()); }",
+        _wr, count=1)
+    if _wn1 > 0 and _wn2 > 0:
+      with open(_wrtc_path, "w", encoding="utf-8") as _f: _f.write(_wr)
+      print(f"[DrgVoiceAI] Patched WebRtcAudioRecord.java for calls & video calls ({_wn1},{_wn2})")
+
+# === DrgVoiceAI: Round video notes raw PCM capture & MP4 AI post-processing ===
+_rvr_path = "TMessagesProj/src/main/java/org/telegram/utils/recorder/round/RoundVideoCodecRecorder.java"
+if os.path.exists(_rvr_path):
+  with open(_rvr_path, "r", encoding="utf-8", errors="ignore") as _f: _rv = _f.read()
+  if "beginRoundVideoCapture" not in _rv:
+    _rv, _rn1 = re.subn(r"(audioRecord\.startRecording\(\);)", r"org.telegram.messenger.DrgVoiceAI.beginRoundVideoCapture(); \1", _rv, count=1)
+    _rv, _rn2 = re.subn(r"(if \(audioRecord != null\) \{ audioRecord\.release\(\); audioRecord = null; \})", r"org.telegram.messenger.DrgVoiceAI.endRoundVideoCapture(); \1", _rv, count=1)
+    if _rn1 > 0:
+      with open(_rvr_path, "w", encoding="utf-8") as _f: _f.write(_rv)
+      print(f"[DrgVoiceAI] Patched RoundVideoCodecRecorder.java ({_rn1},{_rn2})")
+
+_icv2_path = "TMessagesProj/src/main/java/org/telegram/ui/Components/InstantCameraView2.java"
+if os.path.exists(_icv2_path):
+  with open(_icv2_path, "r", encoding="utf-8", errors="ignore") as _f: _ic = _f.read()
+  if "processMp4VideoNoteIfNeeded" not in _ic:
+    _ic, _in1 = re.subn(
+        r"(private void completeSend\(@NonNull RoundVideoSession\.Result result\) \{\s*SendOptions options = pendingSend;\s*if \(options == null\) return;\s*pendingSend = null;\s*sent = true;)",
+        r"""\1
+        if (result.hasAudio() && org.telegram.messenger.DrgVoiceAI.shouldProcessVideoNote(currentAccount)) {
+            if (upload != null) { upload.release(false); upload = null; }
+            final File rawMp4 = result.getFile();
+            final long durMs = result.getDurationMs();
+            final boolean detachedNow = sendDetached;
+            sendDetached = false;
+            if (detachedNow) session = null;
+            new Thread(() -> {
+                final File finalMp4 = org.telegram.messenger.DrgVoiceAI.processMp4VideoNoteIfNeeded(currentAccount, rawMp4);
+                org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        VideoEditedInfo aiInfo = createVideoEditedInfo(finalMp4, durMs, null);
+                        aiInfo.muted = false;
+                        MediaController.PhotoEntry aiEntry = new MediaController.PhotoEntry(0, 0, 0, finalMp4.getAbsolutePath(), 0, true, 0, 0, 0);
+                        aiEntry.ttl = options.ttl;
+                        aiEntry.effectId = options.effectId;
+                        delegate.sendMedia(aiEntry, aiInfo, options.notify, options.scheduleDate, options.scheduleRepeatPeriod, false, options.stars);
+                        MediaController.getInstance().requestRecordAudioFocus(false);
+                    } catch (Throwable ignored) {}
+                });
+            }, "DrgVoiceAIRound").start();
+            return;
+        }""",
+        _ic, count=1)
+    if _in1 > 0:
+      with open(_icv2_path, "w", encoding="utf-8") as _f: _f.write(_ic)
+      print(f"[DrgVoiceAI] Patched InstantCameraView2.java for AI round video notes ({_in1})")
 
 # === DrgVoiceAI: MediaController raw capture, post-record OpenVoice V2 conversion & native Opus re-encode ===
 _mc_path = "TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java"
