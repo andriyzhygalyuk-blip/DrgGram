@@ -275,8 +275,8 @@ public class DrgVoiceAI {
   // Pre-pitch applied BEFORE AI tone conversion (so OpenVoice V2 completely erases any pitch-shift artifacts!)
   private static float prePitchForMode(int mode) {
     switch (mode) {
-      case 1:  return 1.14f; // Soft Female: gentle lift to adult female alto -> AI removes ALL chipmunk!
-      case 2:  return 1.00f; // Velvet Female: pure original -> AI velvet female (zero WSOLA artifacts!)
+      case 1:  return 1.08f; // Soft Female (custom ref 1: gentle natural lift -> AI exact speaker match)
+      case 2:  return 1.00f; // Velvet Female (custom ref 2 speecsindemand: pure -> AI exact speaker match)
       case 6:  return 1.24f; // Child: light lift before AI
       case 8:  return 1.48f; // Mickey Mouse: cartoon lift before AI
       case 11: return 1.18f; // Anime: light lift before AI
@@ -1072,14 +1072,15 @@ public class DrgVoiceAI {
 
       float preP = prePitchForMode(mode);
       float[] aiInput = (Math.abs(preP - 1.0f) > 0.02f) ? pitchShiftCubicWsola(audio22, preP, MODEL_SR) : audio22;
-      float tau = (mode == 1) ? 0.30f : ((mode == 2) ? 0.28f : 0.25f);
+      float tau = (mode == 1 || mode == 2) ? 0.30f : 0.25f;
 
-      float[] tgtEmb = getTargetEmbedding(mode);
       float[] converted;
       synchronized (ORT_LOCK) {
         ensureSessionsLocked();
         float[] srcEmb = runToneExtract(srcRefSpec);
         if (srcEmb == null) return null;
+        float[] tgtEmb = getTargetEmbeddingLocked(mode);
+        if (tgtEmb == null) return null;
         converted = runToneConvertChunked(aiInput, srcEmb, tgtEmb, tau);
       }
       if (converted == null || converted.length == 0) return null;
@@ -1098,6 +1099,84 @@ public class DrgVoiceAI {
     applyRolePostPolish(processed, MODEL_SR, mode);
     normalizeSoftLimit(processed);
     return processed;
+  }
+
+  // For modes 1 & 2, extract the REAL 256-d speaker embedding from the user-provided reference audio assets
+  // (drg_voice_ref_1.m4a and drg_voice_ref_2.m4a) using tone_extract.onnx once, then cache on disk!
+  private static float[] getTargetEmbeddingLocked(int mode) {
+    if (mode == 1 || mode == 2) {
+      File dir = modelDir(ApplicationLoader.applicationContext);
+      File cacheFile = new File(dir, "ref_emb_v2_mode_" + mode + ".bin");
+      if (cacheFile.exists() && cacheFile.length() == TONE_DIM * 4) {
+        try (FileInputStream fis = new FileInputStream(cacheFile)) {
+          byte[] raw = new byte[TONE_DIM * 4];
+          int off = 0, n;
+          while (off < raw.length && (n = fis.read(raw, off, raw.length - off)) > 0) off += n;
+          if (off == raw.length) {
+            ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+            float[] cached = new float[TONE_DIM];
+            for (int i = 0; i < TONE_DIM; i++) cached[i] = bb.getFloat();
+            return cached;
+          }
+        } catch (Throwable ignored) {}
+      }
+      File tmpAsset = null;
+      MediaExtractor ext = null;
+      try {
+        Context app = ApplicationLoader.applicationContext;
+        File cDir = new File(app.getCacheDir(), DIR_NAME);
+        if (!cDir.exists()) cDir.mkdirs();
+        tmpAsset = new File(cDir, "tmp_ref_" + mode + ".m4a");
+        try (InputStream is = app.getAssets().open("drg_voice_ref_" + mode + ".m4a");
+             FileOutputStream os = new FileOutputStream(tmpAsset)) {
+          byte[] buf = new byte[16384];
+          int n;
+          while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+          os.flush();
+        }
+        ext = new MediaExtractor();
+        ext.setDataSource(tmpAsset.getAbsolutePath());
+        int aIdx = -1;
+        MediaFormat fmt = null;
+        for (int i = 0; i < ext.getTrackCount(); i++) {
+          MediaFormat f = ext.getTrackFormat(i);
+          String mime = f.getString(MediaFormat.KEY_MIME);
+          if (mime != null && mime.startsWith("audio/")) { aIdx = i; fmt = f; break; }
+        }
+        if (aIdx >= 0 && fmt != null) {
+          ext.selectTrack(aIdx);
+          int sr = fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) : MODEL_SR;
+          int ch = fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 1;
+          short[] pcm = decodeAudioTrackToMonoPcm(ext, fmt, ch);
+          if (pcm != null && pcm.length > 2000) {
+            float[] f22 = resampleShortToFloat(pcm, sr, MODEL_SR);
+            float[] seg = pickBestSegment(f22, MODEL_SR * 6);
+            float[][] spec = computeLinearSpectrogramTimeFirst(seg);
+            if (spec.length >= 4) {
+              float[] emb = runToneExtract(spec);
+              if (emb != null && emb.length == TONE_DIM) {
+                try {
+                  if (!dir.exists()) dir.mkdirs();
+                  ByteBuffer bb = ByteBuffer.allocate(TONE_DIM * 4).order(ByteOrder.LITTLE_ENDIAN);
+                  for (float v : emb) bb.putFloat(v);
+                  try (FileOutputStream fos = new FileOutputStream(cacheFile)) {
+                    fos.write(bb.array());
+                  }
+                } catch (Throwable ignored) {}
+                FileLog.d("DrgVoiceAI: extracted & cached custom ref embedding for mode " + mode);
+                return emb;
+              }
+            }
+          }
+        }
+      } catch (Throwable t) {
+        FileLog.e("DrgVoiceAI: failed to extract ref embedding for mode " + mode, t);
+      } finally {
+        try { if (ext != null) ext.release(); } catch (Throwable ignored) {}
+        try { if (tmpAsset != null && tmpAsset.exists()) tmpAsset.delete(); } catch (Throwable ignored) {}
+      }
+    }
+    return getTargetEmbedding(mode);
   }
 
   private static float[] runToneExtract(float[][] specTimeFirst) throws Exception {
@@ -1432,16 +1511,14 @@ public class DrgVoiceAI {
   // Distinct character-specific studio EQ, dynamics, and FX for all 12 voices
   private static void applyRolePostPolish(float[] y, int sr, int mode) {
     SimpleBq b1 = new SimpleBq(), b2 = new SimpleBq(), b3 = new SimpleBq(), b4 = new SimpleBq();
-    if (mode == 1) { // Soft Female (warm adult pop vocal - chest warmth, zero chipmunk!)
-      b1.setHPF(sr, 105, 0.70); b1.apply(y);
-      b2.setPeak(sr, 270, 0.95, 2.8); b2.apply(y);
-      b3.setPeak(sr, 3100, 1.25, -2.2); b3.apply(y);
-      b4.setHighShelf(sr, 6800, 2.4); b4.apply(y);
-    } else if (mode == 2) { // Velvet Female (deep warm adult velvet)
+    if (mode == 1) { // Soft Female (custom user ref 1 - light clean polish)
       b1.setHPF(sr, 95, 0.70); b1.apply(y);
-      b2.setPeak(sr, 240, 0.92, 3.4); b2.apply(y);
-      b3.setPeak(sr, 2400, 1.2, -1.8); b3.apply(y);
-      b4.setHighShelf(sr, 6200, 1.6); b4.apply(y);
+      b2.setPeak(sr, 260, 0.95, 1.4); b2.apply(y);
+      b3.setHighShelf(sr, 6500, 1.2); b3.apply(y);
+    } else if (mode == 2) { // Velvet Female (custom user ref 2 speecsindemand - warm light polish)
+      b1.setHPF(sr, 85, 0.70); b1.apply(y);
+      b2.setPeak(sr, 230, 0.92, 1.8); b2.apply(y);
+      b3.setHighShelf(sr, 6200, 1.0); b3.apply(y);
     } else if (mode == 3) { // Soft Male (warm natural male)
       b1.setHPF(sr, 75, 0.72); b1.apply(y);
       b2.setPeak(sr, 165, 1.0, 3.2); b2.apply(y);
