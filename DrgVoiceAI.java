@@ -521,6 +521,10 @@ public class DrgVoiceAI {
     return isInstalled() && DrgPluginManager.getVoiceMode(account) > 0;
   }
 
+  public static boolean shouldProcessVoiceMessage(int account) {
+    return isInstalled() && DrgPluginManager.getVoiceMode(account) > 0;
+  }
+
   // ===== MP4 VIDEO NOTE (ROUND VIDEO) AI VOICE CONVERSION (ZERO VIDEO RE-ENCODE!) =====
 
   public static File processMp4VideoNoteIfNeeded(int account, File mp4File) {
@@ -917,8 +921,9 @@ public class DrgVoiceAI {
     }
     long rawBytes = rawFile.length();
     int totalSamples = (int) (rawBytes / 2);
-    // Require at least 0.7s of audio
-    if (totalSamples < (int) (inSr * 0.7f)) {
+    // Require at least 0.4s of audio
+    if (totalSamples < (int) (inSr * 0.4f)) {
+      FileLog.d("DrgVoiceAI: capture too short (" + totalSamples + " samples @ " + inSr + ")");
       rawFile.delete();
       return joinedOgg;
     }
@@ -932,10 +937,19 @@ public class DrgVoiceAI {
     try {
       short[] inPcm = readPcmFile(rawFile, totalSamples);
       rawFile.delete();
-      if (inPcm == null || inPcm.length == 0) return joinedOgg;
+      if (inPcm == null || inPcm.length == 0) {
+        FileLog.e("DrgVoiceAI: readPcmFile returned empty");
+        return joinedOgg;
+      }
 
       float[] out22 = convertAudioTo22k(inPcm, inSr, mode);
-      if (out22 == null || out22.length < 2000) return joinedOgg;
+      if (out22 == null || out22.length < 1000) {
+        FileLog.e("DrgVoiceAI: convertAudioTo22k returned empty/short");
+        DrgPluginManager.H.post(() -> {
+          try { Toast.makeText(ApplicationLoader.applicationContext, "AI voice: empty output", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+        });
+        return joinedOgg;
+      }
 
       int outSr = encodeSr > 0 ? encodeSr : 48000;
       short[] outPcm = resampleFloatToShort(out22, MODEL_SR, outSr);
@@ -951,8 +965,18 @@ public class DrgVoiceAI {
         }
         return tmpOgg;
       }
+      FileLog.e("DrgVoiceAI: drgEncodePcmToOgg failed");
+      DrgPluginManager.H.post(() -> {
+        try { Toast.makeText(ApplicationLoader.applicationContext, "AI voice: encode failed", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+      });
       tmpOgg.delete();
-    } catch (Throwable ignored) {}
+    } catch (Throwable t) {
+      FileLog.e("DrgVoiceAI: processAfterJoin failed", t);
+      final String errMsg = "AI voice err: " + t.getClass().getSimpleName();
+      DrgPluginManager.H.post(() -> {
+        try { Toast.makeText(ApplicationLoader.applicationContext, errMsg, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) {}
+      });
+    }
     return joinedOgg;
   }
 
@@ -1119,8 +1143,7 @@ public class DrgVoiceAI {
     if (frames < 4) return audio;
 
     Set<String> inNames = convSession.getInputNames();
-    String nAudio = findName(inNames, "audio", "spec");
-    if (!inNames.contains(nAudio)) nAudio = findName(inNames, "audio", "audio");
+    String nAudio = findName(inNames, "audio", "audio");
     String nLen = findName(inNames, "audio_length", "len");
     String nSrc = findName(inNames, "src_tone", "src");
     String nDst = findName(inNames, "dest_tone", "dest");

@@ -1136,9 +1136,73 @@ if os.path.exists(_mc_path):
         r"(AutoDeleteMediaTask\.unlockFile\(recordingAudioFile\);\s*if \(recordingAudioFile != null\) \{)",
         r"org.telegram.messenger.DrgVoiceAI.cancelCapture();\n            \1",
         _mc, count=1)
+    _mc, _n6 = re.subn(
+        r"(private void startRecordingV2\([^)]*\)\s*\{)",
+        r"\1\n        org.telegram.messenger.DrgVoiceAI.beginCapture(false);",
+        _mc, count=1)
+    _mc, _n7 = re.subn(
+        r"(private void completeAudioRecordingV2\(AudioRecordingSession\.Result result\) \{\s*File file = result\.getFile\(\);\s*recordingAudioFile = file;\s*recordTimeCount = result\.getDurationMs\(\);\s*updateAudioRecorderV2Document\(file, result\.getDurationMs\(\), result\.getWaveform\(\)\);)",
+        r"""\1
+        if (sendAfterDone != 3 && sendAfterDone != 0 && org.telegram.messenger.DrgVoiceAI.shouldProcessVoiceMessage(recordingCurrentAccount)) {
+            final int _aiAcc = recordingCurrentAccount;
+            final TLRPC.TL_document _aiDoc = recordingAudio;
+            final File _aiRawFile = file;
+            final long _aiDurMs = result.getDurationMs();
+            final byte[] _aiOrigWf = result.getWaveform();
+            final long _aiDlgId = recordDialogId;
+            final long _aiTopicId = recordTopicId;
+            final MessageObject _aiRepMsg = recordReplyingMsg;
+            final MessageObject _aiRepTop = recordReplyingTopMsg;
+            final TL_stories.StoryItem _aiRepStory = recordReplyingStory;
+            final int _aiGuid = recordingGuid;
+            final int _aiSend = sendAfterDone;
+            final boolean _aiNotify = sendAfterDoneNotify;
+            final int _aiSched = sendAfterDoneScheduleDate;
+            final boolean _aiOnce = sendAfterDoneOnce;
+            final long _aiStars = sendAfterDonePayStars;
+            final long _aiMono = recordMonoForumPeerId;
+            final MessageSuggestionParams _aiSug = recordMonoForumSuggestionParams;
+            final SendMessageChatArguments _aiArgs = recordSendMessageChatArguments;
+            final int _aiSr = sampleRate;
+            MediaDataController.getInstance(_aiAcc).pushDraftVoiceMessage(_aiDlgId, _aiTopicId, null);
+            finishAudioRecorderV2Lifecycle(true);
+            new Thread(() -> {
+                final File _aiOut = org.telegram.messenger.DrgVoiceAI.processAfterJoin(_aiAcc, _aiRawFile, MediaController.this, _aiSr);
+                final byte[] _aiNewWf = (_aiOut != null) ? getWaveform(_aiOut.getAbsolutePath()) : null;
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        if (_aiDoc != null && _aiOut != null) {
+                            _aiDoc.date = ConnectionsManager.getInstance(_aiAcc).getCurrentTime();
+                            _aiDoc.size = (int) _aiOut.length();
+                            TLRPC.TL_documentAttributeAudio _attr = new TLRPC.TL_documentAttributeAudio();
+                            _attr.voice = true;
+                            _attr.waveform = (_aiNewWf != null) ? _aiNewWf : _aiOrigWf;
+                            if (_attr.waveform != null) _attr.flags |= 4;
+                            _attr.duration = _aiDurMs / 1000.0;
+                            _aiDoc.attributes.clear();
+                            _aiDoc.attributes.add(_attr);
+                        }
+                        if (_aiSend == 1 && _aiOut != null) {
+                            SendMessagesHelper.SendMessageParams _p = SendMessagesHelper.SendMessageParams.of(_aiDoc, null, _aiOut.getAbsolutePath(), _aiDlgId, _aiRepMsg, _aiRepTop, null, null, null, null, _aiNotify, _aiSched, 0, _aiOnce ? 0x7FFFFFFF : 0, null, null, false);
+                            _p.monoForumPeer = _aiMono;
+                            _p.suggestionParams = _aiSug;
+                            _p.replyToStoryItem = _aiRepStory;
+                            _p.sendMessageChatArguments = _aiArgs;
+                            _p.payStars = _aiStars;
+                            SendMessagesHelper.getInstance(_aiAcc).sendMessage(_p);
+                        }
+                        NotificationCenter.getInstance(_aiAcc).postNotificationName(NotificationCenter.audioDidSent, _aiGuid, _aiSend == 2 ? _aiDoc : null, (_aiSend == 2 && _aiOut != null) ? _aiOut.getAbsolutePath() : null);
+                    } catch (Throwable _t) {
+                        FileLog.e("DrgVoiceAI V2 send failed", _t);
+                    }
+                });
+            }, "DrgVoiceAIV2").start();
+            return;
+        }""",
+        _mc, count=1)
     if _mc != _mc_orig:
       with open(_mc_path, "w", encoding="utf-8") as _f: _f.write(_mc)
-      print(f"[DrgVoiceAI] Patched MediaController.java (enc={_n1}, start={_n2}, stop={_n3}, pause={_n4}, cancel={_n5})")
+      print(f"[DrgVoiceAI] Patched MediaController.java (enc={_n1}, start={_n2}, stop={_n3}, pause={_n4}, cancel={_n5}, startV2={_n6}, completeV2={_n7})")
 _al_impl = "TMessagesProj_AppStandalone/src/main/java/org/telegram/messenger/ApplicationLoaderImpl.java"
 if os.path.exists(_al_impl):
   with open(_al_impl, "r", encoding="utf-8") as _f: _ai = _f.read()
