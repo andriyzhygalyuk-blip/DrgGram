@@ -17,7 +17,6 @@ import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -28,7 +27,8 @@ import java.lang.ref.WeakReference;
 /**
  * Compact, NON-BLOCKING top floating progress pill matching DrgPluginManager's
  * Gemini Expressive Progress Capsule (used by "Forward to all chats").
- * Users can scroll, read, and type in chat freely while audio is processed or downloaded.
+ * Supports silky-smooth 60fps continuous glide between milestones (0% -> 100%)
+ * so audio conversion never appears stuck at 5% or 10%, while keeping chat usable.
  */
 public class DrgVoiceProgress {
   private static volatile WeakReference<ProgressCapsuleView> activeRef = new WeakReference<>(null);
@@ -46,7 +46,7 @@ public class DrgVoiceProgress {
         dismissImmediate();
 
         ProgressCapsuleView pill = new ProgressCapsuleView(act, onCancel);
-        pill.setStatus(0, formatLabel(curTitle, 0, subtitle));
+        pill.setStatus(curTitle, 0, 0, subtitle);
 
         int topM = AndroidUtilities.statusBarHeight + AndroidUtilities.dp(10);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -68,12 +68,28 @@ public class DrgVoiceProgress {
   }
 
   public static void update(final int percent, final String subtitle) {
+    update(percent, percent, subtitle);
+  }
+
+  public static void update(final int percent, final int softCeiling, final String subtitle) {
     final int clamped = Math.max(0, Math.min(100, percent));
-    final String label = formatLabel(curTitle, clamped, subtitle);
+    final int ceil = Math.max(clamped, Math.min(99, softCeiling));
+    final String titleSnap = curTitle;
     DrgPluginManager.H.post(() -> {
       ProgressCapsuleView pill = activeRef.get();
       if (pill != null) {
-        pill.setStatus(clamped, label);
+        pill.setStatus(titleSnap, clamped, ceil, subtitle);
+      }
+    });
+  }
+
+  public static void completeAndDismiss() {
+    final String titleSnap = curTitle;
+    DrgPluginManager.H.post(() -> {
+      ProgressCapsuleView pill = activeRef.get();
+      if (pill != null) {
+        activeRef = new WeakReference<>(null);
+        pill.finishToHundredAndRemove(titleSnap);
       }
     });
   }
@@ -112,11 +128,15 @@ public class DrgVoiceProgress {
     return null;
   }
 
-  // Exact match of DrgPluginManager's Gemini Expressive Progress Capsule (top, sleek, non-blocking)
   private static final class ProgressCapsuleView extends LinearLayout {
     private final TextView labelTv;
+    private String baseTitle = "AI";
+    private String curSub = "";
     private float targetPct = 0f;
+    private float softCeiling = 0f;
     private float displayPct = 0f;
+    private int lastShownInt = -1;
+    private boolean finishing = false;
     private boolean tickScheduled = false;
     private boolean removed = false;
 
@@ -131,9 +151,31 @@ public class DrgVoiceProgress {
       @Override public void run() {
         tickScheduled = false;
         if (removed || !isAttachedToWindow()) return;
+
+        if (finishing) {
+          displayPct += (100f - displayPct) * 0.34f + 1.4f;
+          if (displayPct >= 99.6f) {
+            displayPct = 100f;
+            syncTextIfNeeded();
+            invalidate();
+            postDelayed(() -> removeSelf(true), 120L);
+            return;
+          }
+        } else {
+          if (displayPct < targetPct) {
+            float step = Math.max(0.45f, (targetPct - displayPct) * 0.22f);
+            displayPct = Math.min(targetPct, displayPct + step);
+          } else if (displayPct < softCeiling) {
+            float rem = softCeiling - displayPct;
+            float creep = Math.max(0.06f, Math.min(0.42f, rem * 0.022f));
+            displayPct = Math.min(softCeiling, displayPct + creep);
+          }
+        }
+
+        syncTextIfNeeded();
         invalidate();
         tickScheduled = true;
-        postDelayed(this, 25L);
+        postDelayed(this, 16L);
       }
     };
 
@@ -206,8 +248,6 @@ public class DrgVoiceProgress {
           c.clipPath(clipPath);
 
           long now = SystemClock.uptimeMillis();
-          displayPct += (targetPct - displayPct) * 0.28f;
-          if (Math.abs(targetPct - displayPct) < 0.2f) displayPct = targetPct;
           float fillRight = rf.left + rf.width() * (Math.max(0f, Math.min(100f, displayPct)) / 100f);
           if (fillRight > rf.left + 1f) {
             fillPaint.setShader(new LinearGradient(
@@ -217,7 +257,7 @@ public class DrgVoiceProgress {
             c.drawRect(rf.left, rf.top, fillRight, rf.bottom, fillPaint);
 
             float sw = rf.width() * 0.32f;
-            float sp = ((now % 1500L) / 1500f);
+            float sp = ((now % 1400L) / 1400f);
             float sx = rf.left - sw + (fillRight - rf.left + sw * 2f) * sp;
             sheenPaint.setShader(new LinearGradient(
                 sx, 0f, sx + sw, 0f,
@@ -233,10 +273,7 @@ public class DrgVoiceProgress {
               null, Shader.TileMode.CLAMP));
           c.drawRoundRect(rf, rad, rad, rimPaint);
 
-          if (!tickScheduled && !removed && isAttachedToWindow()) {
-            tickScheduled = true;
-            postDelayed(animTick, 25L);
-          }
+          ensureTick();
         }
         @Override public void setAlpha(int a) {}
         @Override public void setColorFilter(ColorFilter cf) {}
@@ -248,10 +285,46 @@ public class DrgVoiceProgress {
       }
     }
 
-    void setStatus(int pct, String text) {
-      targetPct = pct;
-      labelTv.setText(text);
+    private void ensureTick() {
+      if (!tickScheduled && !removed && isAttachedToWindow()) {
+        tickScheduled = true;
+        postDelayed(animTick, 16L);
+      }
+    }
+
+    private void syncTextIfNeeded() {
+      int shown = Math.max(0, Math.min(100, Math.round(displayPct)));
+      if (shown != lastShownInt) {
+        lastShownInt = shown;
+        labelTv.setText(formatLabel(baseTitle, shown, curSub));
+      }
+    }
+
+    void setStatus(String title, int pct, int ceil, String sub) {
+      if (finishing || removed) return;
+      baseTitle = (title != null && !title.isEmpty()) ? title : "AI";
+      curSub = (sub != null) ? sub : "";
+      // Never jump backwards visually during smooth progression
+      if (pct > targetPct) targetPct = pct;
+      if (ceil > softCeiling) softCeiling = ceil;
+      if (targetPct > softCeiling) softCeiling = targetPct;
+      lastShownInt = -1;
+      syncTextIfNeeded();
       invalidate();
+      ensureTick();
+    }
+
+    void finishToHundredAndRemove(String title) {
+      if (removed) return;
+      if (title != null && !title.isEmpty()) baseTitle = title;
+      curSub = "";
+      finishing = true;
+      targetPct = 100f;
+      softCeiling = 100f;
+      lastShownInt = -1;
+      syncTextIfNeeded();
+      invalidate();
+      ensureTick();
     }
 
     void removeSelf(boolean animate) {

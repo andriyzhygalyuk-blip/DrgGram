@@ -493,11 +493,12 @@ public class DrgVoiceAI {
     }
     final java.util.concurrent.atomic.AtomicBoolean cancelFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
     cancelCurrentRun = false;
+    boolean completedOk = false;
     DrgVoiceProgress.show(ApplicationLoader.applicationContext, DrgLang.get("vai_processing"), DrgLang.get("vai_stage_prep"), () -> {
       cancelCurrentRun = true;
       cancelFlag.set(true);
     });
-    DrgVoiceProgress.update(5, DrgLang.get("vai_stage_prep"));
+    DrgVoiceProgress.update(4, 14, DrgLang.get("vai_stage_prep"));
 
     MediaExtractor vExt = null;
     MediaExtractor aExt = null;
@@ -529,14 +530,15 @@ public class DrgVoiceAI {
         return mp4File;
       }
 
-      // 2. Run full RVC v2 ONNX conversion
+      // 2. Run NaturalSpeech 3 FACodec V2 ONNX conversion
       DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(rawMono, inSr, mode, cancelFlag);
       if (cancelCurrentRun || conv == null || conv.samples == null || conv.samples.length < 1000) {
         return mp4File;
       }
+      normalizeSoftLimit(conv.samples);
       applyRolePostPolish(conv.samples, conv.sampleRate, mode);
       normalizeSoftLimit(conv.samples);
-      DrgVoiceProgress.update(90, DrgLang.get("vai_stage_enc"));
+      DrgVoiceProgress.update(92, 99, DrgLang.get("vai_stage_enc"));
       short[] aiMono = resampleFloatToShort(conv.samples, conv.sampleRate, inSr);
       if (aiMono == null || aiMono.length == 0) {
         return mp4File;
@@ -625,6 +627,8 @@ public class DrgVoiceAI {
       muxer = null;
 
       if (outMp4.exists() && outMp4.length() > 1000) {
+        completedOk = true;
+        DrgVoiceProgress.completeAndDismiss();
         if (mp4File.exists()) mp4File.delete();
         if (outMp4.renameTo(mp4File)) {
           return mp4File;
@@ -635,7 +639,7 @@ public class DrgVoiceAI {
     } catch (Throwable ignored) {
       try { if (outMp4.exists()) outMp4.delete(); } catch (Throwable ignored2) {}
     } finally {
-      DrgVoiceProgress.dismiss();
+      if (!completedOk) DrgVoiceProgress.dismiss();
       try { if (muxer != null) muxer.release(); } catch (Throwable ignored) {}
       try { if (vExt != null) vExt.release(); } catch (Throwable ignored) {}
       try { if (aExt != null) aExt.release(); } catch (Throwable ignored) {}
@@ -895,12 +899,13 @@ public class DrgVoiceAI {
 
     final java.util.concurrent.atomic.AtomicBoolean cancelFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
     cancelCurrentRun = false;
+    boolean completedOk = false;
     final String vTitle = DrgLang.get("vai_processing");
     DrgVoiceProgress.show(ApplicationLoader.applicationContext, vTitle, DrgLang.get("vai_stage_prep"), () -> {
       cancelCurrentRun = true;
       cancelFlag.set(true);
     });
-    DrgVoiceProgress.update(5, DrgLang.get("vai_stage_prep"));
+    DrgVoiceProgress.update(4, 14, DrgLang.get("vai_stage_prep"));
 
     try {
       short[] inPcm = readPcmFile(rawFile, totalSamples);
@@ -912,17 +917,18 @@ public class DrgVoiceAI {
       DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(inPcm, inSr, mode, cancelFlag);
       if (cancelCurrentRun) return joinedOgg;
       if (conv == null || conv.samples == null || conv.samples.length < 1000) {
-        FileLog.e("DrgVoiceAI: RVC convert returned empty/short");
+        FileLog.e("DrgVoiceAI: voice convert returned empty/short");
         DrgPluginManager.H.post(() -> {
           try { Toast.makeText(ApplicationLoader.applicationContext, "AI voice: empty output", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
         });
         return joinedOgg;
       }
 
+      normalizeSoftLimit(conv.samples);
       applyRolePostPolish(conv.samples, conv.sampleRate, mode);
       normalizeSoftLimit(conv.samples);
 
-      DrgVoiceProgress.update(92, DrgLang.get("vai_stage_enc"));
+      DrgVoiceProgress.update(92, 99, DrgLang.get("vai_stage_enc"));
       int outSr = encodeSr > 0 ? encodeSr : 48000;
       short[] outPcm = resampleFloatToShort(conv.samples, conv.sampleRate, outSr);
       if (outPcm == null || outPcm.length == 0 || cancelCurrentRun) return joinedOgg;
@@ -931,7 +937,8 @@ public class DrgVoiceAI {
       if (tmpOgg.exists()) tmpOgg.delete();
       boolean encoded = mc.drgEncodePcmToOgg(outPcm, outSr, tmpOgg);
       if (encoded && tmpOgg.exists() && tmpOgg.length() > 100) {
-        DrgVoiceProgress.update(100, "");
+        completedOk = true;
+        DrgVoiceProgress.completeAndDismiss();
         if (joinedOgg.exists()) joinedOgg.delete();
         if (tmpOgg.renameTo(joinedOgg)) {
           return joinedOgg;
@@ -952,7 +959,7 @@ public class DrgVoiceAI {
         try { Toast.makeText(ApplicationLoader.applicationContext, errMsg, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) {}
       });
     } finally {
-      DrgVoiceProgress.dismiss();
+      if (!completedOk) DrgVoiceProgress.dismiss();
     }
     return joinedOgg;
   }
@@ -1476,119 +1483,105 @@ public class DrgVoiceAI {
     void apply(float[] y){for(int i=0;i<y.length;i++){double x=y[i];double v=b0*x+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=v;y[i]=(float)v;}}
   }
 
-  // Distinct character-specific studio EQ, dynamics, and FX for all 12 voices
+  // Verified studio EQ, dynamics, and FX tuned for NaturalSpeech 3 FACodec V2 across all 12 voices
   private static void applyRolePostPolish(float[] y, int sr, int mode) {
     SimpleBq b1 = new SimpleBq(), b2 = new SimpleBq(), b3 = new SimpleBq(), b4 = new SimpleBq();
-    if (mode == 1) { // Soft Female (RVC woman_1 - clean gentle warmth, zero extra harsh highs!)
+    if (mode == 1) { // Soft Female (natural young adult woman - crisp clear speech)
       b1.setHPF(sr, 75, 0.70); b1.apply(y);
-      b2.setPeak(sr, 240, 0.90, 1.5); b2.apply(y);
-    } else if (mode == 2) { // Velvet Female (RVC woman_2 - warm velvet)
+      b2.setPeak(sr, 2800, 1.0, 1.4); b2.apply(y);
+    } else if (mode == 2) { // Velvet Female (warm velvet adult woman)
+      b1.setHPF(sr, 68, 0.70); b1.apply(y);
+      b2.setPeak(sr, 240, 0.90, 1.8); b2.apply(y);
+    } else if (mode == 3) { // Soft Male (warm calm young male)
       b1.setHPF(sr, 70, 0.70); b1.apply(y);
-      b2.setPeak(sr, 220, 0.90, 2.0); b2.apply(y);
-    } else if (mode == 3) { // Soft Male (warm natural male)
-      b1.setHPF(sr, 75, 0.72); b1.apply(y);
-      b2.setPeak(sr, 165, 1.0, 3.2); b2.apply(y);
-      b3.setPeak(sr, 2800, 1.2, 1.2); b3.apply(y);
-      b4.setLPF(sr, 7200, 0.72); b4.apply(y);
-    } else if (mode == 4) { // Deep Male (heavy brutal chest bass)
-      b1.setHPF(sr, 52, 0.72); b1.apply(y);
-      b2.setPeak(sr, 108, 0.85, 7.5); b2.apply(y);
-      b3.setPeak(sr, 1300, 1.2, -2.5); b3.apply(y);
-      b4.setLPF(sr, 4300, 0.75); b4.apply(y);
-      for (int i = 0; i < y.length; i++) y[i] = (float) Math.tanh(y[i] * 1.45f) * 0.90f;
-    } else if (mode == 5) { // Robotic (ring-mod + metallic comb filter)
-      b1.setHPF(sr, 240, 0.9); b1.apply(y);
-      b2.setLPF(sr, 3600, 0.9); b2.apply(y);
+      b2.setPeak(sr, 175, 1.0, 2.2); b2.apply(y);
+    } else if (mode == 4) { // Deep Male (natural deep resonant baritone, zero muddy clipping)
+      b1.setHPF(sr, 52, 0.70); b1.apply(y);
+      b2.setPeak(sr, 115, 0.85, 5.5); b2.apply(y);
+      b3.setLPF(sr, 5400, 0.72); b3.apply(y);
+    } else if (mode == 5) { // Robotic (crisp vocoder + metallic comb resonator)
+      b1.setHPF(sr, 220, 0.85); b1.apply(y);
+      b2.setLPF(sr, 3800, 0.85); b2.apply(y);
       int comb = Math.max(64, (int) (sr * 0.011f));
       float[] copy = Arrays.copyOf(y, y.length);
       double p1 = 0, p2 = 0;
       for (int i = 0; i < y.length; i++) {
-        p1 += 2 * Math.PI * 58.0 / sr;
-        p2 += 2 * Math.PI * 116.0 / sr;
+        p1 += 2 * Math.PI * 56.0 / sr;
+        p2 += 2 * Math.PI * 112.0 / sr;
         float s = copy[i];
         if (i >= comb) s = s * 0.72f + copy[i - comb] * 0.42f;
-        y[i] = s * (float) (0.58 + 0.46 * Math.sin(p1) + 0.18 * Math.cos(p2));
+        y[i] = s * (float) (0.62 + 0.42 * Math.sin(p1) + 0.16 * Math.cos(p2));
       }
-    } else if (mode == 6) { // Child
-      b1.setHPF(sr, 180, 0.72); b1.apply(y);
-      b2.setPeak(sr, 580, 1.1, 2.5); b2.apply(y);
-      b3.setPeak(sr, 3500, 1.2, -2.2); b3.apply(y);
-    } else if (mode == 7) { // Studio Radio (deep FM broadcaster proximity effect)
+    } else if (mode == 6) { // Child (authentic natural child)
+      b1.setHPF(sr, 140, 0.70); b1.apply(y);
+    } else if (mode == 7) { // Studio Radio (deep FM broadcast proximity + presence)
       b1.setHPF(sr, 62, 0.75); b1.apply(y);
-      b2.setPeak(sr, 96, 0.85, 8.5); b2.apply(y);
-      b3.setPeak(sr, 460, 1.1, -3.5); b3.apply(y);
-      b4.setPeak(sr, 3600, 1.0, 5.0); b4.apply(y);
+      b2.setPeak(sr, 100, 0.85, 7.0); b2.apply(y);
+      b3.setPeak(sr, 450, 1.1, -3.0); b3.apply(y);
+      b4.setPeak(sr, 3600, 1.0, 4.2); b4.apply(y);
       for (int i = 0; i < y.length; i++) {
-        y[i] = (float) Math.tanh(y[i] * 2.1f) * 0.90f;
+        y[i] = (float) Math.tanh(y[i] * 1.9f) * 0.90f;
       }
-    } else if (mode == 8) { // Mickey Mouse
-      b1.setHPF(sr, 240, 0.75); b1.apply(y);
-      b2.setPeak(sr, 1050, 1.1, 3.0); b2.apply(y);
-      b3.setLPF(sr, 6600, 0.72); b3.apply(y);
-    } else if (mode == 9) { // Demon (deep sub-octave + dark cavern echo)
-      b1.setHPF(sr, 44, 0.70); b1.apply(y);
-      b2.setPeak(sr, 88, 0.85, 8.0); b2.apply(y);
-      b3.setLPF(sr, 2400, 0.82); b3.apply(y);
+    } else if (mode == 8) { // Mickey Mouse (cheerful playful cartoon)
+      b1.setHPF(sr, 180, 0.72); b1.apply(y);
+      b2.setPeak(sr, 1100, 1.1, 2.5); b2.apply(y);
+    } else if (mode == 9) { // Demon (deep dark bass + cavern echo)
+      b1.setHPF(sr, 45, 0.70); b1.apply(y);
+      b2.setPeak(sr, 90, 0.85, 6.5); b2.apply(y);
+      b3.setLPF(sr, 2800, 0.80); b3.apply(y);
       int echoD = Math.max(128, (int) (sr * 0.065f));
       float[] src = Arrays.copyOf(y, y.length);
       double p = 0;
       for (int i = 0; i < y.length; i++) {
         p += 2 * Math.PI * 26.0 / sr;
-        float s = src[i] * (float) (0.85 + 0.28 * Math.sin(p));
+        float s = src[i] * (float) (0.85 + 0.25 * Math.sin(p));
         if (i >= echoD) s += src[i - echoD] * 0.34f;
         y[i] = (float) Math.tanh(s * 1.55f) * 0.92f;
       }
-    } else if (mode == 10) { // Walkie-Talkie (authentic double-cascaded narrow radio bandpass)
+    } else if (mode == 10) { // Walkie-Talkie (authentic narrow-band radio + subtle static)
       b1.setHPF(sr, 480, 1.15); b1.apply(y);
-      b2.setHPF(sr, 520, 1.0); b2.apply(y);
-      b3.setPeak(sr, 1380, 1.5, 6.5); b3.apply(y);
-      b4.setLPF(sr, 2450, 1.15); b4.apply(y);
+      b2.setPeak(sr, 1400, 1.5, 6.0); b2.apply(y);
+      b3.setLPF(sr, 2450, 1.15); b3.apply(y);
       Random rnd = new Random(13);
-      double env = 0;
       for (int i = 0; i < y.length; i++) {
         float s = y[i];
-        env = env * 0.985 + Math.abs(s) * 0.015;
-        float gate = (float) Math.min(1.0, env * 9.0);
-        float staticNoise = (rnd.nextFloat() * 2f - 1f) * 0.038f * gate;
-        y[i] = (float) Math.tanh(s * 3.8f) * 0.72f + staticNoise;
+        float gate = Math.min(1.0f, Math.abs(s) * 10.0f);
+        float staticNoise = (rnd.nextFloat() * 2f - 1f) * 0.032f * gate;
+        y[i] = (float) Math.tanh(s * 3.4f) * 0.74f + staticNoise;
       }
-    } else if (mode == 11) { // Anime
-      b1.setHPF(sr, 175, 0.72); b1.apply(y);
-      b2.setPeak(sr, 480, 1.0, 2.4); b2.apply(y);
-      b3.setHighShelf(sr, 4200, 2.6); b3.apply(y);
-    } else if (mode == 12) { // Armor Pierced (heavy tank intercom + engine hum + harsh radio)
-      b1.setHPF(sr, 420, 1.15); b1.apply(y);
-      b2.setPeak(sr, 1180, 1.7, 7.0); b2.apply(y);
-      b3.setLPF(sr, 2320, 1.2); b3.apply(y);
-      b4.setLPF(sr, 2500, 0.9); b4.apply(y);
+    } else if (mode == 11) { // Anime (cute bright anime voice)
+      b1.setHPF(sr, 130, 0.70); b1.apply(y);
+      b2.setPeak(sr, 3800, 1.0, 2.0); b2.apply(y);
+    } else if (mode == 12) { // Armor Pierced (tank commander intercom + engine rumble)
+      b1.setHPF(sr, 400, 1.10); b1.apply(y);
+      b2.setPeak(sr, 1200, 1.6, 6.5); b2.apply(y);
+      b3.setLPF(sr, 2350, 1.15); b3.apply(y);
       Random rnd = new Random(42);
-      double env = 0, p = 0;
+      double p = 0;
       for (int i = 0; i < y.length; i++) {
         float s = y[i];
-        env = env * 0.985 + Math.abs(s) * 0.015;
         p += 2 * Math.PI * 74.0 / sr;
-        float gate = (float) Math.min(1.0, env * 8.5);
-        float noise = (rnd.nextFloat() * 2f - 1f) * 0.055f * gate + (float) Math.sin(p) * 0.042f * gate;
-        y[i] = (float) Math.tanh(s * 4.2f + 0.10f) * 0.68f + noise;
+        float gate = Math.min(1.0f, Math.abs(s) * 9.0f);
+        float noise = (rnd.nextFloat() * 2f - 1f) * 0.045f * gate + (float) Math.sin(p) * 0.035f * gate;
+        y[i] = (float) Math.tanh(s * 3.8f + 0.08f) * 0.70f + noise;
       }
     }
   }
 
   private static void normalizeSoftLimit(float[] y) {
     if (y == null || y.length == 0) return;
-    // RMS-based leveling + gentle tanh soft-clipping so quiet words and consonants are loud & clear!
     double sumSq = 0.0;
     int active = 0;
     for (float v : y) {
       float a = Math.abs(v);
-      if (a > 0.015f) {
+      if (a > 0.012f) {
         sumSq += v * v;
         active++;
       }
     }
-    float rms = (active > 32) ? (float) Math.sqrt(sumSq / active) : 0.05f;
-    float targetRms = 0.22f;
-    float gain = Math.max(0.6f, Math.min(4.2f, targetRms / Math.max(0.01f, rms)));
+    float rms = (active > 32) ? (float) Math.sqrt(sumSq / active) : 0.04f;
+    float targetRms = 0.20f;
+    float gain = Math.max(0.5f, Math.min(7.5f, targetRms / Math.max(0.008f, rms)));
     for (int i = 0; i < y.length; i++) {
       float s = y[i] * gain;
       y[i] = (float) Math.tanh(s * 0.92f) * 0.95f;
