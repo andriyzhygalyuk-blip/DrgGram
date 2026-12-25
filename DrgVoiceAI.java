@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 100% Offline Neural AI Voice Conversion controller for DrgGram.
  * - Captures clean raw PCM during voice messages & round video notes.
- * - Converts locally via 24 kHz Chatterbox VC ONNX (DrgRvcEngine) with zero servers/quotas.
+ * - Converts locally via real-time MeanVC2 INT8 ONNX (DrgRvcEngine) with zero servers/quotas.
  * - Applies verified studio post-FX for character/radio/demon/robot/tank presets.
  * - Calls & video calls remain on low-latency DrgVoice DSP (zero delay).
  */
@@ -122,7 +122,7 @@ public class DrgVoiceAI {
         return mp4File;
       }
 
-      // 2. Run 100% Offline 24 kHz Chatterbox VC conversion
+      // 2. Run 100% Offline MeanVC2 INT8 conversion
       DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(rawMono, inSr, mode, cancelFlag);
       if (cancelCurrentRun || conv == null || conv.samples == null || conv.samples.length < 1000) {
         return mp4File;
@@ -503,7 +503,7 @@ public class DrgVoiceAI {
       DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(inPcm, inSr, mode, cancelFlag);
       if (cancelCurrentRun) return joinedOgg;
       if (conv == null || conv.samples == null || conv.samples.length < 1000) {
-        FileLog.e("DrgVoiceAI: Chatterbox returned empty/short");
+        FileLog.e("DrgVoiceAI: MeanVC2 returned empty/short");
         DrgPluginManager.H.post(() -> {
           try { Toast.makeText(ApplicationLoader.applicationContext, "AI voice: empty output", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
         });
