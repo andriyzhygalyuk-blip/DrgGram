@@ -607,9 +607,10 @@ public class DrgVoiceAI {
     SimpleBq b1 = new SimpleBq(), b2 = new SimpleBq(), b3 = new SimpleBq(), b4 = new SimpleBq();
     if (mode == 1) { // Soft Female (pure 24 kHz Chatterbox VC)
       b1.setHPF(sr, 75, 0.70); b1.apply(y);
-    } else if (mode == 2) { // Velvet Female (pure 24 kHz Chatterbox VC + subtle warmth)
+    } else if (mode == 2) { // Velvet Female (40 kHz RVC v2 + warm studio velvet EQ)
       b1.setHPF(sr, 68, 0.70); b1.apply(y);
-      b2.setPeak(sr, 230, 0.90, 1.2); b2.apply(y);
+      b2.setPeak(sr, 215, 0.85, 2.2); b2.apply(y);
+      b3.setPeak(sr, 3300, 1.00, -1.5); b3.apply(y);
     } else if (mode == 3) { // Soft Male (pure 24 kHz Chatterbox VC)
       b1.setHPF(sr, 68, 0.70); b1.apply(y);
     } else if (mode == 4) { // Deep Male (pure 24 kHz Chatterbox VC + warm baritone body)

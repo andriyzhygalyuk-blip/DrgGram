@@ -35,7 +35,8 @@ import ai.onnxruntime.OrtSession;
  * - ContentVec-768 (INT8) + FCPE neural F0 pitch tracker (weight-FP16)
  *   + FAISS .index kNN feature retrieval (rvc_knn.onnx, k=8 L2 weighted, protect=0.35)
  *   + studio-trained 40-48 kHz NSF-HiFiGAN voice models (weight-FP16).
- * - Bass-safe F0 stabilizer: octave-jump repair, 5-frame voiced median smoothing,
+ * - Bass-safe F0 stabilizer: octave-jump repair, 5-frame voiced median smoothing
+ *   (7-frame median + Gaussian log2 smoothing for Velvet Female),
  *   log2 pitch range compression, and smooth biological register clamping so even
  *   deep bass male voices (70-95 Hz) convert cleanly without childish spikes,
  *   masculine dips, or robotic buzz.
@@ -51,8 +52,6 @@ public class DrgRvcEngine {
   private static final String FCPE_FILE = "fcpe_w16.onnx";
   private static final String V01_FILE = "v01_soft_female_eva_40k.onnx";
   private static final String V01_IDX  = "v01_soft_female.idx";
-  private static final String V02_FILE = "v02_velvet_female_40k.onnx";
-  private static final String V02_IDX  = "v02_velvet_female.idx";
   private static final String V03_FILE = "v03_soft_male_40k.onnx";
   private static final String V04_FILE = "v04_deep_male_40k.onnx";
   private static final String V06_FILE = "v06_child_48k.onnx";
@@ -78,8 +77,6 @@ public class DrgRvcEngine {
       new ModelSpec(FCPE_FILE, 22_002_915L, 18_000_000L),
       new ModelSpec(V01_FILE, 55_658_307L, 48_000_000L),
       new ModelSpec(V01_IDX,   3_932_172L,  3_500_000L),
-      new ModelSpec(V02_FILE, 55_658_330L, 48_000_000L),
-      new ModelSpec(V02_IDX,   3_932_172L,  3_500_000L),
       new ModelSpec(V03_FILE, 55_658_330L, 48_000_000L),
       new ModelSpec(V04_FILE, 55_658_330L, 48_000_000L),
       new ModelSpec(V06_FILE, 58_017_626L, 50_000_000L),
@@ -97,8 +94,9 @@ public class DrgRvcEngine {
     final float minHz;
     final float maxHz;
     final float comp;
+    final boolean extraSmooth;
     VoiceProfile(String synthFile, String idxFile, float indexRate, int outSr,
-                 float targetHz, float minHz, float maxHz, float comp) {
+                 float targetHz, float minHz, float maxHz, float comp, boolean extraSmooth) {
       this.synthFile = synthFile;
       this.idxFile = idxFile;
       this.indexRate = indexRate;
@@ -107,24 +105,25 @@ public class DrgRvcEngine {
       this.minHz = minHz;
       this.maxHz = maxHz;
       this.comp = comp;
+      this.extraSmooth = extraSmooth;
     }
   }
 
   private static VoiceProfile profileForMode(int mode) {
     switch (mode) {
-      case 1:  return new VoiceProfile(V01_FILE, V01_IDX, 0.72f, 40000, 212f, 174f, 256f, 0.72f); // Soft Female
-      case 2:  return new VoiceProfile(V02_FILE, V02_IDX, 0.68f, 40000, 184f, 154f, 228f, 0.72f); // Velvet Female
-      case 3:  return new VoiceProfile(V03_FILE, null,    0.00f, 40000, 126f,  92f, 172f, 0.82f); // Soft Male
-      case 4:  return new VoiceProfile(V04_FILE, null,    0.00f, 40000,  92f,  68f, 130f, 0.80f); // Deep Male
-      case 5:  return new VoiceProfile(V03_FILE, null,    0.00f, 40000, 118f,  90f, 155f, 0.65f); // Robotic (+ vocoder FX)
-      case 6:  return new VoiceProfile(V06_FILE, V06_IDX, 0.65f, 48000, 265f, 215f, 335f, 0.76f); // Child
-      case 7:  return new VoiceProfile(V04_FILE, null,    0.00f, 40000, 110f,  82f, 150f, 0.80f); // Studio Radio (+ FM FX)
-      case 8:  return new VoiceProfile(V06_FILE, V06_IDX, 0.55f, 48000, 315f, 255f, 395f, 0.80f); // Mickey Mouse (+ cartoon EQ)
-      case 9:  return new VoiceProfile(V04_FILE, null,    0.00f, 40000,  72f,  55f, 102f, 0.75f); // Demon (+ growl/cavern FX)
-      case 10: return new VoiceProfile(V04_FILE, null,    0.00f, 40000, 116f,  86f, 156f, 0.80f); // Walkie-Talkie (+ radio FX)
-      case 11: return new VoiceProfile(V11_FILE, V11_IDX, 0.65f, 48000, 252f, 205f, 320f, 0.76f); // Anime
-      case 12: return new VoiceProfile(V04_FILE, null,    0.00f, 40000,  98f,  74f, 136f, 0.80f); // Armor Pierced (+ tank FX)
-      default: return new VoiceProfile(V01_FILE, V01_IDX, 0.72f, 40000, 212f, 174f, 256f, 0.72f);
+      case 1:  return new VoiceProfile(V01_FILE, V01_IDX, 0.72f, 40000, 212f, 174f, 256f, 0.72f, false); // Soft Female
+      case 2:  return new VoiceProfile(V01_FILE, V01_IDX, 0.74f, 40000, 185f, 160f, 220f, 0.60f, true);  // Velvet Female
+      case 3:  return new VoiceProfile(V03_FILE, null,    0.00f, 40000, 126f,  92f, 172f, 0.82f, false); // Soft Male
+      case 4:  return new VoiceProfile(V04_FILE, null,    0.00f, 40000,  92f,  68f, 130f, 0.80f, false); // Deep Male
+      case 5:  return new VoiceProfile(V03_FILE, null,    0.00f, 40000, 118f,  90f, 155f, 0.65f, false); // Robotic (+ vocoder FX)
+      case 6:  return new VoiceProfile(V06_FILE, V06_IDX, 0.65f, 48000, 265f, 215f, 335f, 0.76f, false); // Child
+      case 7:  return new VoiceProfile(V04_FILE, null,    0.00f, 40000, 110f,  82f, 150f, 0.80f, false); // Studio Radio (+ FM FX)
+      case 8:  return new VoiceProfile(V06_FILE, V06_IDX, 0.55f, 48000, 315f, 255f, 395f, 0.80f, false); // Mickey Mouse (+ cartoon EQ)
+      case 9:  return new VoiceProfile(V04_FILE, null,    0.00f, 40000,  72f,  55f, 102f, 0.75f, false); // Demon (+ growl/cavern FX)
+      case 10: return new VoiceProfile(V04_FILE, null,    0.00f, 40000, 116f,  86f, 156f, 0.80f, false); // Walkie-Talkie (+ radio FX)
+      case 11: return new VoiceProfile(V11_FILE, V11_IDX, 0.65f, 48000, 252f, 205f, 320f, 0.76f, false); // Anime
+      case 12: return new VoiceProfile(V04_FILE, null,    0.00f, 40000,  98f,  74f, 136f, 0.80f, false); // Armor Pierced (+ tank FX)
+      default: return new VoiceProfile(V01_FILE, V01_IDX, 0.72f, 40000, 212f, 174f, 256f, 0.72f, false);
     }
   }
 
@@ -267,10 +266,14 @@ public class DrgRvcEngine {
 
         File dir = modelDir(app);
         if (!dir.exists()) dir.mkdirs();
-        // Clean superseded v01 model if upgrading from v1 pack
+        // Clean superseded v01/v02 models if upgrading from previous pack
         try {
           File oldV01 = new File(dir, "v01_soft_female_40k.onnx");
           if (oldV01.exists()) oldV01.delete();
+          File oldV02 = new File(dir, "v02_velvet_female_40k.onnx");
+          if (oldV02.exists()) oldV02.delete();
+          File oldV02Idx = new File(dir, "v02_velvet_female.idx");
+          if (oldV02Idx.exists()) oldV02Idx.delete();
         } catch (Throwable ignored) {}
 
         List<ModelSpec> toFetch = new ArrayList<>();
@@ -825,14 +828,15 @@ public class DrgRvcEngine {
         f[i] = v;
       }
     }
-    // 2. 5-frame voiced median smoothing
+    // 2. Voiced median smoothing (5-frame default; 7-frame + 3-frame Gaussian log2 for Velvet Female)
     float[] sm = new float[T];
-    float[] win = new float[5];
+    int rad = prof.extraSmooth ? 3 : 2;
+    float[] win = new float[rad * 2 + 1];
     for (int i = 0; i < T; i++) {
       if (f[i] > 40.0f) {
         int cnt = 0;
-        int lo = Math.max(0, i - 2);
-        int hi = Math.min(T - 1, i + 2);
+        int lo = Math.max(0, i - rad);
+        int hi = Math.min(T - 1, i + rad);
         for (int j = lo; j <= hi; j++) {
           if (f[j] > 40.0f) win[cnt++] = f[j];
         }
@@ -843,6 +847,18 @@ public class DrgRvcEngine {
           sm[i] = f[i];
         }
       }
+    }
+    if (prof.extraSmooth) {
+      float[] sm2 = Arrays.copyOf(sm, T);
+      for (int i = 1; i < T - 1; i++) {
+        if (sm[i] > 40.0f && sm[i - 1] > 40.0f && sm[i + 1] > 40.0f) {
+          double l0 = Math.log(sm[i - 1]) * INV_LN2;
+          double l1 = Math.log(sm[i]) * INV_LN2;
+          double l2 = Math.log(sm[i + 1]) * INV_LN2;
+          sm2[i] = (float) Math.pow(2.0, 0.25 * l0 + 0.50 * l1 + 0.25 * l2);
+        }
+      }
+      sm = sm2;
     }
     // 3. Log2 shift + compression + smooth tanh biological register clamp
     double logMed = Math.log(med) * INV_LN2;
