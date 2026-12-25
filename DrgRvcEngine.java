@@ -38,7 +38,7 @@ import ai.onnxruntime.TensorInfo;
  */
 public class DrgRvcEngine {
   private static final String DIR_NAME = "drg_voice_rvc_v2";
-  private static final String READY_FILE = "ready_rvc_v2_fp32.ok";
+  private static final String READY_FILE = "ready_rvc_v2_768.ok";
 
   private static final String BASE_CV_URL =
       "https://huggingface.co/TigreGotico/voiceclonnx-rvc/resolve/main/contentvec_768l12.onnx";
@@ -60,15 +60,15 @@ public class DrgRvcEngine {
     }
   }
 
+  // ALL 5 voice models verified 768-dim RVC v2 (drake.onnx and woman_4.onnx were v1 256-dim and caused ORT_INVALID_ARGUMENT!)
   private static final ModelSpec[] ALL_MODELS = {
       new ModelSpec("contentvec_768l12.onnx", BASE_CV_URL,    377_800_000L, 300_000_000L),
       new ModelSpec("rmvpe.onnx",             BASE_RMVPE_URL, 361_600_000L, 280_000_000L),
-      new ModelSpec("woman_1.onnx",           VOICE_BASE_URL + "woman_1.onnx",     110_925_800L, 70_000_000L),
-      new ModelSpec("woman_2.onnx",           VOICE_BASE_URL + "woman_2.onnx",     110_925_800L, 70_000_000L),
-      new ModelSpec("woman_3.onnx",           VOICE_BASE_URL + "woman_3.onnx",     115_600_000L, 70_000_000L),
-      new ModelSpec("woman_4.onnx",           VOICE_BASE_URL + "woman_4.onnx",     110_500_000L, 70_000_000L),
-      new ModelSpec("drake.onnx",             VOICE_BASE_URL + "drake.onnx",       110_500_000L, 70_000_000L),
-      new ModelSpec("donaldtrump.onnx",       VOICE_BASE_URL + "donaldtrump.onnx", 110_900_000L, 70_000_000L),
+      new ModelSpec("woman_1.onnx",           VOICE_BASE_URL + "woman_1.onnx",       110_925_800L, 70_000_000L),
+      new ModelSpec("woman_2.onnx",           VOICE_BASE_URL + "woman_2.onnx",       110_925_800L, 70_000_000L),
+      new ModelSpec("woman_3.onnx",           VOICE_BASE_URL + "woman_3.onnx",       115_600_000L, 70_000_000L),
+      new ModelSpec("travisscottv2.onnx",     VOICE_BASE_URL + "travisscottv2.onnx", 110_900_000L, 70_000_000L),
+      new ModelSpec("donaldtrump.onnx",       VOICE_BASE_URL + "donaldtrump.onnx",   110_900_000L, 70_000_000L),
   };
 
   private static final int SR_16K = 16000;
@@ -179,10 +179,13 @@ public class DrgRvcEngine {
       try {
         File dir = modelDir(ctx);
         if (!dir.exists()) dir.mkdirs();
-        // Clean up legacy q8 files (unsupported ConvInteger op on Android ORT)
+        // Clean up legacy q8 and incompatible v1 (256-dim) models
         try { new File(dir, "contentvec_768l12_q8.onnx").delete(); } catch (Throwable ignored) {}
         try { new File(dir, "rmvpe_q8.onnx").delete(); } catch (Throwable ignored) {}
+        try { new File(dir, "drake.onnx").delete(); } catch (Throwable ignored) {}
+        try { new File(dir, "woman_4.onnx").delete(); } catch (Throwable ignored) {}
         try { new File(dir, "ready_rvc_v2.ok").delete(); } catch (Throwable ignored) {}
+        try { new File(dir, "ready_rvc_v2_fp32.ok").delete(); } catch (Throwable ignored) {}
 
         long doneBefore = 0L;
         for (int i = 0; i < ALL_MODELS.length; i++) {
@@ -294,39 +297,59 @@ public class DrgRvcEngine {
 
   private static String voiceFileForMode(int mode) {
     switch (mode) {
-      case 1:  return "woman_1.onnx";     // Soft Female
-      case 2:  return "woman_2.onnx";     // Velvet Female
-      case 3:  return "drake.onnx";       // Soft Male
-      case 4:  return "donaldtrump.onnx"; // Deep Male
-      case 5:  return "drake.onnx";       // Robotic (+ vocoder/comb FX)
-      case 6:  return "woman_3.onnx";     // Child (+ gentle upward shift)
-      case 7:  return "drake.onnx";       // Studio Radio (+ FM broadcaster EQ)
-      case 8:  return "woman_4.onnx";     // Mickey Mouse (+ cartoon upward shift)
-      case 9:  return "donaldtrump.onnx"; // Demon (+ deep shift + echo)
-      case 10: return "drake.onnx";       // Walkie-Talkie (+ bandpass + static)
-      case 11: return "woman_3.onnx";     // Anime (+ anime lift)
-      case 12: return "donaldtrump.onnx"; // Armor Pierced (+ tank intercom)
+      case 1:  return "woman_1.onnx";       // Soft Female (768-dim v2)
+      case 2:  return "woman_2.onnx";       // Velvet Female (768-dim v2)
+      case 3:  return "travisscottv2.onnx"; // Soft Male (768-dim v2)
+      case 4:  return "donaldtrump.onnx";   // Deep Male (768-dim v2)
+      case 5:  return "travisscottv2.onnx"; // Robotic (+ vocoder/comb FX)
+      case 6:  return "woman_3.onnx";       // Child (768-dim v2)
+      case 7:  return "donaldtrump.onnx";   // Studio Radio (+ FM broadcaster EQ)
+      case 8:  return "woman_3.onnx";       // Mickey Mouse (+ cartoon upward shift)
+      case 9:  return "donaldtrump.onnx";   // Demon (+ deep shift + echo)
+      case 10: return "travisscottv2.onnx"; // Walkie-Talkie (+ bandpass + static)
+      case 11: return "woman_3.onnx";       // Anime (+ light anime lift)
+      case 12: return "donaldtrump.onnx";   // Armor Pierced (+ tank intercom)
       default: return "woman_1.onnx";
     }
   }
 
-  // Target median F0 (Hz) so male/female voices automatically land in natural register with ZERO chipmunk!
-  private static float targetMedianF0ForMode(int mode) {
+  // Natural F0 shift ratio preventing chipmunk effect on short voice clips!
+  private static float computeSafePitchRatio(int mode, float medF0) {
+    if (medF0 < 55f) return 1.0f;
+    boolean isAlreadyFemale = medF0 >= 165f;
+    float target;
+    float minR, maxR;
     switch (mode) {
-      case 1:  return 210f; // Soft Female (natural adult woman)
-      case 2:  return 192f; // Velvet Female (warm adult woman)
-      case 3:  return 122f; // Soft Male
-      case 4:  return 92f;  // Deep Male
-      case 5:  return 118f; // Robotic
-      case 6:  return 268f; // Child
-      case 7:  return 108f; // Studio Radio
-      case 8:  return 315f; // Mickey Mouse
-      case 9:  return 76f;  // Demon
-      case 10: return 124f; // Walkie-Talkie
-      case 11: return 248f; // Anime
-      case 12: return 102f; // Armor Pierced
-      default: return 0f;
+      case 1:  // Soft Female (natural warm adult woman ~185 Hz, NOT 280 Hz chipmunk!)
+        if (isAlreadyFemale) return 1.0f;
+        target = 185f; minR = 1.28f; maxR = 1.66f; break;
+      case 2:  // Velvet Female (warm adult alto ~170 Hz)
+        if (isAlreadyFemale) return 1.0f;
+        target = 170f; minR = 1.20f; maxR = 1.54f; break;
+      case 3:  // Soft Male
+        target = 118f; minR = 0.85f; maxR = 1.08f; break;
+      case 4:  // Deep Male
+        target = 92f;  minR = 0.65f; maxR = 0.90f; break;
+      case 5:  // Robotic
+        target = 116f; minR = 0.85f; maxR = 1.08f; break;
+      case 6:  // Child
+        target = 232f; minR = 1.45f; maxR = 1.92f; break;
+      case 7:  // Studio Radio
+        target = 108f; minR = 0.78f; maxR = 1.02f; break;
+      case 8:  // Mickey Mouse
+        target = 280f; minR = 1.72f; maxR = 2.15f; break;
+      case 9:  // Demon
+        target = 74f;  minR = 0.56f; maxR = 0.80f; break;
+      case 10: // Walkie-Talkie
+        target = 122f; minR = 0.88f; maxR = 1.12f; break;
+      case 11: // Anime
+        target = 212f; minR = 1.38f; maxR = 1.80f; break;
+      case 12: // Armor Pierced
+        target = 98f;  minR = 0.70f; maxR = 0.95f; break;
+      default:
+        return 1.0f;
     }
+    return Math.max(minR, Math.min(maxR, target / medF0));
   }
 
   private static void closeAllSessionsLocked() {
@@ -390,7 +413,6 @@ public class DrgRvcEngine {
     if (audio16.length < 3200) return null;
 
     String synthFile = voiceFileForMode(mode);
-    float targetF0 = targetMedianF0ForMode(mode);
     float totalSec = audio16.length / (float) SR_16K;
 
     int estOutSr = 40000;
@@ -414,7 +436,7 @@ public class DrgRvcEngine {
         DrgVoiceProgress.update(startPct, String.format("%.1f / %.1f s", start / (float) SR_16K, totalSec));
 
         float[] chunk = Arrays.copyOfRange(audio16, start, end);
-        float[] conv = convertSingleChunkLocked(chunk, targetF0, rng);
+        float[] conv = convertSingleChunkLocked(chunk, mode, rng);
         if (conv == null || conv.length == 0) continue;
 
         if (detectedSr <= 0) {
@@ -458,7 +480,7 @@ public class DrgRvcEngine {
     return new ConvertedAudio(result, detectedSr);
   }
 
-  private static float[] convertSingleChunkLocked(float[] chunk16, float targetMedianF0, Random rng) throws Exception {
+  private static float[] convertSingleChunkLocked(float[] chunk16, int mode, Random rng) throws Exception {
     // 1. ContentVec-768 -> [1, T_feat, 768] @ 50fps
     float[] cvFlat;
     try {
@@ -483,17 +505,13 @@ public class DrgRvcEngine {
     int pLen = Math.min(t2, f0.length);
     if (pLen < 4) return null;
 
-    // Auto-shift octave/semitones smoothly toward natural target F0 (zero chipmunk!)
-    if (targetMedianF0 > 0f) {
-      float med = computeVoicedMedian(f0, pLen);
-      if (med > 55f) {
-        float ratio = targetMedianF0 / med;
-        // Clamp shift ratio to realistic [-14 .. +14] semitones
-        ratio = Math.max(0.45f, Math.min(2.25f, ratio));
-        for (int i = 0; i < pLen; i++) {
-          if (f0[i] > 0f) {
-            f0[i] = Math.max(F0_MIN, Math.min(F0_MAX, f0[i] * ratio));
-          }
+    // Auto-shift F0 smoothly toward natural target register (never chipmunk!)
+    float med = computeVoicedMedian(f0, pLen);
+    float ratio = computeSafePitchRatio(mode, med);
+    if (Math.abs(ratio - 1.0f) > 0.01f) {
+      for (int i = 0; i < pLen; i++) {
+        if (f0[i] > 0f) {
+          f0[i] = Math.max(F0_MIN, Math.min(F0_MAX, f0[i] * ratio));
         }
       }
     }

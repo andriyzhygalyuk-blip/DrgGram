@@ -1479,16 +1479,12 @@ public class DrgVoiceAI {
   // Distinct character-specific studio EQ, dynamics, and FX for all 12 voices
   private static void applyRolePostPolish(float[] y, int sr, int mode) {
     SimpleBq b1 = new SimpleBq(), b2 = new SimpleBq(), b3 = new SimpleBq(), b4 = new SimpleBq();
-    if (mode == 1) { // Soft Female (custom ref 1 - clear sh/shch, warm body, NO chipmunk)
-      b1.setHPF(sr, 85, 0.70); b1.apply(y);
-      b2.setPeak(sr, 265, 0.90, 2.2); b2.apply(y);
-      b3.setPeak(sr, 2600, 1.05, 2.0); b3.apply(y);
-      b4.setHighShelf(sr, 6000, 1.6); b4.apply(y);
-    } else if (mode == 2) { // Velvet Female (custom ref 2 speecsindemand - fuller velvet, clear consonants)
-      b1.setHPF(sr, 80, 0.70); b1.apply(y);
-      b2.setPeak(sr, 235, 0.88, 2.6); b2.apply(y);
-      b3.setPeak(sr, 2500, 1.05, 2.2); b3.apply(y);
-      b4.setHighShelf(sr, 5800, 1.4); b4.apply(y);
+    if (mode == 1) { // Soft Female (RVC woman_1 - clean gentle warmth, zero extra harsh highs!)
+      b1.setHPF(sr, 75, 0.70); b1.apply(y);
+      b2.setPeak(sr, 240, 0.90, 1.5); b2.apply(y);
+    } else if (mode == 2) { // Velvet Female (RVC woman_2 - warm velvet)
+      b1.setHPF(sr, 70, 0.70); b1.apply(y);
+      b2.setPeak(sr, 220, 0.90, 2.0); b2.apply(y);
     } else if (mode == 3) { // Soft Male (warm natural male)
       b1.setHPF(sr, 75, 0.72); b1.apply(y);
       b2.setPeak(sr, 165, 1.0, 3.2); b2.apply(y);
