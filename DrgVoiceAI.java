@@ -1341,8 +1341,9 @@ public class DrgVoiceAI {
   // Clean Hann-windowed Cubic WSOLA pitch shift (used ONLY before AI tone resynthesis!)
   private static float[] pitchShiftCubicWsola(float[] in, float pitch, int sr) {
     int n = in.length;
-    int win = Math.max(512, (int) (sr * 0.032f)); // 32ms smooth window
-    int hop = win / 2;
+    int hop = Math.max(256, (int) (sr * 0.016f)); // 16ms hop -> guaranteed even win = 2*hop
+    int win = hop * 2;
+    if (n <= win + 8) return in;
     int search = hop / 2;
     float[] hw = new float[win];
     for (int i = 0; i < win; i++) hw[i] = (float) (0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / win));
