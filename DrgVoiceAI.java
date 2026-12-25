@@ -19,9 +19,9 @@ import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 100% Offline Neural AI Voice Conversion controller for DrgGram.
+ * 100% Offline Studio 40-48 kHz RVC v2 Neural AI Voice Conversion controller for DrgGram.
  * - Captures clean raw PCM during voice messages & round video notes.
- * - Converts locally via 24 kHz Chatterbox VC ONNX (DrgRvcEngine) with zero servers/quotas.
+ * - Converts locally via 40-48 kHz RVC v2 ONNX (DrgRvcEngine) with zero servers/quotas.
  * - Applies verified studio post-FX for character/radio/demon/robot/tank presets.
  * - Calls & video calls remain on low-latency DrgVoice DSP (zero delay).
  */
@@ -29,6 +29,7 @@ public class DrgVoiceAI {
   private static final String CACHE_DIR_NAME = "drg_voice_ai";
   private static final int MAX_CAPTURE_SAMPLES = 48000 * 600; // cap raw capture at 10 minutes
   private static volatile boolean cancelCurrentRun = false;
+  private static volatile long lastPromptToastMs = 0L;
 
   private static final Object CAP_LOCK = new Object();
   private static volatile boolean capturing = false;
@@ -57,7 +58,26 @@ public class DrgVoiceAI {
   }
 
   public static void beginRoundVideoCapture() {
-    roundVideoCapturing = DrgPluginManager.getVoiceMode(UserConfig.selectedAccount) > 0 && isInstalled();
+    int mode = DrgPluginManager.getVoiceMode(UserConfig.selectedAccount);
+    boolean ready = isInstalled();
+    roundVideoCapturing = mode > 0 && ready;
+    if (mode > 0 && !ready) notifyPackNeeded();
+  }
+
+  private static void notifyPackNeeded() {
+    long now = android.os.SystemClock.uptimeMillis();
+    if (now - lastPromptToastMs < 12_000L) return;
+    lastPromptToastMs = now;
+    DrgPluginManager.H.post(() -> {
+      try {
+        android.app.Activity act = org.telegram.ui.LaunchActivity.instance;
+        if (act != null && !act.isFinishing()) {
+          DrgRvcEngine.promptInstallIfNeeded(act, 1, null);
+        } else {
+          DrgPluginManager.toast(DrgLang.get("vai_badge_locked"));
+        }
+      } catch (Throwable ignored) {}
+    });
   }
 
   public static void endRoundVideoCapture() {
@@ -122,7 +142,7 @@ public class DrgVoiceAI {
         return mp4File;
       }
 
-      // 2. Run 100% Offline 24 kHz Chatterbox VC conversion
+      // 2. Run 100% Offline 40-48 kHz Studio RVC v2 conversion
       DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(rawMono, inSr, mode, cancelFlag);
       if (cancelCurrentRun || conv == null || conv.samples == null || conv.samples.length < 1000) {
         return mp4File;
@@ -371,8 +391,10 @@ public class DrgVoiceAI {
 
   public static void beginCapture(boolean isResume) {
     synchronized (CAP_LOCK) {
-      if (DrgPluginManager.getVoiceMode(UserConfig.selectedAccount) <= 0 || !isInstalled()) {
+      int mode = DrgPluginManager.getVoiceMode(UserConfig.selectedAccount);
+      if (mode <= 0 || !isInstalled()) {
         capturing = false;
+        if (mode > 0 && !isResume) notifyPackNeeded();
         return;
       }
       try {
@@ -503,7 +525,7 @@ public class DrgVoiceAI {
       DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(inPcm, inSr, mode, cancelFlag);
       if (cancelCurrentRun) return joinedOgg;
       if (conv == null || conv.samples == null || conv.samples.length < 1000) {
-        FileLog.e("DrgVoiceAI: Chatterbox returned empty/short");
+        FileLog.e("DrgVoiceAI: RVC v2 returned empty/short");
         DrgPluginManager.H.post(() -> {
           try { Toast.makeText(ApplicationLoader.applicationContext, "AI voice: empty output", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
         });
@@ -616,14 +638,13 @@ public class DrgVoiceAI {
       for (int i = 0; i < y.length; i++) {
         y[i] = (float) Math.tanh(y[i] * 1.65f) * 0.90f;
       }
-    } else if (mode == 8) { // Mickey Mouse (high Chatterbox cartoon + verified 1.15x WSOLA + bright nasal formant)
-      y = pitchShiftCubicWsola(y, 1.15f, sr);
-      b1.setHPF(sr, 180, 0.72); b1.apply(y);
-      b2.setPeak(sr, 1350, 1.2, 3.0); b2.apply(y);
-    } else if (mode == 9) { // Demon (deep Chatterbox + verified 0.78x WSOLA + dark growl + cavern echo)
-      y = pitchShiftCubicWsola(y, 0.78f, sr);
+    } else if (mode == 8) { // Mickey Mouse (48 kHz RVC v2 child @ 315 Hz + bright cartoon nasal formant)
+      b1.setHPF(sr, 210, 0.72); b1.apply(y);
+      b2.setPeak(sr, 1450, 1.25, 3.8); b2.apply(y);
+      b3.setPeak(sr, 3100, 1.10, 2.2); b3.apply(y);
+    } else if (mode == 9) { // Demon (40 kHz RVC v2 deep bass @ 72 Hz + dark growl + cavern echo)
       b1.setHPF(sr, 45, 0.70); b1.apply(y);
-      b2.setPeak(sr, 90, 0.85, 5.5); b2.apply(y);
+      b2.setPeak(sr, 85, 0.85, 5.5); b2.apply(y);
       b3.setLPF(sr, 2800, 0.80); b3.apply(y);
       int echoD = Math.max(128, (int) (sr * 0.065f));
       float[] src = Arrays.copyOf(y, y.length);

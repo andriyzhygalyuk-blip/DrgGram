@@ -124,9 +124,8 @@ public class DrgVoice {
     int len=rec.read(buf,size);
     if(len>0){
       DrgEffects.feedPcmByteBuffer(buf,len);
-      if(mode>0&&!DrgVoiceAI.isRoundVideoRawMode()){
-        if(DrgVoiceAI.shouldCaptureCleanPcm()){DrgVoiceAI.appendPcmByteBuffer(buf,len,rec.getSampleRate());}
-        else{processByteBufferPcm(buf,len,rec.getSampleRate(),mode);}
+      if(mode>0&&!DrgVoiceAI.isRoundVideoRawMode()&&DrgVoiceAI.shouldCaptureCleanPcm()){
+        DrgVoiceAI.appendPcmByteBuffer(buf,len,rec.getSampleRate());
       }
     }
     return len;
@@ -135,9 +134,8 @@ public class DrgVoice {
     int len=rec.read(s,off,size);
     if(len>0){
       DrgEffects.feedPcmShorts(s,off,len);
-      if(mode>0&&!DrgVoiceAI.isRoundVideoRawMode()){
-        if(DrgVoiceAI.shouldCaptureCleanPcm()){DrgVoiceAI.appendPcmShorts(s,off,len,rec.getSampleRate());}
-        else{processShortsPcm(s,off,len,rec.getSampleRate(),mode);}
+      if(mode>0&&!DrgVoiceAI.isRoundVideoRawMode()&&DrgVoiceAI.shouldCaptureCleanPcm()){
+        DrgVoiceAI.appendPcmShorts(s,off,len,rec.getSampleRate());
       }
     }
     return len;
@@ -146,14 +144,8 @@ public class DrgVoice {
     int len=rec.read(b,off,size);
     if(len>1){
       DrgEffects.feedPcmBytes(b,off,len);
-      if(mode>0&&!DrgVoiceAI.isRoundVideoRawMode()){
-        if(DrgVoiceAI.shouldCaptureCleanPcm()){DrgVoiceAI.appendPcmBytes(b,off,len,rec.getSampleRate());}
-        else{
-          int cnt=len/2;short[] s=new short[cnt];
-          for(int i=0;i<cnt;i++)s[i]=(short)((b[off+i*2]&0xFF)|(b[off+i*2+1]<<8));
-          processShortsPcm(s,0,cnt,rec.getSampleRate(),mode);
-          for(int i=0;i<cnt;i++){b[off+i*2]=(byte)(s[i]&0xFF);b[off+i*2+1]=(byte)((s[i]>>8)&0xFF);}
-        }
+      if(mode>0&&!DrgVoiceAI.isRoundVideoRawMode()&&DrgVoiceAI.shouldCaptureCleanPcm()){
+        DrgVoiceAI.appendPcmBytes(b,off,len,rec.getSampleRate());
       }
     }
     return len;

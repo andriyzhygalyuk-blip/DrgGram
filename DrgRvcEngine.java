@@ -1,7 +1,6 @@
 package org.telegram.messenger;
 
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.os.SystemClock;
@@ -9,94 +8,121 @@ import android.widget.Toast;
 import org.telegram.ui.ActionBar.AlertDialog;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import ai.onnxruntime.OnnxTensor;
-import ai.onnxruntime.OnnxValue;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtSession;
 
 /**
- * 100% Offline Studio 24 kHz Chatterbox VC ONNX engine for DrgGram.
+ * 100% Offline Studio 40-48 kHz RVC v2 ONNX engine for DrgGram.
  * - Zero cloud servers, zero quotas, zero internet required after one-time install.
- * - Downloads ONLY 2 INT8-quantized ONNX models ONCE (~466 MB total):
- *     1) speech_encoder_q8.onnx (~215.5 MB)
- *     2) conditional_decoder_q8.onnx (~251.5 MB)
- * - Uses pre-baked speaker prompts bundled in assets/drg_cb_voices.bin (~166 KB)
- *   so zero reference encoding happens on-device.
- * - Adaptive RAM management: on devices with <= 5 GB total RAM (or OOM retry),
- *   closes the encoder session before opening the decoder session to save ~250 MB RAM.
- * - Automatically deletes legacy voice caches (RVC, FACodec, OpenVoice V2) on install.
+ * - Uses language-agnostic ContentVec-768 (INT8) + FCPE neural F0 pitch tracker (weight-FP16)
+ *   + dedicated studio-trained 40-48 kHz NSF-HiFiGAN voice models (weight-FP16).
+ * - Automatically detects the speaker's median F0 and shifts cleanly to each target voice's
+ *   natural pitch register (prevents chipmunk/masculine artifacts across all speakers).
+ * - Preserves every Ukrainian, English, and multilingual phoneme (R, Ch, Sh, S, H, etc.).
+ * - Single-synth session cache keeps RAM low (~250 MB) and automatically frees on idle.
+ * - Automatically deletes all legacy voice model caches on install.
  */
 public class DrgRvcEngine {
-  private static final String DIR_NAME = "drg_voice_chatterbox_v1";
-  private static final String READY_FILE = "ready_chatterbox_v1.ok";
-  private static final String ASSET_VOICES = "drg_cb_voices.bin";
+  private static final String DIR_NAME = "drg_voice_rvc2_studio_v1";
+  private static final String READY_FILE = "ready_rvc2_studio_v1.ok";
   private static final String BASE_URL =
-      "https://huggingface.co/OpenVoiceOS-Model-Exports/chatterbox/resolve/main/onnx/";
+      "https://github.com/andriyzhygalyuk-blip/DrgGram/releases/download/rvc-voices-v2/";
 
-  private static final String ENC_FILE = "speech_encoder_q8.onnx";
-  private static final String DEC_FILE = "conditional_decoder_q8.onnx";
+  private static final String CV_FILE = "contentvec_q8.onnx";
+  private static final String FCPE_FILE = "fcpe_w16.onnx";
+  private static final String V01_FILE = "v01_soft_female_40k.onnx";
+  private static final String V02_FILE = "v02_velvet_female_40k.onnx";
+  private static final String V03_FILE = "v03_soft_male_40k.onnx";
+  private static final String V04_FILE = "v04_deep_male_40k.onnx";
+  private static final String V06_FILE = "v06_child_48k.onnx";
+  private static final String V11_FILE = "v11_anime_48k.onnx";
 
   private static final class ModelSpec {
     final String file;
     final String url;
     final long approxBytes;
     final long minBytes;
-    ModelSpec(String file, String url, long approxBytes, long minBytes) {
+    ModelSpec(String file, long approxBytes, long minBytes) {
       this.file = file;
-      this.url = url;
+      this.url = BASE_URL + file;
       this.approxBytes = approxBytes;
       this.minBytes = minBytes;
     }
   }
 
   private static final ModelSpec[] ALL_MODELS = {
-      new ModelSpec(ENC_FILE, BASE_URL + ENC_FILE, 225_938_772L, 200_000_000L),
-      new ModelSpec(DEC_FILE, BASE_URL + DEC_FILE, 263_723_893L, 220_000_000L),
+      new ModelSpec(CV_FILE, 95_224_416L, 85_000_000L),
+      new ModelSpec(FCPE_FILE, 22_002_915L, 18_000_000L),
+      new ModelSpec(V01_FILE, 55_658_330L, 48_000_000L),
+      new ModelSpec(V02_FILE, 55_658_330L, 48_000_000L),
+      new ModelSpec(V03_FILE, 55_658_330L, 48_000_000L),
+      new ModelSpec(V04_FILE, 55_658_330L, 48_000_000L),
+      new ModelSpec(V06_FILE, 58_017_626L, 50_000_000L),
+      new ModelSpec(V11_FILE, 58_017_626L, 50_000_000L),
   };
 
-  private static final int MODEL_SR = 24000;
-  private static final int CHUNK_SAMPLES = MODEL_SR * 5;        // 5.0s chunks for fast low-RAM attention
-  private static final int MAX_SINGLE_SAMPLES = (MODEL_SR * 13) / 2; // 6.5s max single chunk
-  private static final int OVERLAP_SAMPLES = MODEL_SR / 4;      // 250ms cosine overlap-add crossfade
-  private static final int X_VEC_DIM = 192;
-  private static final int MEL_BINS = 80;
-
-  private static final class VoicePrompt {
-    final long[] tokens;
-    final float[] xVector;      // [192]
-    final float[] speakerFeat;  // [featT * 80]
-    final int featT;
-    VoicePrompt(long[] tokens, float[] xVector, float[] speakerFeat, int featT) {
-      this.tokens = tokens;
-      this.xVector = xVector;
-      this.speakerFeat = speakerFeat;
-      this.featT = featT;
+  private static final class VoiceProfile {
+    final String synthFile;
+    final int outSr;
+    final float targetMedianHz;
+    final float maxPitchRatio;
+    VoiceProfile(String synthFile, int outSr, float targetMedianHz, float maxPitchRatio) {
+      this.synthFile = synthFile;
+      this.outSr = outSr;
+      this.targetMedianHz = targetMedianHz;
+      this.maxPitchRatio = maxPitchRatio;
     }
   }
 
+  private static VoiceProfile profileForMode(int mode) {
+    switch (mode) {
+      case 1:  return new VoiceProfile(V01_FILE, 40000, 208.0f, 2.55f); // Soft Female
+      case 2:  return new VoiceProfile(V02_FILE, 40000, 175.0f, 2.40f); // Velvet Female
+      case 3:  return new VoiceProfile(V03_FILE, 40000, 128.0f, 2.00f); // Soft Male
+      case 4:  return new VoiceProfile(V04_FILE, 40000,  92.0f, 1.60f); // Deep Male
+      case 5:  return new VoiceProfile(V03_FILE, 40000, 118.0f, 1.90f); // Robotic (+ vocoder FX)
+      case 6:  return new VoiceProfile(V06_FILE, 48000, 265.0f, 2.85f); // Child
+      case 7:  return new VoiceProfile(V04_FILE, 40000, 110.0f, 1.75f); // Studio Radio (+ FM FX)
+      case 8:  return new VoiceProfile(V06_FILE, 48000, 315.0f, 3.15f); // Mickey Mouse (+ cartoon EQ)
+      case 9:  return new VoiceProfile(V04_FILE, 40000,  72.0f, 1.40f); // Demon (+ growl/cavern FX)
+      case 10: return new VoiceProfile(V04_FILE, 40000, 116.0f, 1.80f); // Walkie-Talkie (+ radio FX)
+      case 11: return new VoiceProfile(V11_FILE, 48000, 255.0f, 2.85f); // Anime
+      case 12: return new VoiceProfile(V04_FILE, 40000,  98.0f, 1.65f); // Armor Pierced (+ tank FX)
+      default: return new VoiceProfile(V01_FILE, 40000, 208.0f, 2.55f);
+    }
+  }
+
+  private static final int INPUT_SR = 16000;
+  private static final int CHUNK_SAMPLES = INPUT_SR * 6;         // 6.0s chunks for long messages
+  private static final int MAX_SINGLE_SAMPLES = INPUT_SR * 8;    // 8.0s single pass
+  private static final int OVERLAP_SAMPLES = (INPUT_SR * 3) / 10; // 300ms cosine overlap-add
+  private static final int FEAT_DIM = 768;
+
+  private static final double F0_MIN = 50.0;
+  private static final double F0_MAX = 1100.0;
+  private static final double F0_MEL_MIN = 1127.0 * Math.log(1.0 + F0_MIN / 700.0);
+  private static final double F0_MEL_MAX = 1127.0 * Math.log(1.0 + F0_MAX / 700.0);
+
   private static final Object ORT_LOCK = new Object();
   private static OrtEnvironment ortEnv = null;
-  private static OrtSession encSession = null;
-  private static OrtSession decSession = null;
-  private static VoicePrompt[] cachedPrompts = null;
+  private static OrtSession cvSession = null;
+  private static OrtSession fcpeSession = null;
+  private static OrtSession synthSession = null;
+  private static String loadedSynthFile = null;
   private static long lastOrtUseMs = 0L;
   private static volatile boolean downloading = false;
 
@@ -192,11 +218,12 @@ public class DrgRvcEngine {
       try {
         Context app = ApplicationLoader.applicationContext != null ? ApplicationLoader.applicationContext : ctx;
         // Reclaim storage from all previous voice model caches automatically
+        try { deleteDirRecursive(new File(app.getFilesDir(), "drg_voice_chatterbox_v1")); } catch (Throwable ignored) {}
+        try { deleteDirRecursive(new File(app.getFilesDir(), "drg_voice_knnvc_v1")); } catch (Throwable ignored) {}
+        try { deleteDirRecursive(new File(app.getFilesDir(), "drg_voice_meanvc2_v1")); } catch (Throwable ignored) {}
         try { deleteDirRecursive(new File(app.getFilesDir(), "drg_voice_rvc_v2")); } catch (Throwable ignored) {}
         try { deleteDirRecursive(new File(app.getFilesDir(), "drg_voice_facodec_v2")); } catch (Throwable ignored) {}
         try { deleteDirRecursive(new File(app.getFilesDir(), "drg_voice_ov2_studio")); } catch (Throwable ignored) {}
-        try { deleteDirRecursive(new File(app.getFilesDir(), "drg_voice_meanvc2_v1")); } catch (Throwable ignored) {}
-        try { deleteDirRecursive(new File(app.getFilesDir(), "drg_voice_knnvc_v1")); } catch (Throwable ignored) {}
         try { deleteDirRecursive(new File(app.getFilesDir(), "drg_voice_ai")); } catch (Throwable ignored) {}
 
         File dir = modelDir(app);
@@ -222,7 +249,7 @@ public class DrgRvcEngine {
 
         if (!cancelled[0]) {
           try (FileOutputStream fos = new FileOutputStream(new File(dir, READY_FILE))) {
-            fos.write("chatterbox_q8_ok".getBytes("UTF-8"));
+            fos.write("rvc2_studio_w16_ok".getBytes("UTF-8"));
           }
           ok = isInstalled(app);
         }
@@ -314,176 +341,79 @@ public class DrgRvcEngine {
     }
   }
 
-  // ===== PRE-BAKED VOICE PROMPT LOADER (assets/drg_cb_voices.bin) =====
-
-  private static float halfToFloat(int hbits) {
-    int mant = hbits & 0x03ff;
-    int exp = hbits & 0x7c00;
-    if (exp == 0x7c00) {
-      exp = 0x3fc00;
-    } else if (exp != 0) {
-      exp += 0x1c000;
-      if (mant == 0 && exp > 0x1c400) {
-        return Float.intBitsToFloat(((hbits & 0x8000) << 16) | (exp << 13));
-      }
-    } else if (mant != 0) {
-      exp = 0x1c400;
-      do {
-        mant <<= 1;
-        exp -= 0x400;
-      } while ((mant & 0x400) == 0);
-      mant &= 0x3ff;
-    }
-    return Float.intBitsToFloat(((hbits & 0x8000) << 16) | ((exp | mant) << 13));
-  }
-
-  private static VoicePrompt getPromptLocked(int mode) throws Exception {
-    if (cachedPrompts == null) {
-      Context app = ApplicationLoader.applicationContext;
-      byte[] raw;
-      try (InputStream is = app.getAssets().open(ASSET_VOICES);
-           ByteArrayOutputStream bos = new ByteArrayOutputStream(180_000)) {
-        byte[] buf = new byte[16384];
-        int n;
-        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-        raw = bos.toByteArray();
-      } catch (Throwable t) {
-        throw new RuntimeException("[cb_asset] " + t.getMessage(), t);
-      }
-
-      ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
-      if (raw.length < 64 || bb.get() != 'D' || bb.get() != 'C' || bb.get() != 'B' || bb.get() != 'V') {
-        throw new RuntimeException("[cb_asset] invalid magic");
-      }
-      int version = bb.getInt();
-      int modeCount = bb.getInt();
-      int uniqueCount = bb.getInt();
-      if (version != 1 || modeCount < 12 || uniqueCount <= 0) {
-        throw new RuntimeException("[cb_asset] invalid header v=" + version);
-      }
-      int[] modeToIdx = new int[modeCount];
-      for (int i = 0; i < modeCount; i++) modeToIdx[i] = bb.getInt();
-
-      VoicePrompt[] uniq = new VoicePrompt[uniqueCount];
-      for (int u = 0; u < uniqueCount; u++) {
-        int tokLen = bb.getInt();
-        int featT = bb.getInt();
-        long[] tokens = new long[tokLen];
-        for (int i = 0; i < tokLen; i++) tokens[i] = bb.getInt();
-        float[] xVec = new float[X_VEC_DIM];
-        for (int i = 0; i < X_VEC_DIM; i++) xVec[i] = bb.getFloat();
-        int featSize = featT * MEL_BINS;
-        float[] feat = new float[featSize];
-        for (int i = 0; i < featSize; i++) {
-          feat[i] = halfToFloat(bb.getShort() & 0xFFFF);
-        }
-        uniq[u] = new VoicePrompt(tokens, xVec, feat, featT);
-      }
-
-      VoicePrompt[] mapped = new VoicePrompt[modeCount];
-      for (int m = 0; m < modeCount; m++) {
-        int uid = Math.max(0, Math.min(uniqueCount - 1, modeToIdx[m]));
-        mapped[m] = uniq[uid];
-      }
-      cachedPrompts = mapped;
-    }
-    int idx = Math.max(0, Math.min(cachedPrompts.length - 1, mode - 1));
-    return cachedPrompts[idx];
-  }
-
-  // ===== ORT SESSION MANAGEMENT WITH ADAPTIVE LOW-RAM GUARD =====
-
-  private static boolean isLowRamDevice() {
-    try {
-      Context app = ApplicationLoader.applicationContext;
-      if (app == null) return false;
-      ActivityManager am = (ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE);
-      if (am == null) return false;
-      ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-      am.getMemoryInfo(mi);
-      return mi.totalMem > 0 && mi.totalMem <= 5_000_000_000L;
-    } catch (Throwable ignored) {
-      return false;
-    }
-  }
+  // ===== ORT SESSION MANAGEMENT (LOW-RAM SINGLE-SYNTH CACHE) =====
 
   private static OrtSession.SessionOptions buildSessionOptions() throws Exception {
     OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
-    // NO_OPT on ONNX Runtime Android 1.32.0 eliminates CreateSession stall and is 3.2x faster on ARM64
-    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT);
+    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
     int cores = Runtime.getRuntime().availableProcessors();
-    // 4 threads is verified optimal on 6-8 core ARM64 (avoids big.LITTLE spillover)
     int threads = (cores >= 6) ? 4 : Math.max(2, Math.min(4, cores));
     opts.setIntraOpNumThreads(threads);
     opts.setInterOpNumThreads(1);
     return opts;
   }
 
-  private static void closeEncoderLocked() {
-    if (encSession != null) {
-      try { encSession.close(); } catch (Throwable ignored) {}
-      encSession = null;
-    }
-  }
-
-  private static void closeDecoderLocked() {
-    if (decSession != null) {
-      try { decSession.close(); } catch (Throwable ignored) {}
-      decSession = null;
+  private static void closeSynthLocked() {
+    if (synthSession != null) {
+      try { synthSession.close(); } catch (Throwable ignored) {}
+      synthSession = null;
+      loadedSynthFile = null;
     }
   }
 
   private static void closeAllSessionsLocked() {
-    closeEncoderLocked();
-    closeDecoderLocked();
+    if (cvSession != null) {
+      try { cvSession.close(); } catch (Throwable ignored) {}
+      cvSession = null;
+    }
+    if (fcpeSession != null) {
+      try { fcpeSession.close(); } catch (Throwable ignored) {}
+      fcpeSession = null;
+    }
+    closeSynthLocked();
   }
 
   private static void ensureEnvLocked() {
     if (ortEnv == null) ortEnv = OrtEnvironment.getEnvironment();
   }
 
-  private static void ensureEncoderLocked() throws Exception {
+  private static void ensureBaseSessionsLocked() throws Exception {
     ensureEnvLocked();
-    if (encSession == null) {
-      Context app = ApplicationLoader.applicationContext;
-      File f = new File(modelDir(app), ENC_FILE);
+    Context app = ApplicationLoader.applicationContext;
+    File dir = modelDir(app);
+    if (cvSession == null) {
+      File f = new File(dir, CV_FILE);
       try (OrtSession.SessionOptions opts = buildSessionOptions()) {
-        encSession = ortEnv.createSession(f.getAbsolutePath(), opts);
+        cvSession = ortEnv.createSession(f.getAbsolutePath(), opts);
       } catch (Throwable t) {
-        if (decSession != null) {
-          closeDecoderLocked();
-          try (OrtSession.SessionOptions opts = buildSessionOptions()) {
-            encSession = ortEnv.createSession(f.getAbsolutePath(), opts);
-          } catch (Throwable t2) {
-            throw new RuntimeException("[cb_enc_load] " + t2.getMessage(), t2);
-          }
-        } else {
-          throw new RuntimeException("[cb_enc_load] " + t.getMessage(), t);
-        }
+        throw new RuntimeException("[rvc_cv_load] " + t.getMessage(), t);
+      }
+    }
+    if (fcpeSession == null) {
+      File f = new File(dir, FCPE_FILE);
+      try (OrtSession.SessionOptions opts = buildSessionOptions()) {
+        fcpeSession = ortEnv.createSession(f.getAbsolutePath(), opts);
+      } catch (Throwable t) {
+        throw new RuntimeException("[rvc_fcpe_load] " + t.getMessage(), t);
       }
     }
     touchIdleTimerLocked();
   }
 
-  private static void ensureDecoderLocked() throws Exception {
+  private static void ensureSynthLocked(String synthFile) throws Exception {
     ensureEnvLocked();
-    if (decSession == null) {
-      Context app = ApplicationLoader.applicationContext;
-      File f = new File(modelDir(app), DEC_FILE);
-      try (OrtSession.SessionOptions opts = buildSessionOptions()) {
-        decSession = ortEnv.createSession(f.getAbsolutePath(), opts);
-      } catch (Throwable t) {
-        if (encSession != null) {
-          closeEncoderLocked();
-          try (OrtSession.SessionOptions opts = buildSessionOptions()) {
-            decSession = ortEnv.createSession(f.getAbsolutePath(), opts);
-          } catch (Throwable t2) {
-            throw new RuntimeException("[cb_dec_load] " + t2.getMessage(), t2);
-          }
-        } else {
-          throw new RuntimeException("[cb_dec_load] " + t.getMessage(), t);
-        }
-      }
+    if (synthSession != null && synthFile.equals(loadedSynthFile)) {
+      touchIdleTimerLocked();
+      return;
+    }
+    closeSynthLocked();
+    Context app = ApplicationLoader.applicationContext;
+    File f = new File(modelDir(app), synthFile);
+    try (OrtSession.SessionOptions opts = buildSessionOptions()) {
+      synthSession = ortEnv.createSession(f.getAbsolutePath(), opts);
+      loadedSynthFile = synthFile;
+    } catch (Throwable t) {
+      throw new RuntimeException("[rvc_synth_load] " + t.getMessage(), t);
     }
     touchIdleTimerLocked();
   }
@@ -507,103 +437,131 @@ public class DrgRvcEngine {
 
   public static ConvertedAudio convert(short[] inPcm, int inSr, int mode, AtomicBoolean cancelFlag) throws Exception {
     DrgVoiceProgress.update(4, 12, DrgLang.get("vai_stage_prep"));
-    float[] audio24 = resampleShortToFloat(inPcm, inSr, MODEL_SR);
-    if (audio24.length < 4800) return null; // < 0.2s
+    float[] audio16 = resampleShortToFloat(inPcm, inSr, INPUT_SR);
+    if (audio16.length < 2400) return null; // < 0.15s
     if (cancelFlag != null && cancelFlag.get()) return null;
 
-    prepareCleanInput(audio24);
-    float totalSec = audio24.length / (float) MODEL_SR;
+    // Pad tiny recordings to at least 0.25s (T >= 25 > 11 required by dynamic relative attention)
+    if (audio16.length < 4000) {
+      audio16 = Arrays.copyOf(audio16, 4000);
+    }
 
-    // Plan chunk spans (single chunk up to 6.5s; 5.0s overlapping chunks for longer messages)
+    prepareCleanInput(audio16);
+    float[] frameEnv = applyInputSilenceGate(audio16);
+
+    VoiceProfile prof = profileForMode(mode);
+    float totalSec = audio16.length / (float) INPUT_SR;
+
+    // Plan chunk spans (single pass up to 8.0s; 6.0s overlapping chunks for longer messages)
     List<int[]> spans = new ArrayList<>();
-    if (audio24.length <= MAX_SINGLE_SAMPLES) {
-      spans.add(new int[]{0, audio24.length});
+    if (audio16.length <= MAX_SINGLE_SAMPLES) {
+      spans.add(new int[]{0, audio16.length});
     } else {
       int step = CHUNK_SAMPLES - OVERLAP_SAMPLES;
-      for (int s = 0; s < audio24.length; s += step) {
-        int e = Math.min(audio24.length, s + CHUNK_SAMPLES);
-        if (audio24.length - e < MODEL_SR + OVERLAP_SAMPLES) {
-          e = audio24.length;
+      for (int s = 0; s < audio16.length; s += step) {
+        int e = Math.min(audio16.length, s + CHUNK_SAMPLES);
+        if (audio16.length - e < INPUT_SR + OVERLAP_SAMPLES) {
+          e = audio16.length;
         }
-        if (e - s < 2400) break;
+        if (e - s < 3200) break;
         spans.add(new int[]{s, e});
-        if (e >= audio24.length) break;
+        if (e >= audio16.length) break;
       }
     }
     int totalChunks = spans.size();
     if (totalChunks == 0) return null;
 
-    boolean lowRam = isLowRamDevice();
     float[] finalOut;
 
     synchronized (ORT_LOCK) {
-      VoicePrompt prompt = getPromptLocked(mode);
-      if (cancelFlag != null && cancelFlag.get()) return null;
-
-      // Stage 1: Encode ALL source chunks with speech_encoder_q8 (~0.3s each)
       DrgVoiceProgress.update(12, 20, DrgLang.get("vai_stage_prep"));
-      if (lowRam && decSession != null) closeDecoderLocked();
-      ensureEncoderLocked();
+      ensureBaseSessionsLocked();
       if (cancelFlag != null && cancelFlag.get()) return null;
 
-      List<long[]> chunkTokens = new ArrayList<>(totalChunks);
+      // Stage 1: Run ContentVec-768 + FCPE neural F0 across all chunks to compute global median pitch
+      List<float[]> chunkFeats = new ArrayList<>(totalChunks);
+      List<Integer> chunkT50 = new ArrayList<>(totalChunks);
+      List<float[]> chunkF0 = new ArrayList<>(totalChunks);
+      List<Float> allVoicedF0 = new ArrayList<>(512);
+
       for (int i = 0; i < totalChunks; i++) {
         if (cancelFlag != null && cancelFlag.get()) return null;
         int[] sp = spans.get(i);
-        float[] seg = (sp[0] == 0 && sp[1] == audio24.length)
-            ? audio24
-            : Arrays.copyOfRange(audio24, sp[0], sp[1]);
-        DrgVoiceProgress.update(20 + (i * 6) / totalChunks, 26, String.format("0.0 / %.1f s", totalSec));
-        long[] toks = runSpeechEncoderLocked(seg);
-        if (toks == null || toks.length == 0) {
-          throw new RuntimeException("[cb_enc_run] empty speech tokens");
+        float[] seg = (sp[0] == 0 && sp[1] == audio16.length)
+            ? audio16
+            : Arrays.copyOfRange(audio16, sp[0], sp[1]);
+
+        int p1 = 20 + (i * 18) / totalChunks;
+        int p2 = 20 + ((i + 1) * 18) / totalChunks;
+        DrgVoiceProgress.update(p1, Math.max(p1 + 2, p2), String.format("0.0 / %.1f s", totalSec));
+
+        FeatResult fr = runContentVecLocked(seg);
+        if (cancelFlag != null && cancelFlag.get()) return null;
+        float[] f0 = runFcpeLocked(seg);
+        if (cancelFlag != null && cancelFlag.get()) return null;
+
+        chunkFeats.add(fr.flatFeats);
+        chunkT50.add(fr.frames);
+        chunkF0.add(f0);
+        for (float hz : f0) {
+          if (hz > 45.0f && hz < 600.0f) allVoicedF0.add(hz);
         }
-        chunkTokens.add(toks);
       }
 
-      if (lowRam) {
-        closeEncoderLocked();
+      // Compute speaker's true global median F0 so pitch ratio is rock-solid & natural
+      float medF0 = 120.0f;
+      if (allVoicedF0.size() >= 6) {
+        float[] vals = new float[allVoicedF0.size()];
+        for (int i = 0; i < vals.length; i++) vals[i] = allVoicedF0.get(i);
+        Arrays.sort(vals);
+        medF0 = vals[vals.length / 2];
       }
+      float pitchRatio = prof.targetMedianHz / Math.max(60.0f, medF0);
+      if (pitchRatio < 0.32f) pitchRatio = 0.32f;
+      if (pitchRatio > prof.maxPitchRatio) pitchRatio = prof.maxPitchRatio;
+
+      // Stage 2: Load target voice studio NSF-HiFiGAN session (40 kHz or 48 kHz)
+      DrgVoiceProgress.update(38, 46, DrgLang.get("vai_stage_prep"));
+      ensureSynthLocked(prof.synthFile);
       if (cancelFlag != null && cancelFlag.get()) return null;
 
-      // Stage 2: Load conditional_decoder_q8 and synthesize 24 kHz studio waveform
-      DrgVoiceProgress.update(26, 36, DrgLang.get("vai_stage_prep"));
-      ensureDecoderLocked();
-      if (cancelFlag != null && cancelFlag.get()) return null;
-
+      int hopOut = prof.outSr / 100; // 400 @ 40kHz, 480 @ 48kHz
       if (totalChunks == 1) {
         String timeSub = String.format("%.1f / %.1f s", totalSec, totalSec);
-        DrgVoiceProgress.update(36, 89, timeSub);
-        float[] wav = runConditionalDecoderLocked(chunkTokens.get(0), prompt);
+        DrgVoiceProgress.update(46, 89, timeSub);
+        float[] wav = runSynthLocked(chunkFeats.get(0), chunkT50.get(0), chunkF0.get(0), pitchRatio);
         if (cancelFlag != null && cancelFlag.get()) return null;
         if (wav == null || wav.length < 1000) return null;
+        applySoftOutputGate(wav, frameEnv, hopOut);
         DrgVoiceProgress.update(90, 92, timeSub);
         finalOut = wav;
       } else {
-        float[] outAccum = new float[audio24.length + MODEL_SR];
-        float[] weightAccum = new float[audio24.length + MODEL_SR];
-        int maxWritten = audio24.length;
+        double srScale = (double) prof.outSr / INPUT_SR;
+        int totalOutEst = (int) Math.round(audio16.length * srScale) + prof.outSr;
+        float[] outAccum = new float[totalOutEst];
+        float[] weightAccum = new float[totalOutEst];
+        int maxWritten = (int) Math.round(audio16.length * srScale);
+        int outOverlap = (int) Math.round(OVERLAP_SAMPLES * srScale);
 
         for (int i = 0; i < totalChunks; i++) {
           if (cancelFlag != null && cancelFlag.get()) return null;
           int[] sp = spans.get(i);
-          int start = sp[0];
-          int end = sp[1];
-          int segLen = end - start;
+          int outStart = (int) Math.round(sp[0] * srScale);
+          int outSegExpected = (int) Math.round((sp[1] - sp[0]) * srScale);
 
-          int cStart = 34 + (i * 56) / totalChunks;
-          int cEnd = Math.min(90, 34 + ((i + 1) * 56) / totalChunks);
-          String timeSub = String.format("%.1f / %.1f s", Math.min(totalSec, end / (float) MODEL_SR), totalSec);
+          int cStart = 46 + (i * 44) / totalChunks;
+          int cEnd = Math.min(90, 46 + ((i + 1) * 44) / totalChunks);
+          String timeSub = String.format("%.1f / %.1f s", Math.min(totalSec, sp[1] / (float) INPUT_SR), totalSec);
           DrgVoiceProgress.update(cStart, Math.max(cStart + 2, cEnd - 1), timeSub);
 
-          float[] wav = runConditionalDecoderLocked(chunkTokens.get(i), prompt);
+          float[] wav = runSynthLocked(chunkFeats.get(i), chunkT50.get(i), chunkF0.get(i), pitchRatio);
           if (cancelFlag != null && cancelFlag.get()) return null;
           if (wav == null || wav.length == 0) continue;
 
           int copyLen = (i == totalChunks - 1)
-              ? Math.min(wav.length, outAccum.length - start)
-              : Math.min(segLen, Math.min(wav.length, outAccum.length - start));
-          int fade = Math.min(OVERLAP_SAMPLES, copyLen / 4);
+              ? Math.min(wav.length, outAccum.length - outStart)
+              : Math.min(outSegExpected, Math.min(wav.length, outAccum.length - outStart));
+          int fade = Math.min(outOverlap, copyLen / 4);
           for (int k = 0; k < copyLen; k++) {
             float w = 1.0f;
             if (i > 0 && k < fade) {
@@ -612,10 +570,10 @@ public class DrgRvcEngine {
               int rem = copyLen - 1 - k;
               w = (float) (0.5 - 0.5 * Math.cos(Math.PI * rem / fade));
             }
-            outAccum[start + k] += wav[k] * w;
-            weightAccum[start + k] += w;
+            outAccum[outStart + k] += wav[k] * w;
+            weightAccum[outStart + k] += w;
           }
-          if (start + copyLen > maxWritten) maxWritten = start + copyLen;
+          if (outStart + copyLen > maxWritten) maxWritten = outStart + copyLen;
           DrgVoiceProgress.update(cEnd, Math.min(92, cEnd + 2), timeSub);
         }
 
@@ -624,79 +582,120 @@ public class DrgRvcEngine {
         for (int i = 0; i < outLen; i++) {
           finalOut[i] = weightAccum[i] > 1e-4f ? (outAccum[i] / weightAccum[i]) : outAccum[i];
         }
+        applySoftOutputGate(finalOut, frameEnv, hopOut);
       }
       touchIdleTimerLocked();
     }
 
-    return new ConvertedAudio(finalOut, MODEL_SR);
+    return new ConvertedAudio(finalOut, prof.outSr);
   }
 
-  private static long[] runSpeechEncoderLocked(float[] audio24) throws Exception {
-    try (OnnxTensor inT = OnnxTensor.createTensor(
-        ortEnv, FloatBuffer.wrap(audio24), new long[]{1, audio24.length})) {
-      Set<String> outNames = encSession.getOutputNames();
-      Set<String> req = outNames.contains("audio_tokens")
-          ? Collections.singleton("audio_tokens")
-          : outNames;
-      try (OrtSession.Result res = encSession.run(Collections.singletonMap("audio_values", inT), req)) {
-        Object val = null;
-        for (Map.Entry<String, OnnxValue> e : res) {
-          if ("audio_tokens".equals(e.getKey())) {
-            val = e.getValue().getValue();
-            break;
-          }
-        }
-        if (val == null && res.size() > 0) {
-          val = res.get(Math.min(1, res.size() - 1)).getValue();
-        }
-        if (val instanceof long[][]) {
-          return ((long[][]) val)[0];
-        } else if (val instanceof long[]) {
-          return (long[]) val;
-        } else if (val instanceof int[][]) {
-          int[] a = ((int[][]) val)[0];
-          long[] out = new long[a.length];
-          for (int i = 0; i < a.length; i++) out[i] = a[i];
-          return out;
-        }
+  private static final class FeatResult {
+    final float[] flatFeats;
+    final int frames;
+    FeatResult(float[] flatFeats, int frames) {
+      this.flatFeats = flatFeats;
+      this.frames = frames;
+    }
+  }
+
+  private static FeatResult runContentVecLocked(float[] audio16) throws Exception {
+    long[] mask = new long[audio16.length];
+    Arrays.fill(mask, 1L);
+    try (OnnxTensor inWav = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(audio16), new long[]{1, audio16.length});
+         OnnxTensor inMask = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(mask), new long[]{1, audio16.length})) {
+      Map<String, OnnxTensor> ins = new HashMap<>(2);
+      ins.put("input_values", inWav);
+      ins.put("attention_mask", inMask);
+      try (OrtSession.Result res = cvSession.run(ins)) {
+        OnnxTensor outT = (OnnxTensor) res.get(0);
+        long[] shape = outT.getInfo().getShape();
+        int frames = (shape != null && shape.length >= 2) ? (int) shape[1] : 0;
+        if (frames <= 0) throw new RuntimeException("[rvc_cv_run] empty frames");
+        FloatBuffer fb = outT.getFloatBuffer();
+        float[] flat = new float[frames * FEAT_DIM];
+        fb.get(flat, 0, Math.min(flat.length, fb.remaining()));
+        return new FeatResult(flat, frames);
       }
     } catch (Throwable t) {
-      throw new RuntimeException("[cb_enc_run] " + t.getMessage(), t);
+      throw new RuntimeException("[rvc_cv_run] " + t.getMessage(), t);
     }
-    return null;
   }
 
-  private static float[] runConditionalDecoderLocked(long[] srcTokens, VoicePrompt prompt) throws Exception {
-    int pLen = prompt.tokens.length;
-    int sLen = srcTokens.length;
-    long[] fullTokens = new long[pLen + sLen];
-    System.arraycopy(prompt.tokens, 0, fullTokens, 0, pLen);
-    System.arraycopy(srcTokens, 0, fullTokens, pLen, sLen);
-
-    try (OnnxTensor tTok = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(fullTokens), new long[]{1, fullTokens.length});
-         OnnxTensor tEmb = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(prompt.xVector), new long[]{1, X_VEC_DIM});
-         OnnxTensor tFeat = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(prompt.speakerFeat), new long[]{1, prompt.featT, MEL_BINS})) {
-      Map<String, OnnxTensor> ins = new HashMap<>(4);
-      ins.put("speech_tokens", tTok);
-      ins.put("speaker_embeddings", tEmb);
-      ins.put("speaker_features", tFeat);
-      try (OrtSession.Result res = decSession.run(ins)) {
-        Object val = res.get(0).getValue();
-        if (val instanceof float[][]) {
-          return ((float[][]) val)[0];
-        } else if (val instanceof float[][][]) {
-          return ((float[][][]) val)[0][0];
-        } else if (val instanceof float[]) {
-          return (float[]) val;
-        }
+  private static float[] runFcpeLocked(float[] audio16) throws Exception {
+    try (OnnxTensor inAudio = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(audio16), new long[]{1, audio16.length, 1})) {
+      Map<String, OnnxTensor> ins = new HashMap<>(1);
+      ins.put("audio", inAudio);
+      try (OrtSession.Result res = fcpeSession.run(ins)) {
+        OnnxTensor outT = (OnnxTensor) res.get(0);
+        FloatBuffer fb = outT.getFloatBuffer();
+        float[] f0 = new float[fb.remaining()];
+        fb.get(f0);
+        return f0;
       }
     } catch (Throwable t) {
-      throw new RuntimeException("[cb_dec_run] " + t.getMessage(), t);
+      throw new RuntimeException("[rvc_fcpe_run] " + t.getMessage(), t);
     }
-    return null;
   }
 
-  // ===== AUDIO INPUT CONDITIONING & CUBIC RESAMPLING =====
+  private static float[] runSynthLocked(float[] flatFeats50, int frames50, float[] f0Raw, float pitchRatio) throws Exception {
+    int frames100 = frames50 * 2;
+    int T = Math.min(frames100, f0Raw.length);
+    if (T < 12) return null;
+
+    // 2x nearest upsample (50 Hz -> 100 Hz)
+    float[] feats100 = new float[T * FEAT_DIM];
+    for (int t = 0; t < T; t++) {
+      int srcF = t >> 1;
+      System.arraycopy(flatFeats50, srcF * FEAT_DIM, feats100, t * FEAT_DIM, FEAT_DIM);
+    }
+
+    // Shift F0 smoothly + compute RVC mel-coarse quantization (1..255)
+    float[] pitchf = new float[T];
+    long[] pitch = new long[T];
+    double melSpan = F0_MEL_MAX - F0_MEL_MIN;
+    for (int t = 0; t < T; t++) {
+      float hz = f0Raw[t];
+      if (hz > 0.0f) {
+        float shifted = hz * pitchRatio;
+        if (shifted > 1050.0f) shifted = 1050.0f;
+        pitchf[t] = shifted;
+        double mel = 1127.0 * Math.log(1.0 + shifted / 700.0);
+        double q = (mel - F0_MEL_MIN) * 254.0 / melSpan + 1.0;
+        long qi = Math.round(q);
+        if (qi < 1L) qi = 1L;
+        else if (qi > 255L) qi = 255L;
+        pitch[t] = qi;
+      } else {
+        pitchf[t] = 0.0f;
+        pitch[t] = 1L;
+      }
+    }
+
+    try (OnnxTensor tFeats = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(feats100), new long[]{1, T, FEAT_DIM});
+         OnnxTensor tLen = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(new long[]{T}), new long[]{1});
+         OnnxTensor tPitch = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(pitch), new long[]{1, T});
+         OnnxTensor tPitchf = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(pitchf), new long[]{1, T});
+         OnnxTensor tSid = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(new long[]{0L}), new long[]{1})) {
+      Map<String, OnnxTensor> ins = new HashMap<>(6);
+      ins.put("feats", tFeats);
+      ins.put("p_len", tLen);
+      ins.put("pitch", tPitch);
+      ins.put("pitchf", tPitchf);
+      ins.put("sid", tSid);
+      try (OrtSession.Result res = synthSession.run(ins)) {
+        OnnxTensor outT = (OnnxTensor) res.get(0);
+        FloatBuffer fb = outT.getFloatBuffer();
+        float[] wav = new float[fb.remaining()];
+        fb.get(wav);
+        return wav;
+      }
+    } catch (Throwable t) {
+      throw new RuntimeException("[rvc_synth_run] " + t.getMessage(), t);
+    }
+  }
+
+  // ===== AUDIO CONDITIONING, SILENCE GATE & ANTI-ALIASED CUBIC RESAMPLING =====
 
   private static void prepareCleanInput(float[] x) {
     if (x == null || x.length == 0) return;
@@ -708,13 +707,72 @@ public class DrgRvcEngine {
       if (a > peak) peak = a;
     }
     float dc = (float) (mean / x.length);
-    // Gentle boost ONLY if recording is extremely quiet (e.g. whisper/far mic), never over-amplify noise
-    float gain = (peak > 0.005f && peak < 0.15f) ? Math.min(3.5f, 0.35f / peak) : 1.0f;
+    float gain = (peak > 0.005f && peak < 0.16f) ? Math.min(3.5f, 0.36f / peak) : 1.0f;
     for (int i = 0; i < x.length; i++) {
       float v = (x[i] - dc) * gain;
       if (v > 0.99f) v = 0.99f;
       else if (v < -0.99f) v = -0.99f;
       x[i] = v;
+    }
+  }
+
+  /**
+   * Smooth 10ms RMS silence gate on 16 kHz input: eliminates breath/room hiss during pauses
+   * so the neural vocoder never hallucinates breathing noise between words.
+   * Returns per-10ms-frame smoothed gate gain [0..1] for matching output pause attenuation.
+   */
+  private static float[] applyInputSilenceGate(float[] x) {
+    int hop = INPUT_SR / 100; // 160 samples = 10ms
+    int nFrames = (x.length + hop - 1) / hop;
+    float[] rms = new float[nFrames];
+    float maxRms = 0.01f;
+    for (int f = 0; f < nFrames; f++) {
+      int st = f * hop;
+      int en = Math.min(x.length, st + hop);
+      double sumSq = 0.0;
+      for (int i = st; i < en; i++) sumSq += x[i] * x[i];
+      float r = (float) Math.sqrt(sumSq / Math.max(1, en - st));
+      rms[f] = r;
+      if (r > maxRms) maxRms = r;
+    }
+    // Adaptive threshold based on recording loudness (never gates quiet speech)
+    float openThr = Math.max(0.012f, Math.min(0.025f, maxRms * 0.075f));
+    float closeThr = openThr * 0.45f;
+    float[] gate = new float[nFrames];
+    float env = 0.0f;
+    for (int f = 0; f < nFrames; f++) {
+      float r = rms[f];
+      float target;
+      if (r >= openThr) target = 1.0f;
+      else if (r <= closeThr) target = 0.02f;
+      else target = 0.02f + 0.98f * ((r - closeThr) / (openThr - closeThr));
+      // Fast attack (preserve consonant onsets like P/T/K/S), gentle release (natural word tails)
+      float coeff = (target > env) ? 0.65f : 0.22f;
+      env = env + coeff * (target - env);
+      gate[f] = env;
+    }
+    // Slight lookahead (1 frame = 10ms) so plosives are never clipped
+    for (int f = 0; f < nFrames; f++) {
+      float g = (f + 1 < nFrames) ? Math.max(gate[f], gate[f + 1]) : gate[f];
+      int st = f * hop;
+      int en = Math.min(x.length, st + hop);
+      for (int i = st; i < en; i++) x[i] *= g;
+    }
+    return gate;
+  }
+
+  private static void applySoftOutputGate(float[] wav, float[] frameEnv, int hopOut) {
+    if (wav == null || frameEnv == null || frameEnv.length == 0 || hopOut <= 0) return;
+    int nFrames = frameEnv.length;
+    for (int f = 0; f < nFrames; f++) {
+      float g = frameEnv[f];
+      if (f > 0 && frameEnv[f - 1] > g) g = Math.max(g, frameEnv[f - 1] * 0.85f);
+      if (f + 1 < nFrames && frameEnv[f + 1] > g) g = Math.max(g, frameEnv[f + 1]);
+      float outG = 0.06f + 0.94f * g;
+      int st = f * hopOut;
+      if (st >= wav.length) break;
+      int en = Math.min(wav.length, st + hopOut);
+      for (int i = st; i < en; i++) wav[i] *= outG;
     }
   }
 
@@ -738,16 +796,21 @@ public class DrgRvcEngine {
     float[] f = new float[in.length];
     for (int i = 0; i < in.length; i++) f[i] = in[i] / 32768.0f;
     if (sr == outSr) return f;
-    // Anti-aliasing 5-tap symmetric lowpass before downsampling (48k -> 24k)
+    // Anti-aliasing 7-tap lowpass before downsampling (48k -> 16k)
     if (sr > outSr) {
       float[] lp = new float[f.length];
       int n = f.length;
-      if (n >= 5) {
+      if (n >= 7) {
         lp[0] = f[0];
         lp[1] = 0.25f * f[0] + 0.5f * f[1] + 0.25f * f[2];
-        for (int i = 2; i < n - 2; i++) {
-          lp[i] = 0.0625f * f[i - 2] + 0.25f * f[i - 1] + 0.375f * f[i] + 0.25f * f[i + 1] + 0.0625f * f[i + 2];
+        lp[2] = 0.125f * f[0] + 0.25f * f[1] + 0.25f * f[2] + 0.25f * f[3] + 0.125f * f[4];
+        for (int i = 3; i < n - 3; i++) {
+          lp[i] = 0.03125f * (f[i - 3] + f[i + 3])
+              + 0.125f * (f[i - 2] + f[i + 2])
+              + 0.21875f * (f[i - 1] + f[i + 1])
+              + 0.25f * f[i];
         }
+        lp[n - 3] = 0.125f * f[n - 5] + 0.25f * f[n - 4] + 0.25f * f[n - 3] + 0.25f * f[n - 2] + 0.125f * f[n - 1];
         lp[n - 2] = 0.25f * f[n - 3] + 0.5f * f[n - 2] + 0.25f * f[n - 1];
         lp[n - 1] = f[n - 1];
         f = lp;
