@@ -8,11 +8,15 @@ import android.widget.Toast;
 import org.telegram.ui.ActionBar.AlertDialog;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
@@ -28,28 +32,33 @@ import ai.onnxruntime.OrtSession;
 /**
  * 100% Offline Studio 40-48 kHz RVC v2 ONNX engine for DrgGram.
  * - Zero cloud servers, zero quotas, zero internet required after one-time install.
- * - Uses language-agnostic ContentVec-768 (INT8) + FCPE neural F0 pitch tracker (weight-FP16)
- *   + dedicated studio-trained 40-48 kHz NSF-HiFiGAN voice models (weight-FP16).
- * - Automatically detects the speaker's median F0 and shifts cleanly to each target voice's
- *   natural pitch register (prevents chipmunk/masculine artifacts across all speakers).
- * - Preserves every Ukrainian, English, and multilingual phoneme (R, Ch, Sh, S, H, etc.).
- * - Single-synth session cache keeps RAM low (~250 MB) and automatically frees on idle.
- * - Automatically deletes all legacy voice model caches on install.
+ * - ContentVec-768 (INT8) + FCPE neural F0 pitch tracker (weight-FP16)
+ *   + FAISS .index kNN feature retrieval (rvc_knn.onnx, k=8 L2 weighted, protect=0.35)
+ *   + studio-trained 40-48 kHz NSF-HiFiGAN voice models (weight-FP16).
+ * - Bass-safe F0 stabilizer: octave-jump repair, 5-frame voiced median smoothing,
+ *   log2 pitch range compression, and smooth biological register clamping so even
+ *   deep bass male voices (70-95 Hz) convert cleanly without childish spikes,
+ *   masculine dips, or robotic buzz.
  */
 public class DrgRvcEngine {
   private static final String DIR_NAME = "drg_voice_rvc2_studio_v1";
-  private static final String READY_FILE = "ready_rvc2_studio_v1.ok";
+  private static final String READY_FILE = "ready_rvc2_studio_v2.ok";
+  private static final String ASSET_KNN = "drg_rvc_knn.onnx";
   private static final String BASE_URL =
       "https://github.com/andriyzhygalyuk-blip/DrgGram/releases/download/rvc-voices-v2/";
 
   private static final String CV_FILE = "contentvec_q8.onnx";
   private static final String FCPE_FILE = "fcpe_w16.onnx";
-  private static final String V01_FILE = "v01_soft_female_40k.onnx";
+  private static final String V01_FILE = "v01_soft_female_eva_40k.onnx";
+  private static final String V01_IDX  = "v01_soft_female.idx";
   private static final String V02_FILE = "v02_velvet_female_40k.onnx";
+  private static final String V02_IDX  = "v02_velvet_female.idx";
   private static final String V03_FILE = "v03_soft_male_40k.onnx";
   private static final String V04_FILE = "v04_deep_male_40k.onnx";
   private static final String V06_FILE = "v06_child_48k.onnx";
+  private static final String V06_IDX  = "v06_child.idx";
   private static final String V11_FILE = "v11_anime_48k.onnx";
+  private static final String V11_IDX  = "v11_anime.idx";
 
   private static final class ModelSpec {
     final String file;
@@ -65,44 +74,57 @@ public class DrgRvcEngine {
   }
 
   private static final ModelSpec[] ALL_MODELS = {
-      new ModelSpec(CV_FILE, 95_224_416L, 85_000_000L),
+      new ModelSpec(CV_FILE,  95_224_416L, 85_000_000L),
       new ModelSpec(FCPE_FILE, 22_002_915L, 18_000_000L),
-      new ModelSpec(V01_FILE, 55_658_330L, 48_000_000L),
+      new ModelSpec(V01_FILE, 55_658_307L, 48_000_000L),
+      new ModelSpec(V01_IDX,   3_932_172L,  3_500_000L),
       new ModelSpec(V02_FILE, 55_658_330L, 48_000_000L),
+      new ModelSpec(V02_IDX,   3_932_172L,  3_500_000L),
       new ModelSpec(V03_FILE, 55_658_330L, 48_000_000L),
       new ModelSpec(V04_FILE, 55_658_330L, 48_000_000L),
       new ModelSpec(V06_FILE, 58_017_626L, 50_000_000L),
+      new ModelSpec(V06_IDX,   3_932_172L,  3_500_000L),
       new ModelSpec(V11_FILE, 58_017_626L, 50_000_000L),
+      new ModelSpec(V11_IDX,   3_932_172L,  3_500_000L),
   };
 
   private static final class VoiceProfile {
     final String synthFile;
+    final String idxFile;
+    final float indexRate;
     final int outSr;
-    final float targetMedianHz;
-    final float maxPitchRatio;
-    VoiceProfile(String synthFile, int outSr, float targetMedianHz, float maxPitchRatio) {
+    final float targetHz;
+    final float minHz;
+    final float maxHz;
+    final float comp;
+    VoiceProfile(String synthFile, String idxFile, float indexRate, int outSr,
+                 float targetHz, float minHz, float maxHz, float comp) {
       this.synthFile = synthFile;
+      this.idxFile = idxFile;
+      this.indexRate = indexRate;
       this.outSr = outSr;
-      this.targetMedianHz = targetMedianHz;
-      this.maxPitchRatio = maxPitchRatio;
+      this.targetHz = targetHz;
+      this.minHz = minHz;
+      this.maxHz = maxHz;
+      this.comp = comp;
     }
   }
 
   private static VoiceProfile profileForMode(int mode) {
     switch (mode) {
-      case 1:  return new VoiceProfile(V01_FILE, 40000, 208.0f, 2.55f); // Soft Female
-      case 2:  return new VoiceProfile(V02_FILE, 40000, 175.0f, 2.40f); // Velvet Female
-      case 3:  return new VoiceProfile(V03_FILE, 40000, 128.0f, 2.00f); // Soft Male
-      case 4:  return new VoiceProfile(V04_FILE, 40000,  92.0f, 1.60f); // Deep Male
-      case 5:  return new VoiceProfile(V03_FILE, 40000, 118.0f, 1.90f); // Robotic (+ vocoder FX)
-      case 6:  return new VoiceProfile(V06_FILE, 48000, 265.0f, 2.85f); // Child
-      case 7:  return new VoiceProfile(V04_FILE, 40000, 110.0f, 1.75f); // Studio Radio (+ FM FX)
-      case 8:  return new VoiceProfile(V06_FILE, 48000, 315.0f, 3.15f); // Mickey Mouse (+ cartoon EQ)
-      case 9:  return new VoiceProfile(V04_FILE, 40000,  72.0f, 1.40f); // Demon (+ growl/cavern FX)
-      case 10: return new VoiceProfile(V04_FILE, 40000, 116.0f, 1.80f); // Walkie-Talkie (+ radio FX)
-      case 11: return new VoiceProfile(V11_FILE, 48000, 255.0f, 2.85f); // Anime
-      case 12: return new VoiceProfile(V04_FILE, 40000,  98.0f, 1.65f); // Armor Pierced (+ tank FX)
-      default: return new VoiceProfile(V01_FILE, 40000, 208.0f, 2.55f);
+      case 1:  return new VoiceProfile(V01_FILE, V01_IDX, 0.72f, 40000, 212f, 174f, 256f, 0.72f); // Soft Female
+      case 2:  return new VoiceProfile(V02_FILE, V02_IDX, 0.68f, 40000, 184f, 154f, 228f, 0.72f); // Velvet Female
+      case 3:  return new VoiceProfile(V03_FILE, null,    0.00f, 40000, 126f,  92f, 172f, 0.82f); // Soft Male
+      case 4:  return new VoiceProfile(V04_FILE, null,    0.00f, 40000,  92f,  68f, 130f, 0.80f); // Deep Male
+      case 5:  return new VoiceProfile(V03_FILE, null,    0.00f, 40000, 118f,  90f, 155f, 0.65f); // Robotic (+ vocoder FX)
+      case 6:  return new VoiceProfile(V06_FILE, V06_IDX, 0.65f, 48000, 265f, 215f, 335f, 0.76f); // Child
+      case 7:  return new VoiceProfile(V04_FILE, null,    0.00f, 40000, 110f,  82f, 150f, 0.80f); // Studio Radio (+ FM FX)
+      case 8:  return new VoiceProfile(V06_FILE, V06_IDX, 0.55f, 48000, 315f, 255f, 395f, 0.80f); // Mickey Mouse (+ cartoon EQ)
+      case 9:  return new VoiceProfile(V04_FILE, null,    0.00f, 40000,  72f,  55f, 102f, 0.75f); // Demon (+ growl/cavern FX)
+      case 10: return new VoiceProfile(V04_FILE, null,    0.00f, 40000, 116f,  86f, 156f, 0.80f); // Walkie-Talkie (+ radio FX)
+      case 11: return new VoiceProfile(V11_FILE, V11_IDX, 0.65f, 48000, 252f, 205f, 320f, 0.76f); // Anime
+      case 12: return new VoiceProfile(V04_FILE, null,    0.00f, 40000,  98f,  74f, 136f, 0.80f); // Armor Pierced (+ tank FX)
+      default: return new VoiceProfile(V01_FILE, V01_IDX, 0.72f, 40000, 212f, 174f, 256f, 0.72f);
     }
   }
 
@@ -111,18 +133,25 @@ public class DrgRvcEngine {
   private static final int MAX_SINGLE_SAMPLES = INPUT_SR * 8;    // 8.0s single pass
   private static final int OVERLAP_SAMPLES = (INPUT_SR * 3) / 10; // 300ms cosine overlap-add
   private static final int FEAT_DIM = 768;
+  private static final float VOICELESS_PROTECT = 0.35f;
 
   private static final double F0_MIN = 50.0;
   private static final double F0_MAX = 1100.0;
   private static final double F0_MEL_MIN = 1127.0 * Math.log(1.0 + F0_MIN / 700.0);
   private static final double F0_MEL_MAX = 1127.0 * Math.log(1.0 + F0_MAX / 700.0);
+  private static final double INV_LN2 = 1.0 / Math.log(2.0);
 
   private static final Object ORT_LOCK = new Object();
   private static OrtEnvironment ortEnv = null;
   private static OrtSession cvSession = null;
   private static OrtSession fcpeSession = null;
+  private static OrtSession knnSession = null;
   private static OrtSession synthSession = null;
   private static String loadedSynthFile = null;
+  private static String loadedIdxFile = null;
+  private static float[] loadedIdxBank = null;
+  private static float[] loadedIdxNorm2 = null;
+  private static int loadedIdxCount = 0;
   private static long lastOrtUseMs = 0L;
   private static volatile boolean downloading = false;
 
@@ -201,9 +230,19 @@ public class DrgRvcEngine {
     if (downloading) return;
     downloading = true;
 
-    long totalEst = 0L;
-    for (ModelSpec ms : ALL_MODELS) totalEst += ms.approxBytes;
-    final long totalFinalEst = totalEst;
+    Context app0 = ApplicationLoader.applicationContext != null ? ApplicationLoader.applicationContext : ctx;
+    File dir0 = modelDir(app0);
+    long remainingEst = 0L;
+    for (ModelSpec ms : ALL_MODELS) {
+      File dst0 = new File(dir0, ms.file);
+      if (!dst0.exists() || dst0.length() < ms.minBytes) {
+        remainingEst += ms.approxBytes;
+      }
+    }
+    if (remainingEst <= 0L) {
+      for (ModelSpec ms : ALL_MODELS) remainingEst += ms.approxBytes;
+    }
+    final long totalFinalEst = remainingEst;
     final boolean[] cancelled = {false};
 
     DrgVoiceProgress.show(
@@ -228,19 +267,26 @@ public class DrgRvcEngine {
 
         File dir = modelDir(app);
         if (!dir.exists()) dir.mkdirs();
+        // Clean superseded v01 model if upgrading from v1 pack
+        try {
+          File oldV01 = new File(dir, "v01_soft_female_40k.onnx");
+          if (oldV01.exists()) oldV01.delete();
+        } catch (Throwable ignored) {}
+
+        List<ModelSpec> toFetch = new ArrayList<>();
+        for (ModelSpec ms : ALL_MODELS) {
+          File dst = new File(dir, ms.file);
+          if (!dst.exists() || dst.length() < ms.minBytes) {
+            toFetch.add(ms);
+          }
+        }
 
         long doneBefore = 0L;
-        for (int i = 0; i < ALL_MODELS.length; i++) {
+        for (int i = 0; i < toFetch.size(); i++) {
           if (cancelled[0]) break;
-          ModelSpec ms = ALL_MODELS[i];
+          ModelSpec ms = toFetch.get(i);
           File dst = new File(dir, ms.file);
-          if (dst.exists() && dst.length() >= ms.minBytes) {
-            doneBefore += dst.length();
-            int pct = (int) Math.min(99L, (doneBefore * 100L) / Math.max(1L, totalFinalEst));
-            DrgVoiceProgress.update(pct, String.format("%d/%d • %.0f / %.0f MB", i + 1, ALL_MODELS.length, doneBefore / 1048576f, totalFinalEst / 1048576f));
-            continue;
-          }
-          boolean oneOk = downloadOne(ms, dst, doneBefore, totalFinalEst, i + 1, ALL_MODELS.length, cancelled);
+          boolean oneOk = downloadOne(ms, dst, doneBefore, totalFinalEst, i + 1, toFetch.size(), cancelled);
           if (!oneOk) {
             throw new RuntimeException("Failed downloading " + ms.file);
           }
@@ -249,7 +295,7 @@ public class DrgRvcEngine {
 
         if (!cancelled[0]) {
           try (FileOutputStream fos = new FileOutputStream(new File(dir, READY_FILE))) {
-            fos.write("rvc2_studio_w16_ok".getBytes("UTF-8"));
+            fos.write("rvc2_studio_idx_v2_ok".getBytes("UTF-8"));
           }
           ok = isInstalled(app);
         }
@@ -341,7 +387,7 @@ public class DrgRvcEngine {
     }
   }
 
-  // ===== ORT SESSION MANAGEMENT (LOW-RAM SINGLE-SYNTH CACHE) =====
+  // ===== ORT SESSION MANAGEMENT (LOW-RAM SINGLE-SYNTH + SINGLE-INDEX CACHE) =====
 
   private static OrtSession.SessionOptions buildSessionOptions() throws Exception {
     OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
@@ -361,6 +407,13 @@ public class DrgRvcEngine {
     }
   }
 
+  private static void clearIndexBankLocked() {
+    loadedIdxFile = null;
+    loadedIdxBank = null;
+    loadedIdxNorm2 = null;
+    loadedIdxCount = 0;
+  }
+
   private static void closeAllSessionsLocked() {
     if (cvSession != null) {
       try { cvSession.close(); } catch (Throwable ignored) {}
@@ -370,7 +423,12 @@ public class DrgRvcEngine {
       try { fcpeSession.close(); } catch (Throwable ignored) {}
       fcpeSession = null;
     }
+    if (knnSession != null) {
+      try { knnSession.close(); } catch (Throwable ignored) {}
+      knnSession = null;
+    }
     closeSynthLocked();
+    clearIndexBankLocked();
   }
 
   private static void ensureEnvLocked() {
@@ -398,6 +456,91 @@ public class DrgRvcEngine {
       }
     }
     touchIdleTimerLocked();
+  }
+
+  private static void ensureKnnSessionLocked() throws Exception {
+    ensureEnvLocked();
+    if (knnSession != null) return;
+    Context app = ApplicationLoader.applicationContext;
+    byte[] bytes;
+    try (InputStream is = app.getAssets().open(ASSET_KNN);
+         ByteArrayOutputStream bos = new ByteArrayOutputStream(4096)) {
+      byte[] buf = new byte[4096];
+      int n;
+      while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+      bytes = bos.toByteArray();
+    } catch (Throwable t) {
+      throw new RuntimeException("[rvc_knn_asset] " + t.getMessage(), t);
+    }
+    try (OrtSession.SessionOptions opts = buildSessionOptions()) {
+      knnSession = ortEnv.createSession(bytes, opts);
+    } catch (Throwable t) {
+      throw new RuntimeException("[rvc_knn_load] " + t.getMessage(), t);
+    }
+  }
+
+  private static float halfToFloat(int hbits) {
+    int mant = hbits & 0x03ff;
+    int exp = hbits & 0x7c00;
+    if (exp == 0x7c00) {
+      exp = 0x3fc00;
+    } else if (exp != 0) {
+      exp += 0x1c000;
+      if (mant == 0 && exp > 0x1c400) {
+        return Float.intBitsToFloat(((hbits & 0x8000) << 16) | (exp << 13));
+      }
+    } else if (mant != 0) {
+      exp = 0x1c400;
+      do {
+        mant <<= 1;
+        exp -= 0x400;
+      } while ((mant & 0x400) == 0);
+      mant &= 0x3ff;
+    }
+    return Float.intBitsToFloat(((hbits & 0x8000) << 16) | ((exp | mant) << 13));
+  }
+
+  private static void ensureIndexBankLocked(String idxFile) throws Exception {
+    if (idxFile == null) {
+      return;
+    }
+    if (idxFile.equals(loadedIdxFile) && loadedIdxBank != null && loadedIdxCount > 0) {
+      return;
+    }
+    clearIndexBankLocked();
+    Context app = ApplicationLoader.applicationContext;
+    File f = new File(modelDir(app), idxFile);
+    if (!f.exists() || f.length() < 1024) return;
+    byte[] raw = new byte[(int) f.length()];
+    try (FileInputStream fis = new FileInputStream(f)) {
+      int off = 0, n;
+      while (off < raw.length && (n = fis.read(raw, off, raw.length - off)) > 0) off += n;
+    }
+    ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+    if (raw.length < 16 || bb.get() != 'D' || bb.get() != 'R' || bb.get() != 'I' || bb.get() != 'X') {
+      throw new RuntimeException("[rvc_idx] invalid magic in " + idxFile);
+    }
+    int nVecs = bb.getInt();
+    int dim = bb.getInt();
+    if (dim != FEAT_DIM || nVecs <= 0 || raw.length < 12 + nVecs * dim * 2) {
+      throw new RuntimeException("[rvc_idx] bad shape " + nVecs + "x" + dim);
+    }
+    float[] bank = new float[nVecs * dim];
+    float[] norm2 = new float[nVecs];
+    for (int i = 0; i < nVecs; i++) {
+      float sumSq = 0.0f;
+      int base = i * dim;
+      for (int d = 0; d < dim; d++) {
+        float v = halfToFloat(bb.getShort() & 0xFFFF);
+        bank[base + d] = v;
+        sumSq += v * v;
+      }
+      norm2[i] = sumSq;
+    }
+    loadedIdxBank = bank;
+    loadedIdxNorm2 = norm2;
+    loadedIdxCount = nVecs;
+    loadedIdxFile = idxFile;
   }
 
   private static void ensureSynthLocked(String synthFile) throws Exception {
@@ -446,8 +589,9 @@ public class DrgRvcEngine {
       audio16 = Arrays.copyOf(audio16, 4000);
     }
 
+    // Clean 75 Hz HPF removes phone-mic bass rumble without chopping quiet consonants
+    applyHpf75Hz(audio16);
     prepareCleanInput(audio16);
-    float[] frameEnv = applyInputSilenceGate(audio16);
 
     VoiceProfile prof = profileForMode(mode);
     float totalSec = audio16.length / (float) INPUT_SR;
@@ -478,7 +622,7 @@ public class DrgRvcEngine {
       ensureBaseSessionsLocked();
       if (cancelFlag != null && cancelFlag.get()) return null;
 
-      // Stage 1: Run ContentVec-768 + FCPE neural F0 across all chunks to compute global median pitch
+      // Stage 1: ContentVec-768 + FCPE across all chunks to measure true global speaker median F0
       List<float[]> chunkFeats = new ArrayList<>(totalChunks);
       List<Integer> chunkT50 = new ArrayList<>(totalChunks);
       List<float[]> chunkF0 = new ArrayList<>(totalChunks);
@@ -504,35 +648,37 @@ public class DrgRvcEngine {
         chunkT50.add(fr.frames);
         chunkF0.add(f0);
         for (float hz : f0) {
-          if (hz > 45.0f && hz < 600.0f) allVoicedF0.add(hz);
+          if (hz > 42.0f && hz < 550.0f) allVoicedF0.add(hz);
         }
       }
 
-      // Compute speaker's true global median F0 so pitch ratio is rock-solid & natural
-      float medF0 = 120.0f;
+      // Compute speaker's true global median F0 (works from 65 Hz deep bass to 260 Hz soprano!)
+      float globalMedF0 = 105.0f;
       if (allVoicedF0.size() >= 6) {
         float[] vals = new float[allVoicedF0.size()];
         for (int i = 0; i < vals.length; i++) vals[i] = allVoicedF0.get(i);
         Arrays.sort(vals);
-        medF0 = vals[vals.length / 2];
+        globalMedF0 = vals[vals.length / 2];
       }
-      float pitchRatio = prof.targetMedianHz / Math.max(60.0f, medF0);
-      if (pitchRatio < 0.32f) pitchRatio = 0.32f;
-      if (pitchRatio > prof.maxPitchRatio) pitchRatio = prof.maxPitchRatio;
 
-      // Stage 2: Load target voice studio NSF-HiFiGAN session (40 kHz or 48 kHz)
+      // Stage 2: Load FAISS .idx bank (if voice has one) + studio 40-48 kHz NSF-HiFiGAN synth
       DrgVoiceProgress.update(38, 46, DrgLang.get("vai_stage_prep"));
+      boolean useIndex = (prof.idxFile != null && prof.indexRate > 0.01f);
+      if (useIndex) {
+        ensureKnnSessionLocked();
+        ensureIndexBankLocked(prof.idxFile);
+        useIndex = (loadedIdxBank != null && loadedIdxCount > 0);
+      }
       ensureSynthLocked(prof.synthFile);
       if (cancelFlag != null && cancelFlag.get()) return null;
 
-      int hopOut = prof.outSr / 100; // 400 @ 40kHz, 480 @ 48kHz
       if (totalChunks == 1) {
         String timeSub = String.format("%.1f / %.1f s", totalSec, totalSec);
         DrgVoiceProgress.update(46, 89, timeSub);
-        float[] wav = runSynthLocked(chunkFeats.get(0), chunkT50.get(0), chunkF0.get(0), pitchRatio);
+        float[] ret50 = useIndex ? runIndexRetrievalLocked(chunkFeats.get(0), chunkT50.get(0)) : null;
+        float[] wav = runSynthLocked(chunkFeats.get(0), ret50, chunkT50.get(0), chunkF0.get(0), globalMedF0, prof);
         if (cancelFlag != null && cancelFlag.get()) return null;
         if (wav == null || wav.length < 1000) return null;
-        applySoftOutputGate(wav, frameEnv, hopOut);
         DrgVoiceProgress.update(90, 92, timeSub);
         finalOut = wav;
       } else {
@@ -554,7 +700,8 @@ public class DrgRvcEngine {
           String timeSub = String.format("%.1f / %.1f s", Math.min(totalSec, sp[1] / (float) INPUT_SR), totalSec);
           DrgVoiceProgress.update(cStart, Math.max(cStart + 2, cEnd - 1), timeSub);
 
-          float[] wav = runSynthLocked(chunkFeats.get(i), chunkT50.get(i), chunkF0.get(i), pitchRatio);
+          float[] ret50 = useIndex ? runIndexRetrievalLocked(chunkFeats.get(i), chunkT50.get(i)) : null;
+          float[] wav = runSynthLocked(chunkFeats.get(i), ret50, chunkT50.get(i), chunkF0.get(i), globalMedF0, prof);
           if (cancelFlag != null && cancelFlag.get()) return null;
           if (wav == null || wav.length == 0) continue;
 
@@ -582,7 +729,6 @@ public class DrgRvcEngine {
         for (int i = 0; i < outLen; i++) {
           finalOut[i] = weightAccum[i] > 1e-4f ? (outAccum[i] / weightAccum[i]) : outAccum[i];
         }
-        applySoftOutputGate(finalOut, frameEnv, hopOut);
       }
       touchIdleTimerLocked();
     }
@@ -638,36 +784,126 @@ public class DrgRvcEngine {
     }
   }
 
-  private static float[] runSynthLocked(float[] flatFeats50, int frames50, float[] f0Raw, float pitchRatio) throws Exception {
+  private static float[] runIndexRetrievalLocked(float[] flatFeats50, int frames50) throws Exception {
+    if (knnSession == null || loadedIdxBank == null || loadedIdxCount <= 0) return null;
+    try (OnnxTensor tQuery = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(flatFeats50), new long[]{frames50, FEAT_DIM});
+         OnnxTensor tBank = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(loadedIdxBank), new long[]{loadedIdxCount, FEAT_DIM});
+         OnnxTensor tNorm = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(loadedIdxNorm2), new long[]{1, loadedIdxCount})) {
+      Map<String, OnnxTensor> ins = new HashMap<>(4);
+      ins.put("query", tQuery);
+      ins.put("bank", tBank);
+      ins.put("bank_norm2", tNorm);
+      try (OrtSession.Result res = knnSession.run(ins)) {
+        OnnxTensor outT = (OnnxTensor) res.get(0);
+        FloatBuffer fb = outT.getFloatBuffer();
+        float[] ret = new float[frames50 * FEAT_DIM];
+        fb.get(ret, 0, Math.min(ret.length, fb.remaining()));
+        return ret;
+      }
+    } catch (Throwable t) {
+      FileLog.e("DrgRvcEngine: knn index retrieval fallback", t);
+      return null;
+    }
+  }
+
+  /**
+   * Bass-safe F0 converter:
+   * 1. Repairs octave-up (>1.62x med) and octave-down (<0.58x med) glitches common on deep bass mics.
+   * 2. 5-frame median smoothing on voiced frames eliminates 1-2 frame robotic pitch spikes.
+   * 3. Shifts in log2 (semitone) space with gentle range compression (prof.comp) and smooth
+   *    tanh biological clamping into [prof.minHz .. prof.maxHz].
+   */
+  private static float[] stabilizeBassF0(float[] f0Raw, int T, float globalMedF0, VoiceProfile prof) {
+    float[] f = new float[T];
+    float med = Math.max(50.0f, globalMedF0);
+    // 1. Octave repair
+    for (int i = 0; i < T; i++) {
+      float v = f0Raw[i];
+      if (v > 40.0f) {
+        while (v > med * 1.62f && v * 0.5f >= 45.0f) v *= 0.5f;
+        while (v < med * 0.58f && v * 2.0f <= 500.0f) v *= 2.0f;
+        f[i] = v;
+      }
+    }
+    // 2. 5-frame voiced median smoothing
+    float[] sm = new float[T];
+    float[] win = new float[5];
+    for (int i = 0; i < T; i++) {
+      if (f[i] > 40.0f) {
+        int cnt = 0;
+        int lo = Math.max(0, i - 2);
+        int hi = Math.min(T - 1, i + 2);
+        for (int j = lo; j <= hi; j++) {
+          if (f[j] > 40.0f) win[cnt++] = f[j];
+        }
+        if (cnt >= 3) {
+          Arrays.sort(win, 0, cnt);
+          sm[i] = win[cnt >> 1];
+        } else {
+          sm[i] = f[i];
+        }
+      }
+    }
+    // 3. Log2 shift + compression + smooth tanh biological register clamp
+    double logMed = Math.log(med) * INV_LN2;
+    double logTgt = Math.log(prof.targetHz) * INV_LN2;
+    double logMin = Math.log(prof.minHz) * INV_LN2;
+    double logMax = Math.log(prof.maxHz) * INV_LN2;
+    double halfSpan = Math.max(0.05, 0.5 * (logMax - logMin));
+    double midLog = 0.5 * (logMax + logMin);
+
+    float[] out = new float[T];
+    for (int i = 0; i < T; i++) {
+      float v = sm[i];
+      if (v > 40.0f) {
+        double delta = (Math.log(v) * INV_LN2 - logMed) * prof.comp;
+        double rawLog = logTgt + delta;
+        double rel = (rawLog - midLog) / halfSpan;
+        double clampedLog = midLog + halfSpan * Math.tanh(rel);
+        out[i] = (float) Math.pow(2.0, clampedLog);
+      }
+    }
+    return out;
+  }
+
+  private static float[] runSynthLocked(
+      float[] flatFeats50, float[] retFeats50, int frames50,
+      float[] f0Raw, float globalMedF0, VoiceProfile prof) throws Exception {
     int frames100 = frames50 * 2;
     int T = Math.min(frames100, f0Raw.length);
     if (T < 12) return null;
 
-    // 2x nearest upsample (50 Hz -> 100 Hz)
+    // 2x nearest upsample (50 Hz -> 100 Hz) + FAISS .index blending with voiceless consonant protection
     float[] feats100 = new float[T * FEAT_DIM];
+    boolean hasRet = (retFeats50 != null && retFeats50.length >= frames50 * FEAT_DIM && prof.indexRate > 0.01f);
     for (int t = 0; t < T; t++) {
-      int srcF = t >> 1;
-      System.arraycopy(flatFeats50, srcF * FEAT_DIM, feats100, t * FEAT_DIM, FEAT_DIM);
+      int srcOff = (t >> 1) * FEAT_DIM;
+      int dstOff = t * FEAT_DIM;
+      if (hasRet) {
+        float effRate = (f0Raw[t] > 40.0f) ? prof.indexRate : (prof.indexRate * VOICELESS_PROTECT);
+        float keep = 1.0f - effRate;
+        for (int d = 0; d < FEAT_DIM; d++) {
+          feats100[dstOff + d] = keep * flatFeats50[srcOff + d] + effRate * retFeats50[srcOff + d];
+        }
+      } else {
+        System.arraycopy(flatFeats50, srcOff, feats100, dstOff, FEAT_DIM);
+      }
     }
 
-    // Shift F0 smoothly + compute RVC mel-coarse quantization (1..255)
-    float[] pitchf = new float[T];
+    // Bass-safe stabilized F0 + exact RVC mel-coarse quantization (1..255)
+    float[] pitchf = stabilizeBassF0(f0Raw, T, globalMedF0, prof);
     long[] pitch = new long[T];
     double melSpan = F0_MEL_MAX - F0_MEL_MIN;
     for (int t = 0; t < T; t++) {
-      float hz = f0Raw[t];
+      float hz = pitchf[t];
       if (hz > 0.0f) {
-        float shifted = hz * pitchRatio;
-        if (shifted > 1050.0f) shifted = 1050.0f;
-        pitchf[t] = shifted;
-        double mel = 1127.0 * Math.log(1.0 + shifted / 700.0);
+        double mel = 1127.0 * Math.log(1.0 + hz / 700.0);
         double q = (mel - F0_MEL_MIN) * 254.0 / melSpan + 1.0;
         long qi = Math.round(q);
         if (qi < 1L) qi = 1L;
         else if (qi > 255L) qi = 255L;
         pitch[t] = qi;
       } else {
-        pitchf[t] = 0.0f;
         pitch[t] = 1L;
       }
     }
@@ -695,7 +931,28 @@ public class DrgRvcEngine {
     }
   }
 
-  // ===== AUDIO CONDITIONING, SILENCE GATE & ANTI-ALIASED CUBIC RESAMPLING =====
+  // ===== AUDIO CONDITIONING (75 Hz HPF + ANTI-ALIASED CUBIC RESAMPLING) =====
+
+  private static void applyHpf75Hz(float[] x) {
+    if (x == null || x.length == 0) return;
+    double w0 = 2.0 * Math.PI * 75.0 / INPUT_SR;
+    double cs = Math.cos(w0);
+    double al = Math.sin(w0) / (2.0 * 0.70710678);
+    double a0 = 1.0 + al;
+    double b0 = ((1.0 + cs) * 0.5) / a0;
+    double b1 = (-(1.0 + cs)) / a0;
+    double b2 = b0;
+    double a1 = (-2.0 * cs) / a0;
+    double a2 = (1.0 - al) / a0;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (int i = 0; i < x.length; i++) {
+      double xi = x[i];
+      double yi = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = xi;
+      y2 = y1; y1 = yi;
+      x[i] = (float) yi;
+    }
+  }
 
   private static void prepareCleanInput(float[] x) {
     if (x == null || x.length == 0) return;
@@ -707,72 +964,12 @@ public class DrgRvcEngine {
       if (a > peak) peak = a;
     }
     float dc = (float) (mean / x.length);
-    float gain = (peak > 0.005f && peak < 0.16f) ? Math.min(3.5f, 0.36f / peak) : 1.0f;
+    float gain = (peak > 0.005f && peak < 0.22f) ? Math.min(3.2f, 0.42f / peak) : 1.0f;
     for (int i = 0; i < x.length; i++) {
       float v = (x[i] - dc) * gain;
       if (v > 0.99f) v = 0.99f;
       else if (v < -0.99f) v = -0.99f;
       x[i] = v;
-    }
-  }
-
-  /**
-   * Smooth 10ms RMS silence gate on 16 kHz input: eliminates breath/room hiss during pauses
-   * so the neural vocoder never hallucinates breathing noise between words.
-   * Returns per-10ms-frame smoothed gate gain [0..1] for matching output pause attenuation.
-   */
-  private static float[] applyInputSilenceGate(float[] x) {
-    int hop = INPUT_SR / 100; // 160 samples = 10ms
-    int nFrames = (x.length + hop - 1) / hop;
-    float[] rms = new float[nFrames];
-    float maxRms = 0.01f;
-    for (int f = 0; f < nFrames; f++) {
-      int st = f * hop;
-      int en = Math.min(x.length, st + hop);
-      double sumSq = 0.0;
-      for (int i = st; i < en; i++) sumSq += x[i] * x[i];
-      float r = (float) Math.sqrt(sumSq / Math.max(1, en - st));
-      rms[f] = r;
-      if (r > maxRms) maxRms = r;
-    }
-    // Adaptive threshold based on recording loudness (never gates quiet speech)
-    float openThr = Math.max(0.012f, Math.min(0.025f, maxRms * 0.075f));
-    float closeThr = openThr * 0.45f;
-    float[] gate = new float[nFrames];
-    float env = 0.0f;
-    for (int f = 0; f < nFrames; f++) {
-      float r = rms[f];
-      float target;
-      if (r >= openThr) target = 1.0f;
-      else if (r <= closeThr) target = 0.02f;
-      else target = 0.02f + 0.98f * ((r - closeThr) / (openThr - closeThr));
-      // Fast attack (preserve consonant onsets like P/T/K/S), gentle release (natural word tails)
-      float coeff = (target > env) ? 0.65f : 0.22f;
-      env = env + coeff * (target - env);
-      gate[f] = env;
-    }
-    // Slight lookahead (1 frame = 10ms) so plosives are never clipped
-    for (int f = 0; f < nFrames; f++) {
-      float g = (f + 1 < nFrames) ? Math.max(gate[f], gate[f + 1]) : gate[f];
-      int st = f * hop;
-      int en = Math.min(x.length, st + hop);
-      for (int i = st; i < en; i++) x[i] *= g;
-    }
-    return gate;
-  }
-
-  private static void applySoftOutputGate(float[] wav, float[] frameEnv, int hopOut) {
-    if (wav == null || frameEnv == null || frameEnv.length == 0 || hopOut <= 0) return;
-    int nFrames = frameEnv.length;
-    for (int f = 0; f < nFrames; f++) {
-      float g = frameEnv[f];
-      if (f > 0 && frameEnv[f - 1] > g) g = Math.max(g, frameEnv[f - 1] * 0.85f);
-      if (f + 1 < nFrames && frameEnv[f + 1] > g) g = Math.max(g, frameEnv[f + 1]);
-      float outG = 0.06f + 0.94f * g;
-      int st = f * hopOut;
-      if (st >= wav.length) break;
-      int en = Math.min(wav.length, st + hopOut);
-      for (int i = st; i < en; i++) wav[i] *= outG;
     }
   }
 
