@@ -275,8 +275,8 @@ public class DrgVoiceAI {
   // Pre-pitch applied BEFORE AI tone conversion (so OpenVoice V2 completely erases any pitch-shift artifacts!)
   private static float prePitchForMode(int mode) {
     switch (mode) {
-      case 1:  return 1.08f; // Soft Female (custom ref 1: gentle natural lift -> AI exact speaker match)
-      case 2:  return 1.00f; // Velvet Female (custom ref 2 speecsindemand: pure -> AI exact speaker match)
+      case 1:  return 1.00f; // Soft Female: ZERO WSOLA (preserves "sh/shch/ch" & kills chipmunk!)
+      case 2:  return 1.00f; // Velvet Female: ZERO WSOLA (pure OpenVoice V2 match!)
       case 6:  return 1.24f; // Child: light lift before AI
       case 8:  return 1.48f; // Mickey Mouse: cartoon lift before AI
       case 11: return 1.18f; // Anime: light lift before AI
@@ -1072,7 +1072,8 @@ public class DrgVoiceAI {
 
       float preP = prePitchForMode(mode);
       float[] aiInput = (Math.abs(preP - 1.0f) > 0.02f) ? pitchShiftCubicWsola(audio22, preP, MODEL_SR) : audio22;
-      float tau = (mode == 1 || mode == 2) ? 0.30f : 0.25f;
+      // Higher tau (0.42-0.45) pulls the voice closer & more feminine to the user's reference speaker
+      float tau = (mode == 1) ? 0.42f : ((mode == 2) ? 0.45f : 0.28f);
 
       float[] converted;
       synchronized (ORT_LOCK) {
@@ -1511,14 +1512,16 @@ public class DrgVoiceAI {
   // Distinct character-specific studio EQ, dynamics, and FX for all 12 voices
   private static void applyRolePostPolish(float[] y, int sr, int mode) {
     SimpleBq b1 = new SimpleBq(), b2 = new SimpleBq(), b3 = new SimpleBq(), b4 = new SimpleBq();
-    if (mode == 1) { // Soft Female (custom user ref 1 - light clean polish)
-      b1.setHPF(sr, 95, 0.70); b1.apply(y);
-      b2.setPeak(sr, 260, 0.95, 1.4); b2.apply(y);
-      b3.setHighShelf(sr, 6500, 1.2); b3.apply(y);
-    } else if (mode == 2) { // Velvet Female (custom user ref 2 speecsindemand - warm light polish)
+    if (mode == 1) { // Soft Female (custom ref 1 - clear sh/shch, warm body, NO chipmunk)
       b1.setHPF(sr, 85, 0.70); b1.apply(y);
-      b2.setPeak(sr, 230, 0.92, 1.8); b2.apply(y);
-      b3.setHighShelf(sr, 6200, 1.0); b3.apply(y);
+      b2.setPeak(sr, 265, 0.90, 2.2); b2.apply(y);
+      b3.setPeak(sr, 2600, 1.05, 2.0); b3.apply(y);
+      b4.setHighShelf(sr, 6000, 1.6); b4.apply(y);
+    } else if (mode == 2) { // Velvet Female (custom ref 2 speecsindemand - fuller velvet, clear consonants)
+      b1.setHPF(sr, 80, 0.70); b1.apply(y);
+      b2.setPeak(sr, 235, 0.88, 2.6); b2.apply(y);
+      b3.setPeak(sr, 2500, 1.05, 2.2); b3.apply(y);
+      b4.setHighShelf(sr, 5800, 1.4); b4.apply(y);
     } else if (mode == 3) { // Soft Male (warm natural male)
       b1.setHPF(sr, 75, 0.72); b1.apply(y);
       b2.setPeak(sr, 165, 1.0, 3.2); b2.apply(y);
@@ -1609,15 +1612,23 @@ public class DrgVoiceAI {
   }
 
   private static void normalizeSoftLimit(float[] y) {
-    float peak = 0.001f;
+    if (y == null || y.length == 0) return;
+    // RMS-based leveling + gentle tanh soft-clipping so quiet words and consonants are loud & clear!
+    double sumSq = 0.0;
+    int active = 0;
     for (float v : y) {
       float a = Math.abs(v);
-      if (a > peak) peak = a;
+      if (a > 0.015f) {
+        sumSq += v * v;
+        active++;
+      }
     }
-    float gain = Math.min(2.8f, 0.88f / peak);
+    float rms = (active > 32) ? (float) Math.sqrt(sumSq / active) : 0.05f;
+    float targetRms = 0.22f;
+    float gain = Math.max(0.6f, Math.min(4.2f, targetRms / Math.max(0.01f, rms)));
     for (int i = 0; i < y.length; i++) {
       float s = y[i] * gain;
-      y[i] = s / (1.0f + Math.abs(s) * 0.12f);
+      y[i] = (float) Math.tanh(s * 0.92f) * 0.95f;
     }
   }
 }
