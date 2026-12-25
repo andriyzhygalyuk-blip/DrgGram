@@ -310,23 +310,11 @@ public class DrgVoiceAI {
   }
 
   public static boolean isInstalled() {
-    Context app = ApplicationLoader.applicationContext;
-    return app != null && isInstalled(app);
+    return DrgRvcEngine.isInstalled();
   }
 
   public static boolean isInstalled(Context ctx) {
-    if (ctx == null) return false;
-    try {
-      File dir = modelDir(ctx);
-      File ready = new File(dir, READY_FILE);
-      File enc = new File(dir, ENC_FILE);
-      File conv = new File(dir, CONV_FILE);
-      return ready.exists()
-          && enc.exists() && enc.length() >= MIN_ENC_BYTES
-          && conv.exists() && conv.length() >= MIN_CONV_BYTES;
-    } catch (Throwable ignored) {
-      return false;
-    }
+    return DrgRvcEngine.isInstalled(ctx);
   }
 
   private static Context safeActivityCtx(Context ctx) {
@@ -337,23 +325,9 @@ public class DrgVoiceAI {
     return c;
   }
 
-  // Called whenever user selects a voice preset (idx > 0)
+  // Called whenever user selects a voice preset (idx > 0) - downloads full RVC v2 pack once
   public static void promptInstallIfNeeded(final Context rawCtx, final int targetMode, final Runnable onReady) {
-    if (targetMode <= 0 || isInstalled(rawCtx)) {
-      if (onReady != null) onReady.run();
-      return;
-    }
-    final Context ctx = safeActivityCtx(rawCtx);
-    try {
-      AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-      b.setTitle(DrgLang.get("vai_title"));
-      b.setMessage(DrgLang.get("vai_prompt_msg"));
-      b.setPositiveButton(DrgLang.get("vai_download"), (d, w) -> startDownload(ctx, onReady));
-      b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), null);
-      b.show();
-    } catch (Throwable ignored) {
-      DrgPluginManager.toast(DrgLang.get("vai_prompt_msg"));
-    }
+    DrgRvcEngine.promptInstallIfNeeded(rawCtx, targetMode, onReady);
   }
 
   private static void startDownload(final Context ctx, final Runnable onReady) {
@@ -517,8 +491,12 @@ public class DrgVoiceAI {
     if (mp4File == null || !mp4File.exists() || mode <= 0 || !isInstalled()) {
       return mp4File;
     }
+    final java.util.concurrent.atomic.AtomicBoolean cancelFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
     cancelCurrentRun = false;
-    DrgVoiceProgress.show(ApplicationLoader.applicationContext, DrgLang.get("vai_processing"), DrgLang.get("vai_stage_prep"), () -> cancelCurrentRun = true);
+    DrgVoiceProgress.show(ApplicationLoader.applicationContext, DrgLang.get("vai_processing"), DrgLang.get("vai_stage_prep"), () -> {
+      cancelCurrentRun = true;
+      cancelFlag.set(true);
+    });
     DrgVoiceProgress.update(5, DrgLang.get("vai_stage_prep"));
 
     MediaExtractor vExt = null;
@@ -551,13 +529,15 @@ public class DrgVoiceAI {
         return mp4File;
       }
 
-      // 2. Run OpenVoice V2 AI conversion
-      float[] out22 = convertAudioTo22k(rawMono, inSr, mode);
-      if (cancelCurrentRun || out22 == null || out22.length < 2000) {
+      // 2. Run full RVC v2 ONNX conversion
+      DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(rawMono, inSr, mode, cancelFlag);
+      if (cancelCurrentRun || conv == null || conv.samples == null || conv.samples.length < 1000) {
         return mp4File;
       }
+      applyRolePostPolish(conv.samples, conv.sampleRate, mode);
+      normalizeSoftLimit(conv.samples);
       DrgVoiceProgress.update(90, DrgLang.get("vai_stage_enc"));
-      short[] aiMono = resampleFloatToShort(out22, MODEL_SR, inSr);
+      short[] aiMono = resampleFloatToShort(conv.samples, conv.sampleRate, inSr);
       if (aiMono == null || aiMono.length == 0) {
         return mp4File;
       }
@@ -913,9 +893,13 @@ public class DrgVoiceAI {
       return joinedOgg;
     }
 
+    final java.util.concurrent.atomic.AtomicBoolean cancelFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
     cancelCurrentRun = false;
     final String vTitle = DrgLang.get("vai_processing");
-    DrgVoiceProgress.show(ApplicationLoader.applicationContext, vTitle, DrgLang.get("vai_stage_prep"), () -> cancelCurrentRun = true);
+    DrgVoiceProgress.show(ApplicationLoader.applicationContext, vTitle, DrgLang.get("vai_stage_prep"), () -> {
+      cancelCurrentRun = true;
+      cancelFlag.set(true);
+    });
     DrgVoiceProgress.update(5, DrgLang.get("vai_stage_prep"));
 
     try {
@@ -925,19 +909,22 @@ public class DrgVoiceAI {
         return joinedOgg;
       }
 
-      float[] out22 = convertAudioTo22k(inPcm, inSr, mode);
+      DrgRvcEngine.ConvertedAudio conv = DrgRvcEngine.convert(inPcm, inSr, mode, cancelFlag);
       if (cancelCurrentRun) return joinedOgg;
-      if (out22 == null || out22.length < 1000) {
-        FileLog.e("DrgVoiceAI: convertAudioTo22k returned empty/short");
+      if (conv == null || conv.samples == null || conv.samples.length < 1000) {
+        FileLog.e("DrgVoiceAI: RVC convert returned empty/short");
         DrgPluginManager.H.post(() -> {
           try { Toast.makeText(ApplicationLoader.applicationContext, "AI voice: empty output", Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
         });
         return joinedOgg;
       }
 
+      applyRolePostPolish(conv.samples, conv.sampleRate, mode);
+      normalizeSoftLimit(conv.samples);
+
       DrgVoiceProgress.update(92, DrgLang.get("vai_stage_enc"));
       int outSr = encodeSr > 0 ? encodeSr : 48000;
-      short[] outPcm = resampleFloatToShort(out22, MODEL_SR, outSr);
+      short[] outPcm = resampleFloatToShort(conv.samples, conv.sampleRate, outSr);
       if (outPcm == null || outPcm.length == 0 || cancelCurrentRun) return joinedOgg;
 
       File tmpOgg = new File(joinedOgg.getParentFile(), joinedOgg.getName() + ".ai.ogg");
