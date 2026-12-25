@@ -38,12 +38,12 @@ import ai.onnxruntime.TensorInfo;
  */
 public class DrgRvcEngine {
   private static final String DIR_NAME = "drg_voice_rvc_v2";
-  private static final String READY_FILE = "ready_rvc_v2.ok";
+  private static final String READY_FILE = "ready_rvc_v2_fp32.ok";
 
   private static final String BASE_CV_URL =
-      "https://huggingface.co/TigreGotico/voiceclonnx-rvc/resolve/main/contentvec_768l12_q8.onnx";
+      "https://huggingface.co/TigreGotico/voiceclonnx-rvc/resolve/main/contentvec_768l12.onnx";
   private static final String BASE_RMVPE_URL =
-      "https://huggingface.co/TigreGotico/voiceclonnx-rvc/resolve/main/rmvpe_q8.onnx";
+      "https://huggingface.co/TigreGotico/voiceclonnx-rvc/resolve/main/rmvpe.onnx";
   private static final String VOICE_BASE_URL =
       "https://huggingface.co/ozada/onnx_rvc/resolve/main/";
 
@@ -61,14 +61,14 @@ public class DrgRvcEngine {
   }
 
   private static final ModelSpec[] ALL_MODELS = {
-      new ModelSpec("contentvec_768l12_q8.onnx", BASE_CV_URL, 95_200_000L, 60_000_000L),
-      new ModelSpec("rmvpe_q8.onnx",             BASE_RMVPE_URL, 98_700_000L, 60_000_000L),
-      new ModelSpec("woman_1.onnx",              VOICE_BASE_URL + "woman_1.onnx", 110_925_800L, 70_000_000L),
-      new ModelSpec("woman_2.onnx",              VOICE_BASE_URL + "woman_2.onnx", 110_925_800L, 70_000_000L),
-      new ModelSpec("woman_3.onnx",              VOICE_BASE_URL + "woman_3.onnx", 115_600_000L, 70_000_000L),
-      new ModelSpec("woman_4.onnx",              VOICE_BASE_URL + "woman_4.onnx", 110_500_000L, 70_000_000L),
-      new ModelSpec("drake.onnx",                VOICE_BASE_URL + "drake.onnx", 110_500_000L, 70_000_000L),
-      new ModelSpec("donaldtrump.onnx",          VOICE_BASE_URL + "donaldtrump.onnx", 110_900_000L, 70_000_000L),
+      new ModelSpec("contentvec_768l12.onnx", BASE_CV_URL,    377_800_000L, 300_000_000L),
+      new ModelSpec("rmvpe.onnx",             BASE_RMVPE_URL, 361_600_000L, 280_000_000L),
+      new ModelSpec("woman_1.onnx",           VOICE_BASE_URL + "woman_1.onnx",     110_925_800L, 70_000_000L),
+      new ModelSpec("woman_2.onnx",           VOICE_BASE_URL + "woman_2.onnx",     110_925_800L, 70_000_000L),
+      new ModelSpec("woman_3.onnx",           VOICE_BASE_URL + "woman_3.onnx",     115_600_000L, 70_000_000L),
+      new ModelSpec("woman_4.onnx",           VOICE_BASE_URL + "woman_4.onnx",     110_500_000L, 70_000_000L),
+      new ModelSpec("drake.onnx",             VOICE_BASE_URL + "drake.onnx",       110_500_000L, 70_000_000L),
+      new ModelSpec("donaldtrump.onnx",       VOICE_BASE_URL + "donaldtrump.onnx", 110_900_000L, 70_000_000L),
   };
 
   private static final int SR_16K = 16000;
@@ -179,6 +179,10 @@ public class DrgRvcEngine {
       try {
         File dir = modelDir(ctx);
         if (!dir.exists()) dir.mkdirs();
+        // Clean up legacy q8 files (unsupported ConvInteger op on Android ORT)
+        try { new File(dir, "contentvec_768l12_q8.onnx").delete(); } catch (Throwable ignored) {}
+        try { new File(dir, "rmvpe_q8.onnx").delete(); } catch (Throwable ignored) {}
+        try { new File(dir, "ready_rvc_v2.ok").delete(); } catch (Throwable ignored) {}
 
         long doneBefore = 0L;
         for (int i = 0; i < ALL_MODELS.length; i++) {
@@ -337,20 +341,20 @@ public class DrgRvcEngine {
     if (ortEnv == null) ortEnv = OrtEnvironment.getEnvironment();
 
     OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
-    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT);
+    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT);
     int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
     opts.setIntraOpNumThreads(threads);
 
     if (cvSession == null) {
       try {
-        cvSession = ortEnv.createSession(new File(dir, "contentvec_768l12_q8.onnx").getAbsolutePath(), opts);
+        cvSession = ortEnv.createSession(new File(dir, "contentvec_768l12.onnx").getAbsolutePath(), opts);
       } catch (Throwable t) {
         throw new RuntimeException("[cv_load] " + t.getMessage(), t);
       }
     }
     if (rmvpeSession == null) {
       try {
-        rmvpeSession = ortEnv.createSession(new File(dir, "rmvpe_q8.onnx").getAbsolutePath(), opts);
+        rmvpeSession = ortEnv.createSession(new File(dir, "rmvpe.onnx").getAbsolutePath(), opts);
       } catch (Throwable t) {
         throw new RuntimeException("[rmvpe_load] " + t.getMessage(), t);
       }
