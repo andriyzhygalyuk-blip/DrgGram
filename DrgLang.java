@@ -667,6 +667,15 @@ public class DrgLang {
     M.put("vai_badge_locked",new String[]{
       "Requires DrgGram Voice Control (~153 MB once)","Потрібен DrgGram Voice Control (~153 МБ один раз)","Нужен DrgGram Voice Control (~153 МБ один раз)","يتطلب DrgGram Voice Control (~153 ميجابايت مرة واحدة)","نیاز به DrgGram Voice Control (~153 مگابایت)","DrgGram Voice Control gerekli (~153 MB)","Erfordert DrgGram Voice Control (~153 MB)","Requiert DrgGram Voice Control (~153 Mo)","Requiere DrgGram Voice Control (~153 MB)","Richiede DrgGram Voice Control (~153 MB)","Requer DrgGram Voice Control (~153 MB)","Wymaga DrgGram Voice Control (~153 MB)","Perlu DrgGram Voice Control (~153 MB)","DrgGram Voice Control आवश्यक (~153 MB)","需要 DrgGram Voice Control（一次约 153 MB）","DrgGram Voice Control が必要（約153 MB）","DrgGram Voice Control 필요 (~153 MB)","DrgGram Voice Control kerak (~153 MB)","DrgGram Voice Control қажет (~153 МБ)","Патрэбен DrgGram Voice Control (~153 МБ)","DrgGram Voice Control lazımdır (~153 MB)","Cần DrgGram Voice Control (~153 MB)","ต้องใช้ DrgGram Voice Control (~153 MB)","Vereist DrgGram Voice Control (~153 MB)","Vyžaduje DrgGram Voice Control (~153 MB)","Necesită DrgGram Voice Control (~153 MB)","דורש DrgGram Voice Control (~153 MB)"
     });
+    M.put("vai_cancel",new String[]{
+      "Cancel","Скасувати","Отмена","إلغاء","لغو","İptal","Abbrechen","Annuler","Cancelar","Annulla","Cancelar","Anuluj","Batal","रद्द करें","取消","キャンセル","취소","Bekor qilish","Бас тарту","Адмена","Ləğv et","Hủy","ยกเลิก","Annuleren","Zrušit","Anulează","ביטול"
+    });
+    M.put("vai_stage_prep",new String[]{
+      "Preparing audio...","Підготовка аудіо...","Подготовка аудио...","جارٍ تجهيز الصوت...","در حال آماده‌سازی صدا...","Ses hazırlanıyor...","Audio wird vorbereitet...","Préparation audio...","Preparando audio...","Preparazione audio...","Preparando áudio...","Przygotowanie audio...","Menyiapkan audio...","ऑडियो तैयार हो रहा है...","正在准备音频...","音声を準備中...","오디오 준비 중...","Audio tayyorlanmoqda...","Аудио дайындалуда...","Падрыхтоўка аўдыё...","Audio hazırlanır...","Đang chuẩn bị âm thanh...","กำลังเตรียมเสียง...","Audio voorbereiden...","Příprava audia...","Se pregătește audio...","מכין שמע..."
+    });
+    M.put("vai_stage_enc",new String[]{
+      "Finalizing...","Збереження...","Сохранение...","جارٍ الحفظ...","در حال ذخیره...","Kaydediliyor...","Wird gespeichert...","Finalisation...","Finalizando...","Finalizzazione...","Finalizando...","Zapisywanie...","Menyimpan...","सहेजा जा रहा है...","正在保存...","保存中...","저장 중...","Saqlanmoqda...","Сақталуда...","Захаванне...","Yadda saxlanılır...","Đang lưu...","กำลังบันทึก...","Opslaan...","Ukládání...","Se salvează...","שומר..."
+    });
   }
 
   public static String lang(){

@@ -62,7 +62,8 @@ public class DrgVoiceAI {
   private static final int TONE_DIM = 256;
   private static final int CHUNK_SAMPLES = MODEL_SR * 6;      // 6s per ONNX chunk (safe RAM on all devices)
   private static final int OVERLAP_SAMPLES = MODEL_SR / 10;   // 100ms crossfade
-  private static final int MAX_CAPTURE_SAMPLES = 48000 * 60;  // cap raw capture at 60s
+  private static final int MAX_CAPTURE_SAMPLES = 48000 * 600; // cap raw capture at 10 minutes
+  private static volatile boolean cancelCurrentRun = false;
 
   private static final Object CAP_LOCK = new Object();
   private static volatile boolean capturing = false;
@@ -359,40 +360,8 @@ public class DrgVoiceAI {
     if (downloading) return;
     downloading = true;
 
-    LinearLayout box = new LinearLayout(ctx);
-    box.setOrientation(LinearLayout.VERTICAL);
-    box.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(16), AndroidUtilities.dp(24), AndroidUtilities.dp(12));
-
-    final TextView statusTv = new TextView(ctx);
-    statusTv.setText(DrgLang.get("vai_downloading"));
-    statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
-    statusTv.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-    box.addView(statusTv, new LinearLayout.LayoutParams(-1, -2));
-
-    final ProgressBar pb = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
-    pb.setMax(100);
-    pb.setProgress(0);
-    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
-    plp.topMargin = AndroidUtilities.dp(14);
-    box.addView(pb, plp);
-
-    final TextView pctTv = new TextView(ctx);
-    pctTv.setText("0%  •  0.0 / 153.1 MB");
-    pctTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
-    pctTv.setGravity(Gravity.END);
-    pctTv.setTextColor(Theme.getColor(Theme.key_dialogTextGray3));
-    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-    tlp.topMargin = AndroidUtilities.dp(8);
-    box.addView(pctTv, tlp);
-
     final boolean[] cancelled = {false};
-    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-    b.setTitle(DrgLang.get("vai_title"));
-    b.setView(box);
-    b.setNegativeButton(DrgPluginManager.tgStr("Cancel", "Скасувати", "Отмена", "Cancel"), (d, w) -> cancelled[0] = true);
-    final AlertDialog dlg = b.create();
-    dlg.setCancelable(false);
-    dlg.show();
+    DrgVoiceProgress.show(ctx, DrgLang.get("vai_downloading"), "0.0 / 153.1 MB", () -> cancelled[0] = true);
 
     new Thread(() -> {
       boolean ok = false;
@@ -404,7 +373,7 @@ public class DrgVoiceAI {
 
         File encDst = new File(dir, ENC_FILE);
         if (!encDst.exists() || encDst.length() < MIN_ENC_BYTES) {
-          ok = downloadFile(ENC_URL, encDst, MIN_ENC_BYTES, doneRef, estTotal, cancelled, pb, pctTv);
+          ok = downloadFile(ENC_URL, encDst, MIN_ENC_BYTES, doneRef, estTotal, cancelled);
           if (!ok) throw new RuntimeException("enc download failed");
         } else {
           doneRef[0] += encDst.length();
@@ -412,7 +381,7 @@ public class DrgVoiceAI {
 
         File convDst = new File(dir, CONV_FILE);
         if (!convDst.exists() || convDst.length() < MIN_CONV_BYTES) {
-          ok = downloadFile(CONV_URL, convDst, MIN_CONV_BYTES, doneRef, estTotal, cancelled, pb, pctTv);
+          ok = downloadFile(CONV_URL, convDst, MIN_CONV_BYTES, doneRef, estTotal, cancelled);
           if (!ok) throw new RuntimeException("conv download failed");
         }
 
@@ -432,8 +401,8 @@ public class DrgVoiceAI {
       }
 
       final boolean finalOk = ok;
+      DrgVoiceProgress.dismiss();
       DrgPluginManager.H.post(() -> {
-        try { dlg.dismiss(); } catch (Throwable ignored) {}
         if (cancelled[0]) return;
         if (finalOk) {
           Toast.makeText(ApplicationLoader.applicationContext, DrgLang.get("vai_ready"), Toast.LENGTH_LONG).show();
@@ -447,7 +416,7 @@ public class DrgVoiceAI {
 
   private static boolean downloadFile(
       String urlStr, File dst, long minBytes, long[] doneRef, long estTotal,
-      boolean[] cancelled, ProgressBar pb, TextView pctTv) {
+      boolean[] cancelled) {
     File part = new File(dst.getParentFile(), dst.getName() + ".part");
     HttpURLConnection conn = null;
     try {
@@ -492,14 +461,11 @@ public class DrgVoiceAI {
           os.write(buf, 0, n);
           doneRef[0] += n;
           long now = SystemClock.uptimeMillis();
-          if (now - lastUiMs >= 120L) {
+          if (now - lastUiMs >= 100L) {
             lastUiMs = now;
             final long d = doneRef[0];
             final int pct = (int) Math.min(99L, (d * 100L) / Math.max(1L, totalFinal));
-            DrgPluginManager.H.post(() -> {
-              pb.setProgress(pct);
-              pctTv.setText(String.format("%d%%  •  %.1f / %.1f MB", pct, d / 1048576f, totalFinal / 1048576f));
-            });
+            DrgVoiceProgress.update(pct, String.format("%.1f / %.1f MB", d / 1048576f, totalFinal / 1048576f));
           }
         }
         os.flush();
@@ -551,11 +517,9 @@ public class DrgVoiceAI {
     if (mp4File == null || !mp4File.exists() || mode <= 0 || !isInstalled()) {
       return mp4File;
     }
-    DrgPluginManager.H.post(() -> {
-      try {
-        Toast.makeText(ApplicationLoader.applicationContext, DrgLang.get("vai_processing"), Toast.LENGTH_SHORT).show();
-      } catch (Throwable ignored) {}
-    });
+    cancelCurrentRun = false;
+    DrgVoiceProgress.show(ApplicationLoader.applicationContext, DrgLang.get("vai_processing"), DrgLang.get("vai_stage_prep"), () -> cancelCurrentRun = true);
+    DrgVoiceProgress.update(5, DrgLang.get("vai_stage_prep"));
 
     MediaExtractor vExt = null;
     MediaExtractor aExt = null;
@@ -589,9 +553,10 @@ public class DrgVoiceAI {
 
       // 2. Run OpenVoice V2 AI conversion
       float[] out22 = convertAudioTo22k(rawMono, inSr, mode);
-      if (out22 == null || out22.length < 2000) {
+      if (cancelCurrentRun || out22 == null || out22.length < 2000) {
         return mp4File;
       }
+      DrgVoiceProgress.update(90, DrgLang.get("vai_stage_enc"));
       short[] aiMono = resampleFloatToShort(out22, MODEL_SR, inSr);
       if (aiMono == null || aiMono.length == 0) {
         return mp4File;
@@ -690,6 +655,7 @@ public class DrgVoiceAI {
     } catch (Throwable ignored) {
       try { if (outMp4.exists()) outMp4.delete(); } catch (Throwable ignored2) {}
     } finally {
+      DrgVoiceProgress.dismiss();
       try { if (muxer != null) muxer.release(); } catch (Throwable ignored) {}
       try { if (vExt != null) vExt.release(); } catch (Throwable ignored) {}
       try { if (aExt != null) aExt.release(); } catch (Throwable ignored) {}
@@ -710,7 +676,7 @@ public class DrgVoiceAI {
       MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
       boolean inDone = false, outDone = false;
       int ch = Math.max(1, chCount);
-      int maxBytes = 48000 * 60 * 2; // cap 60s mono
+      int maxBytes = 48000 * 600 * 2; // cap 10 min mono
 
       while (!outDone && pcmOut.size() < maxBytes) {
         if (!inDone) {
@@ -947,21 +913,20 @@ public class DrgVoiceAI {
       return joinedOgg;
     }
 
-    DrgPluginManager.H.post(() -> {
-      try {
-        Toast.makeText(ApplicationLoader.applicationContext, DrgLang.get("vai_processing"), Toast.LENGTH_SHORT).show();
-      } catch (Throwable ignored) {}
-    });
+    cancelCurrentRun = false;
+    final String vTitle = DrgLang.get("vai_processing");
+    DrgVoiceProgress.show(ApplicationLoader.applicationContext, vTitle, DrgLang.get("vai_stage_prep"), () -> cancelCurrentRun = true);
+    DrgVoiceProgress.update(5, DrgLang.get("vai_stage_prep"));
 
     try {
       short[] inPcm = readPcmFile(rawFile, totalSamples);
       rawFile.delete();
-      if (inPcm == null || inPcm.length == 0) {
-        FileLog.e("DrgVoiceAI: readPcmFile returned empty");
+      if (inPcm == null || inPcm.length == 0 || cancelCurrentRun) {
         return joinedOgg;
       }
 
       float[] out22 = convertAudioTo22k(inPcm, inSr, mode);
+      if (cancelCurrentRun) return joinedOgg;
       if (out22 == null || out22.length < 1000) {
         FileLog.e("DrgVoiceAI: convertAudioTo22k returned empty/short");
         DrgPluginManager.H.post(() -> {
@@ -970,14 +935,16 @@ public class DrgVoiceAI {
         return joinedOgg;
       }
 
+      DrgVoiceProgress.update(92, DrgLang.get("vai_stage_enc"));
       int outSr = encodeSr > 0 ? encodeSr : 48000;
       short[] outPcm = resampleFloatToShort(out22, MODEL_SR, outSr);
-      if (outPcm == null || outPcm.length == 0) return joinedOgg;
+      if (outPcm == null || outPcm.length == 0 || cancelCurrentRun) return joinedOgg;
 
       File tmpOgg = new File(joinedOgg.getParentFile(), joinedOgg.getName() + ".ai.ogg");
       if (tmpOgg.exists()) tmpOgg.delete();
       boolean encoded = mc.drgEncodePcmToOgg(outPcm, outSr, tmpOgg);
       if (encoded && tmpOgg.exists() && tmpOgg.length() > 100) {
+        DrgVoiceProgress.update(100, "");
         if (joinedOgg.exists()) joinedOgg.delete();
         if (tmpOgg.renameTo(joinedOgg)) {
           return joinedOgg;
@@ -995,6 +962,8 @@ public class DrgVoiceAI {
       DrgPluginManager.H.post(() -> {
         try { Toast.makeText(ApplicationLoader.applicationContext, errMsg, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) {}
       });
+    } finally {
+      DrgVoiceProgress.dismiss();
     }
     return joinedOgg;
   }
@@ -1217,16 +1186,23 @@ public class DrgVoiceAI {
   }
 
   private static float[] runToneConvertChunked(float[] audio, float[] srcEmb, float[] tgtEmb, float tau) throws Exception {
+    float totalSec = audio.length / (float) MODEL_SR;
     if (audio.length <= CHUNK_SAMPLES + OVERLAP_SAMPLES) {
-      return runToneConvertSingle(audio, srcEmb, tgtEmb, tau);
+      DrgVoiceProgress.update(25, String.format("0.0 / %.1f s", totalSec));
+      float[] one = runToneConvertSingle(audio, srcEmb, tgtEmb, tau);
+      DrgVoiceProgress.update(86, String.format("%.1f / %.1f s", totalSec, totalSec));
+      return one;
     }
     float[] out = new float[audio.length];
     float[] weight = new float[audio.length];
     int step = CHUNK_SAMPLES - OVERLAP_SAMPLES;
     for (int start = 0; start < audio.length; start += step) {
+      if (cancelCurrentRun) return null;
       int end = Math.min(audio.length, start + CHUNK_SAMPLES);
       int len = end - start;
       if (len < HOP * 4) break;
+      int startPct = 15 + (int) ((start * 70L) / Math.max(1, audio.length));
+      DrgVoiceProgress.update(startPct, String.format("%.1f / %.1f s", start / (float) MODEL_SR, totalSec));
       float[] chunk = Arrays.copyOfRange(audio, start, end);
       float[] conv = runToneConvertSingle(chunk, srcEmb, tgtEmb, tau);
       if (conv == null || conv.length == 0) continue;
@@ -1243,6 +1219,8 @@ public class DrgVoiceAI {
         out[start + i] += conv[i] * w;
         weight[start + i] += w;
       }
+      int donePct = 15 + (int) ((end * 70L) / Math.max(1, audio.length));
+      DrgVoiceProgress.update(Math.min(86, donePct), String.format("%.1f / %.1f s", end / (float) MODEL_SR, totalSec));
       if (end >= audio.length) break;
     }
     for (int i = 0; i < out.length; i++) {
