@@ -7,12 +7,10 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
-import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -27,11 +25,12 @@ import org.telegram.ui.LaunchActivity;
 import java.lang.ref.WeakReference;
 
 /**
- * Floating neon progress card matching the shimmering border of the My Profile accounts card
- * (DrgEffects.DEEP_BLUE_COLORS SweepGradient) with a blurred backdrop behind the percentage.
+ * Compact centered floating progress popup styled like Telegram's forward/action sheet,
+ * framed with the shimmering neon border from the My Profile accounts card
+ * (DrgEffects.DEEP_BLUE_COLORS SweepGradient) and a frosted glass backdrop behind the percentage.
  */
 public class DrgVoiceProgress {
-  private static final int CARD_RADIUS_DP = 22;
+  private static final int CARD_RADIUS_DP = 20;
   private static volatile WeakReference<OverlayRoot> activeRef = new WeakReference<>(null);
 
   public static void show(final Context ctx, final String title, final String subtitle, final Runnable onCancel) {
@@ -44,13 +43,16 @@ public class DrgVoiceProgress {
 
         dismissImmediate();
 
-        OverlayRoot root = new OverlayRoot(act, decor, title, subtitle, onCancel);
+        OverlayRoot root = new OverlayRoot(act, title, subtitle, onCancel);
         decor.addView(root, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         ));
         root.setAlpha(0f);
-        root.animate().alpha(1f).setDuration(180L).start();
+        root.cardShell.setScaleX(0.92f);
+        root.cardShell.setScaleY(0.92f);
+        root.animate().alpha(1f).setDuration(160L).start();
+        root.cardShell.animate().scaleX(1f).scaleY(1f).setDuration(180L).start();
         activeRef = new WeakReference<>(root);
       } catch (Throwable ignored) {}
     });
@@ -93,104 +95,85 @@ public class DrgVoiceProgress {
   }
 
   private static final class OverlayRoot extends FrameLayout {
-    private final ViewGroup decor;
-    private View blurredTarget;
+    final NeonCardShell cardShell;
     private final TextView pctTv;
     private final TextView subTv;
     private final NeonBarView barView;
-    private final NeonBorderView borderView;
     private boolean removed = false;
 
-    OverlayRoot(Context ctx, ViewGroup decor, String title, String subtitle, final Runnable onCancel) {
+    OverlayRoot(Context ctx, String title, String subtitle, final Runnable onCancel) {
       super(ctx);
-      this.decor = decor;
       setClickable(true);
       setFocusable(true);
-      // Soft dark glass veil behind the card
-      setBackgroundColor(Theme.isCurrentThemeDark() ? 0x8C030712 : 0x66060C1A);
+      // Soft dark dim like Telegram's forward/action popup (keeps chat readable behind)
+      setBackgroundColor(0x66000000);
 
-      // Apply real GPU backdrop blur on Android 12+ (API 31+) to content behind this overlay
-      if (Build.VERSION.SDK_INT >= 31 && decor.getChildCount() > 0) {
-        try {
-          View content = decor.getChildAt(0);
-          if (content != null && content != this) {
-            content.setRenderEffect(RenderEffect.createBlurEffect(20f, 20f, Shader.TileMode.CLAMP));
-            blurredTarget = content;
-          }
-        } catch (Throwable ignored) {}
-      }
-
-      FrameLayout cardShell = new FrameLayout(ctx);
-      cardShell.setClipChildren(false);
-      cardShell.setClipToPadding(false);
-
-      LinearLayout card = new LinearLayout(ctx);
-      card.setOrientation(LinearLayout.VERTICAL);
-      card.setGravity(Gravity.CENTER_HORIZONTAL);
-      card.setPadding(
-          AndroidUtilities.dp(22),
+      cardShell = new NeonCardShell(ctx);
+      cardShell.setOrientation(LinearLayout.VERTICAL);
+      cardShell.setGravity(Gravity.CENTER_HORIZONTAL);
+      cardShell.setPadding(
+          AndroidUtilities.dp(20),
           AndroidUtilities.dp(18),
-          AndroidUtilities.dp(22),
+          AndroidUtilities.dp(20),
           AndroidUtilities.dp(16)
       );
-      GradientDrawable cardBg = new GradientDrawable();
-      cardBg.setCornerRadius(AndroidUtilities.dpf2(CARD_RADIUS_DP));
-      cardBg.setColor(Theme.isCurrentThemeDark() ? 0xE60A101C : 0xF00F172A);
-      card.setBackground(cardBg);
 
-      // Title
+      // Title (clean 2-line wrap, never clipped under status bar!)
       TextView titleTv = new TextView(ctx);
       titleTv.setText(title != null ? title : DrgLang.get("vai_processing"));
       titleTv.setTextColor(0xFFFFFFFF);
       titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
       titleTv.setTypeface(Typeface.DEFAULT_BOLD);
-      titleTv.setSingleLine(true);
+      titleTv.setGravity(Gravity.CENTER);
+      titleTv.setMaxLines(2);
       titleTv.setEllipsize(TextUtils.TruncateAt.END);
-      card.addView(titleTv, new LinearLayout.LayoutParams(-2, -2));
+      cardShell.addView(titleTv, new LinearLayout.LayoutParams(-1, -2));
 
-      // Blurred frosted badge behind percentage number
+      // Frosted glass pill behind the percentage number
       FrameLayout pctBadge = new FrameLayout(ctx);
-      GradientDrawable badgeBg = new GradientDrawable();
+      GradientDrawable badgeBg = new GradientDrawable(
+          GradientDrawable.Orientation.TL_BR,
+          new int[]{0x422563EB, 0x2E0EA5E9, 0x381E293B}
+      );
       badgeBg.setCornerRadius(AndroidUtilities.dpf2(16f));
-      badgeBg.setColor(0x301D4ED8);
-      badgeBg.setStroke(Math.max(1, AndroidUtilities.dp(1)), 0x5560A5FA);
+      badgeBg.setStroke(Math.max(1, AndroidUtilities.dp(1)), 0x6660A5FA);
       pctBadge.setBackground(badgeBg);
       pctBadge.setPadding(
-          AndroidUtilities.dp(20),
+          AndroidUtilities.dp(22),
           AndroidUtilities.dp(6),
-          AndroidUtilities.dp(20),
+          AndroidUtilities.dp(22),
           AndroidUtilities.dp(6)
       );
 
       pctTv = new TextView(ctx);
       pctTv.setText("0%");
       pctTv.setTextColor(0xFF7CC4FF);
-      pctTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 28f);
+      pctTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 26f);
       pctTv.setTypeface(Typeface.DEFAULT_BOLD);
       pctTv.setGravity(Gravity.CENTER);
       pctBadge.addView(pctTv, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
       LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(-2, -2);
       pblp.topMargin = AndroidUtilities.dp(12);
-      card.addView(pctBadge, pblp);
+      cardShell.addView(pctBadge, pblp);
 
       // Neon gradient progress bar
       barView = new NeonBarView(ctx);
-      LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(10));
+      LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(9));
       blp.topMargin = AndroidUtilities.dp(14);
-      card.addView(barView, blp);
+      cardShell.addView(barView, blp);
 
       // Subtitle (seconds / MB progress)
       subTv = new TextView(ctx);
       subTv.setText(subtitle != null ? subtitle : "");
-      subTv.setTextColor(0xB8E2E8F0);
+      subTv.setTextColor(0xCCE2E8F0);
       subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
       subTv.setSingleLine(true);
       subTv.setEllipsize(TextUtils.TruncateAt.END);
       subTv.setGravity(Gravity.CENTER);
       LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
-      slp.topMargin = AndroidUtilities.dp(10);
-      card.addView(subTv, slp);
+      slp.topMargin = AndroidUtilities.dp(9);
+      cardShell.addView(subTv, slp);
 
       if (onCancel != null) {
         TextView cancelTv = new TextView(ctx);
@@ -200,15 +183,15 @@ public class DrgVoiceProgress {
         cancelTv.setTypeface(Typeface.DEFAULT_BOLD);
         cancelTv.setGravity(Gravity.CENTER);
         cancelTv.setPadding(
-            AndroidUtilities.dp(18),
-            AndroidUtilities.dp(8),
-            AndroidUtilities.dp(18),
-            AndroidUtilities.dp(6)
+            AndroidUtilities.dp(20),
+            AndroidUtilities.dp(7),
+            AndroidUtilities.dp(20),
+            AndroidUtilities.dp(7)
         );
         GradientDrawable cbg = new GradientDrawable();
         cbg.setCornerRadius(AndroidUtilities.dpf2(12f));
-        cbg.setColor(0x223B82F6);
-        cbg.setStroke(Math.max(1, AndroidUtilities.dp(1)), 0x4460A5FA);
+        cbg.setColor(0x243B82F6);
+        cbg.setStroke(Math.max(1, AndroidUtilities.dp(1)), 0x5060A5FA);
         cancelTv.setBackground(cbg);
         cancelTv.setOnClickListener(v -> {
           try { onCancel.run(); } catch (Throwable ignored) {}
@@ -216,24 +199,17 @@ public class DrgVoiceProgress {
         });
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
         clp.topMargin = AndroidUtilities.dp(12);
-        card.addView(cancelTv, clp);
+        cardShell.addView(cancelTv, clp);
       }
 
-      cardShell.addView(card, new FrameLayout.LayoutParams(
-          AndroidUtilities.dp(272), ViewGroup.LayoutParams.WRAP_CONTENT));
-
-      // Shimmering neon border matching My Profile accounts card!
-      borderView = new NeonBorderView(ctx);
-      cardShell.addView(borderView, new FrameLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.MATCH_PARENT
-      ));
-
-      addView(cardShell, new FrameLayout.LayoutParams(
-          ViewGroup.LayoutParams.WRAP_CONTENT,
+      // Fixed compact width, WRAP_CONTENT height, strictly CENTERED on screen!
+      int cardW = Math.min(AndroidUtilities.dp(276), Math.max(AndroidUtilities.dp(220), AndroidUtilities.displaySize.x - AndroidUtilities.dp(48)));
+      FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+          cardW,
           ViewGroup.LayoutParams.WRAP_CONTENT,
           Gravity.CENTER
-      ));
+      );
+      addView(cardShell, clp);
     }
 
     void updateProgress(int pct, String subtitle) {
@@ -245,12 +221,8 @@ public class DrgVoiceProgress {
     void releaseAndRemove(boolean animate) {
       if (removed) return;
       removed = true;
-      borderView.stop();
+      cardShell.stopAnim();
       barView.stop();
-      if (Build.VERSION.SDK_INT >= 31 && blurredTarget != null) {
-        try { blurredTarget.setRenderEffect(null); } catch (Throwable ignored) {}
-        blurredTarget = null;
-      }
       Runnable detach = () -> {
         try {
           if (getParent() instanceof ViewGroup) {
@@ -259,14 +231,16 @@ public class DrgVoiceProgress {
         } catch (Throwable ignored) {}
       };
       if (animate) {
-        animate().alpha(0f).setDuration(150L).withEndAction(detach).start();
+        animate().alpha(0f).setDuration(140L).withEndAction(detach).start();
       } else {
         detach.run();
       }
     }
   }
 
-  private static final class NeonBorderView extends View {
+  // Draws the dark rounded card fill AND the shimmering neon SweepGradient border directly around itself!
+  private static final class NeonCardShell extends LinearLayout {
+    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint baseRim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glowRim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rf = new RectF();
@@ -279,22 +253,23 @@ public class DrgVoiceProgress {
       @Override public void run() {
         if (!running || !isAttachedToWindow()) return;
         invalidate();
-        postDelayed(this, 32L);
+        postDelayed(this, 36L);
       }
     };
 
-    NeonBorderView(Context ctx) {
+    NeonCardShell(Context ctx) {
       super(ctx);
-      setClickable(false);
-      setFocusable(false);
+      setWillNotDraw(false);
+      fillPaint.setStyle(Paint.Style.FILL);
+      fillPaint.setColor(0xF00B111E);
       baseRim.setStyle(Paint.Style.STROKE);
       baseRim.setStrokeWidth(AndroidUtilities.dpf2(0.9f));
       baseRim.setColor(0x553B82F6);
       glowRim.setStyle(Paint.Style.STROKE);
-      glowRim.setStrokeWidth(AndroidUtilities.dpf2(2.6f));
+      glowRim.setStrokeWidth(AndroidUtilities.dpf2(2.4f));
     }
 
-    void stop() {
+    void stopAnim() {
       running = false;
       removeCallbacks(tick);
     }
@@ -302,33 +277,38 @@ public class DrgVoiceProgress {
     @Override protected void onAttachedToWindow() {
       super.onAttachedToWindow();
       running = true;
-      postDelayed(tick, 32L);
+      postDelayed(tick, 36L);
     }
 
     @Override protected void onDetachedFromWindow() {
       super.onDetachedFromWindow();
-      stop();
+      stopAnim();
     }
 
-    @Override protected void onDraw(Canvas c) {
+    @Override protected void dispatchDraw(Canvas c) {
       float w = getWidth(), h = getHeight();
-      if (w <= 0 || h <= 0) return;
-      float ins = AndroidUtilities.dpf2(1.4f);
-      rf.set(ins, ins, w - ins, h - ins);
-      float rad = AndroidUtilities.dpf2(CARD_RADIUS_DP);
-      c.drawRoundRect(rf, rad, rad, baseRim);
-
-      float cx = rf.centerX(), cy = rf.centerY();
-      if (grad == null || Math.abs(cx - lastCx) > 3f || Math.abs(cy - lastCy) > 3f) {
-        lastCx = cx; lastCy = cy;
-        grad = new SweepGradient(cx, cy, DrgEffects.DEEP_BLUE_COLORS, null);
+      if (w > 0 && h > 0) {
+        float ins = AndroidUtilities.dpf2(1.4f);
+        rf.set(ins, ins, w - ins, h - ins);
+        float rad = AndroidUtilities.dpf2(CARD_RADIUS_DP);
+        fillPaint.setColor(Theme.isCurrentThemeDark() ? 0xF20A101C : 0xF5111827);
+        c.drawRoundRect(rf, rad, rad, fillPaint);
+        super.dispatchDraw(c);
+        c.drawRoundRect(rf, rad, rad, baseRim);
+        float cx = rf.centerX(), cy = rf.centerY();
+        if (grad == null || Math.abs(cx - lastCx) > 3f || Math.abs(cy - lastCy) > 3f) {
+          lastCx = cx; lastCy = cy;
+          grad = new SweepGradient(cx, cy, DrgEffects.DEEP_BLUE_COLORS, null);
+        }
+        float deg = ((SystemClock.uptimeMillis() % 4800L) / 4800f) * 360f;
+        mat.setRotate(deg, cx, cy);
+        grad.setLocalMatrix(mat);
+        glowRim.setShader(grad);
+        glowRim.setAlpha(245);
+        c.drawRoundRect(rf, rad, rad, glowRim);
+        return;
       }
-      float deg = ((SystemClock.uptimeMillis() % 4800L) / 4800f) * 360f;
-      mat.setRotate(deg, cx, cy);
-      grad.setLocalMatrix(mat);
-      glowRim.setShader(grad);
-      glowRim.setAlpha(245);
-      c.drawRoundRect(rf, rad, rad, glowRim);
+      super.dispatchDraw(c);
     }
   }
 
@@ -348,7 +328,7 @@ public class DrgVoiceProgress {
         if (!running || !isAttachedToWindow()) return;
         float diff = target - shown;
         if (Math.abs(diff) > 0.002f) {
-          shown += diff * 0.24f;
+          shown += diff * 0.25f;
           invalidate();
         }
         postDelayed(this, 24L);
@@ -358,7 +338,7 @@ public class DrgVoiceProgress {
     NeonBarView(Context ctx) {
       super(ctx);
       track.setStyle(Paint.Style.FILL);
-      track.setColor(0x3364748B);
+      track.setColor(0x3864748B);
       fill.setStyle(Paint.Style.FILL);
     }
 

@@ -945,7 +945,9 @@ public class DrgVoiceAI {
       tmpOgg.delete();
     } catch (Throwable t) {
       FileLog.e("DrgVoiceAI: processAfterJoin failed", t);
-      final String errMsg = "AI voice err: " + t.getClass().getSimpleName();
+      String detail = t.getMessage();
+      if (detail != null && detail.length() > 140) detail = detail.substring(0, 140);
+      final String errMsg = "AI err: " + t.getClass().getSimpleName() + (detail != null ? (" - " + detail) : "");
       DrgPluginManager.H.post(() -> {
         try { Toast.makeText(ApplicationLoader.applicationContext, errMsg, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) {}
       });

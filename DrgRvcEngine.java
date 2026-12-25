@@ -337,22 +337,34 @@ public class DrgRvcEngine {
     if (ortEnv == null) ortEnv = OrtEnvironment.getEnvironment();
 
     OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
-    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT);
+    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT);
     int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
     opts.setIntraOpNumThreads(threads);
 
     if (cvSession == null) {
-      cvSession = ortEnv.createSession(new File(dir, "contentvec_768l12_q8.onnx").getAbsolutePath(), opts);
+      try {
+        cvSession = ortEnv.createSession(new File(dir, "contentvec_768l12_q8.onnx").getAbsolutePath(), opts);
+      } catch (Throwable t) {
+        throw new RuntimeException("[cv_load] " + t.getMessage(), t);
+      }
     }
     if (rmvpeSession == null) {
-      rmvpeSession = ortEnv.createSession(new File(dir, "rmvpe_q8.onnx").getAbsolutePath(), opts);
+      try {
+        rmvpeSession = ortEnv.createSession(new File(dir, "rmvpe_q8.onnx").getAbsolutePath(), opts);
+      } catch (Throwable t) {
+        throw new RuntimeException("[rmvpe_load] " + t.getMessage(), t);
+      }
     }
     if (synthSession == null || !synthFile.equals(loadedSynthFile)) {
       if (synthSession != null) {
         try { synthSession.close(); } catch (Throwable ignored) {}
         synthSession = null;
       }
-      synthSession = ortEnv.createSession(new File(dir, synthFile).getAbsolutePath(), opts);
+      try {
+        synthSession = ortEnv.createSession(new File(dir, synthFile).getAbsolutePath(), opts);
+      } catch (Throwable t) {
+        throw new RuntimeException("[synth_load:" + synthFile + "] " + t.getMessage(), t);
+      }
       loadedSynthFile = synthFile;
     }
     lastOrtUseMs = SystemClock.uptimeMillis();
@@ -444,7 +456,12 @@ public class DrgRvcEngine {
 
   private static float[] convertSingleChunkLocked(float[] chunk16, float targetMedianF0, Random rng) throws Exception {
     // 1. ContentVec-768 -> [1, T_feat, 768] @ 50fps
-    float[] cvFlat = runContentVec(chunk16);
+    float[] cvFlat;
+    try {
+      cvFlat = runContentVec(chunk16);
+    } catch (Throwable t) {
+      throw new RuntimeException("[cv_run] " + t.getMessage(), t);
+    }
     if (cvFlat == null) return null;
     int featFrames = cvFlat.length / 768;
     if (featFrames < 2) return null;
@@ -453,7 +470,12 @@ public class DrgRvcEngine {
     int t2 = featFrames * 2;
 
     // 3. RMVPE F0 extraction @ 100fps
-    float[] f0 = runRmvpe(chunk16, t2);
+    float[] f0;
+    try {
+      f0 = runRmvpe(chunk16, t2);
+    } catch (Throwable t) {
+      throw new RuntimeException("[rmvpe_run] " + t.getMessage(), t);
+    }
     int pLen = Math.min(t2, f0.length);
     if (pLen < 4) return null;
 
@@ -524,6 +546,8 @@ public class DrgRvcEngine {
         if (val instanceof float[][][]) return ((float[][][]) val)[0][0];
         if (val instanceof float[][]) return ((float[][]) val)[0];
         if (val instanceof float[]) return (float[]) val;
+      } catch (Throwable t) {
+        throw new RuntimeException("[synth_run] " + t.getMessage(), t);
       }
     }
     return null;
@@ -531,17 +555,44 @@ public class DrgRvcEngine {
 
   private static float[] runContentVec(float[] audio16) throws Exception {
     Map<String, NodeInfo> infoMap = cvSession.getInputInfo();
-    String inName = infoMap.keySet().iterator().next();
-    NodeInfo ni = infoMap.get(inName);
-    long[] shape = new long[]{1, audio16.length};
-    if (ni != null && ni.getInfo() instanceof TensorInfo) {
-      long[] exp = ((TensorInfo) ni.getInfo()).getShape();
-      if (exp != null && exp.length == 3) {
-        shape = new long[]{1, 1, audio16.length};
+    String audioName = null;
+    long[] audioShape = new long[]{1, audio16.length};
+    Map<String, OnnxTensor> ins = new HashMap<>();
+    List<OnnxTensor> toClose = new ArrayList<>();
+    try {
+      for (Map.Entry<String, NodeInfo> e : infoMap.entrySet()) {
+        String name = e.getKey();
+        NodeInfo ni = e.getValue();
+        TensorInfo ti = (ni != null && ni.getInfo() instanceof TensorInfo) ? (TensorInfo) ni.getInfo() : null;
+        if (audioName == null || name.toLowerCase().contains("input") || name.toLowerCase().contains("source") || name.toLowerCase().contains("wave")) {
+          if (audioName == null) {
+            audioName = name;
+            if (ti != null && ti.getShape() != null && ti.getShape().length == 3) {
+              audioShape = new long[]{1, 1, audio16.length};
+            }
+            OnnxTensor t = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(audio16), audioShape);
+            toClose.add(t);
+            ins.put(name, t);
+            continue;
+          }
+        }
+        // Optional mask/padding tensor
+        if (name.toLowerCase().contains("mask")) {
+          if (ti != null && ti.type == ai.onnxruntime.OnnxJavaType.BOOL) {
+            boolean[] m = new boolean[audio16.length];
+            Arrays.fill(m, name.toLowerCase().contains("attention"));
+            OnnxTensor mt = OnnxTensor.createTensor(ortEnv, new boolean[][]{m});
+            toClose.add(mt);
+            ins.put(name, mt);
+          } else {
+            long[] m = new long[audio16.length];
+            if (name.toLowerCase().contains("attention")) Arrays.fill(m, 1L);
+            OnnxTensor mt = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(m), new long[]{1, audio16.length});
+            toClose.add(mt);
+            ins.put(name, mt);
+          }
+        }
       }
-    }
-    try (OnnxTensor inT = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(audio16), shape)) {
-      Map<String, OnnxTensor> ins = Collections.singletonMap(inName, inT);
       try (OrtSession.Result res = cvSession.run(ins)) {
         OnnxValue ov = res.get(0);
         Object val = ov.getValue();
@@ -554,7 +605,6 @@ public class DrgRvcEngine {
             for (int i = 0; i < a; i++) System.arraycopy(m[0][i], 0, flat, i * 768, 768);
             return flat;
           } else if (a == 768) {
-            // Transposed [1, 768, T] -> [1, T, 768]
             float[] flat = new float[b * 768];
             for (int t = 0; t < b; t++) {
               for (int c = 0; c < 768; c++) flat[t * 768 + c] = m[0][c][t];
@@ -567,6 +617,10 @@ public class DrgRvcEngine {
             return flat;
           }
         }
+      }
+    } finally {
+      for (OnnxTensor t : toClose) {
+        try { t.close(); } catch (Throwable ignored) {}
       }
     }
     return null;
